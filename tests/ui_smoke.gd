@@ -66,6 +66,33 @@ func _run_checks() -> void:
 	_check(_board._engine != null, "전투 엔진 생성")
 	_check(_board._unit_views.size() == 4, "스테이지1 타일 4개(대원 3 + 늑대 1) — 실제 %d" % _board._unit_views.size())
 	_check(_board._enemy_grid.get_child_count() == 6, "적 2×3 보드 칸 6개")
+
+	# 스프라이트: 매핑·리소스·마주보기
+	var sp_expect := {"W": "warrior", "M": "mage", "R": "ranger"}
+	for cc in sp_expect.keys():
+		_check(UnitViewScript.sprite_path_for(false, cc, "effort", "") == "res://assets/sprites/%s.png" % sp_expect[cc], "스프라이트 매핑 %s" % cc)
+	_check(UnitViewScript.sprite_path_for(false, "R", "sociopath", "") == "res://assets/sprites/sociopath_ranger.png", "소시오패스 정찰자 → sociopath_ranger")
+	_check(UnitViewScript.sprite_path_for(false, "W", "sociopath", "") == "res://assets/sprites/warrior.png", "소시오패스 전사는 전사 스프라이트")
+	for eid in ["wolf", "hunter", "guard", "boss"]:
+		var ep: String = UnitViewScript.sprite_path_for(true, "", "", eid)
+		_check(ep == "res://assets/sprites/enemy_%s.png" % eid, "적 스프라이트 매핑 %s" % eid)
+		_check(ResourceLoader.exists(ep) and UnitViewScript.load_sprite(ep) != null, "적 스프라이트 로드 %s" % eid)
+	for pth in ["warrior", "mage", "ranger", "sociopath_ranger"]:
+		_check(UnitViewScript.load_sprite("res://assets/sprites/%s.png" % pth) != null, "아군 스프라이트 로드 %s" % pth)
+	var av = _board._unit_views["A"]
+	_check(av._sprite.visible and av._sprite.texture != null and not av._sprite.flip_h and av.sprite_path().ends_with("warrior.png"), "아군 타일: 전사 스프라이트 · flip 없음(오른쪽)")
+	var ev = _board._unit_views["E1"]
+	_check(ev._sprite.visible and ev._sprite.flip_h and ev.sprite_path().ends_with("enemy_wolf.png"), "적 타일: 늑대 스프라이트 · flip_h(왼쪽)")
+	_check(av._sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "스프라이트 nearest 필터")
+	# 붉은 잔상 방지: 피격 → 모션 중단 → 색 복원
+	av.play_hit()
+	av.play_attack(Vector2.RIGHT)
+	_check(av._sprite.self_modulate == Color(1, 1, 1, 1) and not av._hit_overlay.visible and av.modulate == Color(1, 1, 1, 1), "피격 후 모션 중단해도 붉은 잔상 없음")
+	av.flash(Color(1, 0.3, 0.3))
+	av.refresh({"hp": 0, "max_hp": 10, "shield": 0})
+	_check(av.modulate == Color(1, 1, 1, 1) and av._sprite.modulate.a < 1.0 and av._ko_overlay.visible, "KO: 깜빡임 정리 + 스프라이트 흐려짐")
+	av.refresh({"hp": 10, "max_hp": 10, "shield": 0})
+	_check(av._sprite.modulate.a == 1.0, "KO 해제 시 스프라이트 원래 투명도")
 	_check(_board._ally_grid.get_child_count() == 6, "아군 2×3 보드 칸 6개")
 	_check(_board._speed_buttons.size() == 3, "배속 버튼 3개 (1×/2×/4×)")
 
@@ -289,6 +316,8 @@ func _run_expedition_checks() -> void:
 	_check(_press("Loot_" + extra) and _board._exp.stash == [extra], "전리품 1개 → 보관함에 추가")
 	_check(not _press("Loot_S"), "전리품은 1개만 고를 수 있음")
 	var recruit_id: String = str(_board._exp.offers["recruits"][0])
+	var rbtn: Button = _board._overlay.find_child("Recruit_" + recruit_id, true, false)
+	_check(rbtn != null and rbtn.icon != null and rbtn.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "영입 카드 버튼에 스프라이트 아이콘")
 	_check(_press("Recruit_" + recruit_id) and _board._exp.party.size() == 2, "동료 영입 → 파티 2명")
 	_check(str(_board._exp.party[1]["weapon_id"]) == _board._exp.standard_weapon_for(str(_board._exp.party[1]["class_id"])), "영입 동료는 정석 무기 착용")
 	_check(not _press("Train_" + str(_board._exp.offers["traits"][0])), "영입했으면 단련은 선택할 수 없음(둘 중 하나)")
