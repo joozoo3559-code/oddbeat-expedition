@@ -27,7 +27,10 @@
     "rng_mask": 4294967295,
     "combat_seed_step": 1009,
     "prep_seed_const": 2734758252,
-    "order_seed_mult": 2654435769
+    "order_seed_mult": 2654435769,
+    "trait_seed_const": 3405691582,
+    "trait_seed_step": 7919,
+    "loot_seed_const": 3735928559
   },
   "standard_weapon": {
     "W": "S",
@@ -124,7 +127,36 @@
       "기본 파티",
       "🌑 소시오패스 혼자",
       "🌑 소시오패스 + 동료 붙임"
-    ]
+    ],
+    "expedition": {
+      "prep_title": "▶ 준비 단계 — 자리를 바꾸고 무기를 고른 뒤 전투를 시작해요",
+      "prep_help": "대원을 눌러 고른 뒤, 옮길 칸(빈 칸 또는 다른 대원)을 누르세요.",
+      "start_button": "⚔ 전투 시작",
+      "selected": "선택됨",
+      "move_hint": "%s 선택됨 → 옮길 칸을 눌러요 (다시 누르면 취소)",
+      "links_none": "연쇄 예상선: 아직 이어지는 곳이 없어요 — 자리를 바꿔 보세요",
+      "links_head": "연쇄 예상선 %d개",
+      "reward_title": "🏆 전투 %d 승리 — 보상을 골라요",
+      "loot_title": "① 무기 전리품 (1개 고르기 · 안 받아도 돼요)",
+      "loot_skip": "받지 않고 넘기기",
+      "loot_taken": "✓ 보관함에 넣었어요: %s",
+      "loot_skipped": "전리품을 받지 않았어요",
+      "growth_title": "② 동료를 영입하거나, 혼자 단련해요 (둘 중 하나)",
+      "recruit_title": "동료 영입 (정석 무기로 시작)",
+      "train_title": "혼자 단련 (특수 능력 1개 선택 · 단련 +1)",
+      "party_full": "파티가 가득 차서 영입할 수 없어요",
+      "next_prep": "다음 준비 단계 →",
+      "need_growth": "동료 영입 또는 혼자 단련 중 하나를 골라 주세요",
+      "victory_title": "🏆 원정 성공! 얼음 심장을 무너뜨렸어요",
+      "defeat_title": "💀 원정 실패 — 대원이 모두 쓰러졌어요",
+      "new_run": "새 원정 시작",
+      "stash_title": "보관함",
+      "stash_empty": "비어 있음",
+      "weapon_locked": "보관함에 없는 무기예요",
+      "to_quick": "⚡ 빠른 데모 보기",
+      "to_expedition": "▶ 원정으로 돌아가기",
+      "leader_note": "단련은 첫 번째 대원(대장)이 해요"
+    }
   },
   "classes": [
     {
@@ -2253,6 +2285,679 @@
         "chain_hp_pct_min": 15,
         "chain_hp_pct_max": 45
       }
+    ],
+    "expedition": {
+      "title": "원정 루프 픽스처 — 후보 추첨은 엔진과 독립된 Python 구현으로 교차 계산(전투 RNG 와 분리)",
+      "draw_cases": [
+        {
+          "run_seed": 42,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [],
+          "stage": 1,
+          "expected": {
+            "traits": [
+              "quick_hands",
+              "double_tap",
+              "kill_shield"
+            ],
+            "loot": [
+              "S",
+              "B"
+            ],
+            "recruits": [
+              "W04",
+              "M01",
+              "R01"
+            ]
+          }
+        },
+        {
+          "run_seed": 42,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [],
+          "stage": 2,
+          "expected": {
+            "traits": [
+              "quick_hands",
+              "thunder",
+              "kill_shield"
+            ],
+            "loot": [
+              "T",
+              "S"
+            ],
+            "recruits": [
+              "M04",
+              "W02",
+              "M03"
+            ]
+          }
+        },
+        {
+          "run_seed": 42,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [],
+          "stage": 3,
+          "expected": {
+            "traits": [
+              "double_tap",
+              "hurt_shield",
+              "quick_hands"
+            ],
+            "loot": [
+              "B",
+              "S"
+            ],
+            "recruits": [
+              "R05",
+              "M04",
+              "M03"
+            ]
+          }
+        },
+        {
+          "run_seed": 42,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [
+            "thunder"
+          ],
+          "stage": 1,
+          "expected": {
+            "traits": [
+              "kill_shield",
+              "hurt_shield",
+              "quick_hands"
+            ],
+            "loot": [
+              "S",
+              "B"
+            ],
+            "recruits": [
+              "W04",
+              "M01",
+              "R01"
+            ]
+          }
+        },
+        {
+          "run_seed": 42,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [
+            "thunder"
+          ],
+          "stage": 2,
+          "expected": {
+            "traits": [
+              "kill_shield",
+              "quick_hands",
+              "hurt_shield"
+            ],
+            "loot": [
+              "T",
+              "S"
+            ],
+            "recruits": [
+              "M04",
+              "W02",
+              "M03"
+            ]
+          }
+        },
+        {
+          "run_seed": 42,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [
+            "thunder"
+          ],
+          "stage": 3,
+          "expected": {
+            "traits": [
+              "quick_hands",
+              "kill_shield",
+              "hurt_shield"
+            ],
+            "loot": [
+              "B",
+              "S"
+            ],
+            "recruits": [
+              "R05",
+              "M04",
+              "M03"
+            ]
+          }
+        },
+        {
+          "run_seed": 143,
+          "party_cards": [
+            "W01",
+            "M01"
+          ],
+          "leader_traits": [],
+          "stage": 1,
+          "expected": {
+            "traits": [
+              "kill_shield",
+              "hurt_shield",
+              "quick_hands"
+            ],
+            "loot": [
+              "S",
+              "T"
+            ],
+            "recruits": [
+              "W03",
+              "W02",
+              "R02"
+            ]
+          }
+        },
+        {
+          "run_seed": 143,
+          "party_cards": [
+            "W01",
+            "M01"
+          ],
+          "leader_traits": [],
+          "stage": 2,
+          "expected": {
+            "traits": [
+              "kill_shield",
+              "double_tap",
+              "thunder"
+            ],
+            "loot": [
+              "T",
+              "B"
+            ],
+            "recruits": [
+              "R05",
+              "R01",
+              "W03"
+            ]
+          }
+        },
+        {
+          "run_seed": 143,
+          "party_cards": [
+            "W01",
+            "M01"
+          ],
+          "leader_traits": [],
+          "stage": 3,
+          "expected": {
+            "traits": [
+              "quick_hands",
+              "double_tap",
+              "thunder"
+            ],
+            "loot": [
+              "B",
+              "T"
+            ],
+            "recruits": [
+              "R05",
+              "W04",
+              "R04"
+            ]
+          }
+        },
+        {
+          "run_seed": 4294967295,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [
+            "thunder",
+            "quick_hands"
+          ],
+          "stage": 1,
+          "expected": {
+            "traits": [
+              "double_tap",
+              "kill_shield",
+              "hurt_shield"
+            ],
+            "loot": [
+              "S",
+              "T"
+            ],
+            "recruits": [
+              "R04",
+              "M01",
+              "R05"
+            ]
+          }
+        },
+        {
+          "run_seed": 4294967295,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [
+            "thunder",
+            "quick_hands"
+          ],
+          "stage": 2,
+          "expected": {
+            "traits": [
+              "kill_shield",
+              "hurt_shield",
+              "double_tap"
+            ],
+            "loot": [
+              "T",
+              "B"
+            ],
+            "recruits": [
+              "M03",
+              "M01",
+              "W04"
+            ]
+          }
+        },
+        {
+          "run_seed": 4294967295,
+          "party_cards": [
+            "W01"
+          ],
+          "leader_traits": [
+            "thunder",
+            "quick_hands"
+          ],
+          "stage": 3,
+          "expected": {
+            "traits": [
+              "double_tap",
+              "hurt_shield",
+              "kill_shield"
+            ],
+            "loot": [
+              "B",
+              "T"
+            ],
+            "recruits": [
+              "R02",
+              "R03",
+              "W03"
+            ]
+          }
+        }
+      ],
+      "combat_seeds_run_42": [
+        42,
+        1051,
+        2060,
+        3069
+      ]
+    },
+    "trait_cases": [
+      {
+        "id": "T00",
+        "title": "특성 없음(대조군): 30틱 기본 공격 10",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [],
+        "ticks": 30,
+        "expected": {
+          "enemy_hp": 400,
+          "hero_hp": 100,
+          "hero_shield": 0
+        }
+      },
+      {
+        "id": "T01",
+        "title": "번개: 기본 10 + 번개 6",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "thunder"
+        ],
+        "ticks": 30,
+        "expected": {
+          "enemy_hp": 394,
+          "hero_hp": 100,
+          "hero_shield": 0,
+          "trait_events": 1
+        }
+      },
+      {
+        "id": "T02",
+        "title": "2연타 rank0: 기본 10 + floor(10*50/100)=5",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "double_tap"
+        ],
+        "ticks": 30,
+        "expected": {
+          "enemy_hp": 395,
+          "hero_hp": 100,
+          "hero_shield": 0,
+          "trait_events": 1
+        }
+      },
+      {
+        "id": "T03",
+        "title": "2연타 rank1: 기본 floor(10*110/100)=11 + floor(11*50/100)=5",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 1
+        },
+        "trait_ids": [
+          "double_tap"
+        ],
+        "ticks": 30,
+        "expected": {
+          "enemy_hp": 394,
+          "hero_hp": 112,
+          "hero_shield": 0,
+          "trait_events": 1
+        }
+      },
+      {
+        "id": "T04",
+        "title": "번개+2연타 쌓임(목록 순서): 10+6+5",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "thunder",
+          "double_tap"
+        ],
+        "ticks": 30,
+        "expected": {
+          "enemy_hp": 389,
+          "hero_hp": 100,
+          "hero_shield": 0,
+          "trait_events": 2
+        }
+      },
+      {
+        "id": "T05",
+        "title": "빠른 손: 55틱까지 기본 공격 1회(30틱) — 간격 30-4=26 이라 56틱에 2회째",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "quick_hands"
+        ],
+        "ticks": 55,
+        "expected": {
+          "enemy_hp": 400,
+          "hero_hp": 95,
+          "hero_shield": 0
+        }
+      },
+      {
+        "id": "T06",
+        "title": "빠른 손: 56틱에 2회째 기본 공격",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "quick_hands"
+        ],
+        "ticks": 56,
+        "expected": {
+          "enemy_hp": 390,
+          "hero_hp": 95,
+          "hero_shield": 0
+        }
+      },
+      {
+        "id": "T07",
+        "title": "버티기 방패: 50틱 늑대 5 피해 → HP 95, 보호막 10",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "hurt_shield"
+        ],
+        "ticks": 50,
+        "expected": {
+          "enemy_hp": 400,
+          "hero_hp": 95,
+          "hero_shield": 10,
+          "hero_trait_ready_tick": 150
+        }
+      },
+      {
+        "id": "T08",
+        "title": "버티기 방패: 100틱 쿨다운(150)이라 새 보호막 없음, 기존 10이 5 흡수",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "hurt_shield"
+        ],
+        "ticks": 100,
+        "expected": {
+          "hero_hp": 95,
+          "hero_shield": 5,
+          "hero_trait_ready_tick": 150
+        }
+      },
+      {
+        "id": "T09",
+        "title": "버티기 방패: 150틱 보호막 만료 후 다시 발동(HP 90, 보호막 10)",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "hurt_shield"
+        ],
+        "ticks": 150,
+        "expected": {
+          "hero_hp": 90,
+          "hero_shield": 10,
+          "hero_trait_ready_tick": 250
+        }
+      },
+      {
+        "id": "T10",
+        "title": "승전 방패: 30틱 늑대(HP 5)를 쓰러뜨리면 보호막 20 · 만료 110",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [
+          "kill_shield"
+        ],
+        "ticks": 30,
+        "expected": {
+          "result": "WIN",
+          "enemy_hp": 0,
+          "hero_hp": 100,
+          "hero_shield": 20,
+          "hero_shield_expires": 110,
+          "trait_events": 1
+        },
+        "enemy_hp_override": 5
+      },
+      {
+        "id": "T11",
+        "title": "승전 방패 없음(대조군): 같은 상황에서 보호막 0",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "sensitive",
+          "rank": 0
+        },
+        "trait_ids": [],
+        "ticks": 30,
+        "expected": {
+          "result": "WIN",
+          "enemy_hp": 0,
+          "hero_hp": 100,
+          "hero_shield": 0,
+          "trait_events": 0
+        },
+        "enemy_hp_override": 5
+      }
     ]
+  },
+  "traits": [
+    {
+      "id": "thunder",
+      "name": "번개",
+      "icon": "☀",
+      "kind": "on_basic_extra_damage",
+      "amount": 6,
+      "desc": "기본 공격을 할 때마다 번개가 떨어져 추가 피해 6"
+    },
+    {
+      "id": "double_tap",
+      "name": "2연타",
+      "icon": "❖",
+      "kind": "on_basic_repeat",
+      "pct": 50,
+      "desc": "기본 공격 직후 한 번 더 때려요 (피해 50%)"
+    },
+    {
+      "id": "kill_shield",
+      "name": "승전 방패",
+      "icon": "◆",
+      "kind": "on_kill_shield",
+      "amount": 20,
+      "duration_ticks": 80,
+      "desc": "적을 쓰러뜨리면 자신에게 보호막 20 · 4초"
+    },
+    {
+      "id": "hurt_shield",
+      "name": "버티기 방패",
+      "icon": "▲",
+      "kind": "on_hurt_shield",
+      "amount": 10,
+      "duration_ticks": 60,
+      "cooldown_ticks": 100,
+      "desc": "맞고도 살아남으면 보호막 10 · 3초 (5초에 한 번)"
+    },
+    {
+      "id": "quick_hands",
+      "name": "빠른 손",
+      "icon": "♪",
+      "kind": "basic_period_delta",
+      "delta_ticks": 4,
+      "desc": "기본 공격 간격이 0.2초 짧아져요"
+    }
+  ],
+  "expedition": {
+    "start_seed": 42,
+    "new_run_seed_step": 101,
+    "start_party": [
+      {
+        "card_id": "W01",
+        "slot": "F2"
+      }
+    ],
+    "ally_slot_fill_order": [
+      "F2",
+      "F1",
+      "F3",
+      "B2",
+      "B1",
+      "B3"
+    ],
+    "loot_choices": 2,
+    "recruit_choices": 3,
+    "recruit_max_same_class": 2,
+    "trait_choices": 3,
+    "train_rank_gain": 1,
+    "trait_target": "leader"
   }
 }

@@ -32,6 +32,7 @@ var skills_by_id: Dictionary = {}
 var personalities_by_id: Dictionary = {}
 var enemies_by_id: Dictionary = {}
 var origins_by_id: Dictionary = {}
+var traits_by_id: Dictionary = {}
 var regions_by_id: Dictionary = {}
 var cards_by_id: Dictionary = {}
 var encounters: Array = []
@@ -103,6 +104,7 @@ func configure(loaded_data: Dictionary) -> void:
 	personalities_by_id = DataLoader.index_by_id(data.get("personalities", []))
 	enemies_by_id = DataLoader.index_by_id(data.get("enemies", []))
 	origins_by_id = DataLoader.index_by_id(data.get("origins", []))
+	traits_by_id = DataLoader.index_by_id(data.get("traits", []))
 	regions_by_id = DataLoader.index_by_id(data.get("regions", []))
 	cards_by_id = DataLoader.index_by_id(data.get("cards", []))
 	encounters = data.get("encounters", [])
@@ -206,6 +208,8 @@ func _make_hero(def: Dictionary, index: int) -> Dictionary:
 		"ko_tick": -1,
 		"solo_state": "none",     # 소시오패스 표시용: none / awakened / crowded (판정은 solo_state_of 가 현재 상태로 계산)
 		"solo_frenzy": false,
+		"trait_ids": (def.get("trait_ids", []) as Array).duplicate(),   # 혼자 단련으로 얻은 특수 능력(데이터: traits[])
+		"trait_ready_tick": 0,    # on_hurt_shield 쿨다운
 		"name": str(def.get("name", str(def.get("id", "A"))))
 	}
 	if not cards_by_id.is_empty() and def.has("card_id"):
@@ -360,6 +364,8 @@ func basic_period_for(u: Dictionary) -> int:
 	var p: Dictionary = passive_of(u)
 	if not p.is_empty() and solo_state_of(u) == "awakened":
 		period = maxi(1, period - int(p.get("awake_basic_period_delta_ticks", 0)))
+	for tr in traits_of(u, "basic_period_delta"):
+		period = maxi(1, period - int(tr.get("delta_ticks", 0)))
 	return period
 
 
@@ -388,6 +394,111 @@ func refresh_solo_states(emit_changes: bool = true) -> void:
 				"state": st, "frenzy": fr,
 				"power_pct": solo_power_pct_for(u), "basic_period_ticks": basic_period_for(u)
 			})
+
+
+# ---- 혼자 단련 특성(traits[]) — 모든 수치는 데이터. 무작위 없음(결정론) ----
+# on_basic_extra_damage : 기본 공격 직후 고정 추가 피해(amount)
+# on_basic_repeat       : 기본 공격 직후 같은 대상에게 기본 피해의 pct% 한 번 더(floor 한 번)
+# on_kill_shield        : 적을 쓰러뜨리면(성격 반응·스킬 포함) 자신에게 보호막(amount, duration_ticks)
+# on_hurt_shield        : 피해를 받고 살아남으면 보호막(amount, duration_ticks), cooldown_ticks 마다 한 번
+# basic_period_delta    : 기본 공격 간격 delta_ticks 단축(최소 1틱)
+func traits_of(u: Dictionary, kind: String = "") -> Array:
+	var out: Array = []
+	if bool(u.get("is_enemy", false)):
+		return out
+	for tid in u.get("trait_ids", []):
+		var tr: Dictionary = traits_by_id.get(str(tid), {})
+		if tr.is_empty():
+			continue
+		if kind == "" or str(tr.get("kind", "")) == kind:
+			out.append(tr)
+	return out
+
+
+func _emit_trait(u: Dictionary, tr: Dictionary, target_id: String, amount: int) -> void:
+	emit_event({
+		"type": "trait", "tick": tick, "unit_id": str(u["id"]), "trait_id": str(tr.get("id", "")),
+		"target_id": target_id, "amount": amount
+	})
+
+
+## 기본 공격 직후 특성(번개 · 2연타). 대상이 이미 쓰러졌으면 발동하지 않는다.
+func _apply_basic_traits(u: Dictionary, target: Dictionary) -> void:
+	for tr in traits_of(u):
+		if int(u["hp"]) <= 0 or int(target["hp"]) <= 0:
+			return
+		var kind: String = str(tr.get("kind", ""))
+		if kind == "on_basic_extra_damage":
+			var amt: int = int(tr.get("amount", 0))
+			_emit_trait(u, tr, str(target["id"]), amt)
+			apply_damage(str(u["id"]), target, amt, "trait")
+		elif kind == "on_basic_repeat":
+			var rep_dmg: int = (hero_base_damage(u) * int(tr.get("pct", 0))) / 100
+			_emit_trait(u, tr, str(target["id"]), rep_dmg)
+			apply_damage(str(u["id"]), target, rep_dmg, "trait")
+
+
+## 적이 쓰러졌을 때 공을 세운 대원(source_id)의 승전 방패.
+func _apply_kill_traits(source_id: String) -> void:
+	var src: Dictionary = get_unit(source_id)
+	if src.is_empty() or bool(src.get("is_enemy", false)) or int(src["hp"]) <= 0:
+		return
+	for tr in traits_of(src, "on_kill_shield"):
+		_emit_trait(src, tr, str(src["id"]), int(tr.get("amount", 0)))
+		apply_shield(src, int(tr.get("amount", 0)), int(tr.get("duration_ticks", 0)), str(src["id"]))
+
+
+## 피해를 받고 살아남은 대원의 버티기 방패(쿨다운 틱 기준).
+func _apply_hurt_traits(u: Dictionary) -> void:
+	if int(u["hp"]) <= 0:
+		return
+	for tr in traits_of(u, "on_hurt_shield"):
+		if tick < int(u.get("trait_ready_tick", 0)):
+			continue
+		u["trait_ready_tick"] = tick + int(tr.get("cooldown_ticks", 0))
+		_emit_trait(u, tr, str(u["id"]), int(tr.get("amount", 0)))
+		apply_shield(u, int(tr.get("amount", 0)), int(tr.get("duration_ticks", 0)), str(u["id"]))
+
+
+# ---- 준비 단계 연쇄 예상선 (UI 는 이 결과만 그린다) ----
+# 배치(슬롯)·성격·무기만으로 "이어질 수 있는" 정적 연결을 계산한다.
+#  · skill       : 대원의 주력 스킬 사건 → 자신 또는 상하좌우 인접 대원의 성격이 받을 수 있으면 연결
+#  · personality : 성격 출력 사건 → 상하좌우 인접 다른 대원의 성격이 받을 수 있으면 연결
+# 사건 대상의 실제 위치는 전투 중에 정해지므로 근사(앵커 인접)이며, 판정에는 쓰이지 않는다.
+func preview_links() -> Array:
+	var links: Array = []
+	var alive: Array = _alive_sorted(heroes)
+	for h in alive:
+		var sk: Dictionary = skills_by_id.get(str(h["skill_id"]), {})
+		var ev: Dictionary = sk.get("event", {})
+		var tag: String = str(ev.get("tag", ""))
+		if tag != "":
+			var side: String = str(ev.get("team", "enemy"))
+			for v in alive:
+				if _preview_accepts(v, h, tag, side):
+					links.append({"from_id": str(h["id"]), "to_id": str(v["id"]), "tag": tag, "source": "skill"})
+	for u in alive:
+		var pers: Dictionary = personalities_by_id.get(str(u["personality_id"]), {})
+		var out = pers.get("output", null)
+		if out == null:
+			continue
+		var otag: String = str(out.get("tag", ""))
+		var oside: String = str(out.get("team", "ally"))
+		for v in alive:
+			if str(v["id"]) == str(u["id"]):
+				continue
+			if _preview_accepts(v, u, otag, oside):
+				links.append({"from_id": str(u["id"]), "to_id": str(v["id"]), "tag": otag, "source": "personality"})
+	return links
+
+
+func _preview_accepts(candidate: Dictionary, anchor: Dictionary, tag: String, side: String) -> bool:
+	if not slot_adjacent(str(candidate["slot"]), str(anchor["slot"])):
+		return false
+	var pers: Dictionary = personalities_by_id.get(str(candidate["personality_id"]), {})
+	if pers.is_empty():
+		return false
+	return _relay._accepts(self, pers, tag, side, candidate, anchor)
 
 
 func slot_row(slot: String) -> int:
@@ -550,6 +661,10 @@ func apply_damage(source_id: String, target: Dictionary, dmg: int, category: Str
 		target["ko_tick"] = tick
 		emit_event({"type": "ko", "tick": tick, "unit_id": str(target["id"]), "slot": str(target["slot"])})
 		add_log("%.2f KO %s" % [float(tick) / 20.0, str(target["id"])])
+		if is_enemy_target:
+			_apply_kill_traits(source_id)
+	elif not is_enemy_target and dmg > 0:
+		_apply_hurt_traits(target)
 	if not is_enemy_target:
 		refresh_solo_states()
 
@@ -647,6 +762,7 @@ func step_tick() -> bool:
 					"target_id": str(btarget["id"]), "bonus": dmg - hero_base_damage(u)
 				})
 				apply_damage(str(u["id"]), btarget, dmg, "basic")
+				_apply_basic_traits(u, btarget)
 				u["basic_due_tick"] = tick + basic_period_for(u)
 			if _check_terminal():
 				return true

@@ -50,7 +50,20 @@
 8. **① 정석 무기 기본 장착 (주경님 피드백)**
    - 시작·영입 카드의 기본 장착은 `standard_weapon = {W: S, M: T, R: B}` (전사=검 / 마법사=지팡이 / 정찰자=활).
    - `cards[].weapon_id` 는 정석 무기다. 제이 원본 카드 무기는 `design_weapon_id` 로만 보존(참고·표시용). 영입/전리품으로 바꿔 끼우는 무기는 `weapon_kind_for(class, weapon)` 로 `standard` / `variation` 판정하고, 변칙이면 UI에 `변칙 · 스킬명` 배지를 단다.
-   - 전투 중 무기 교체 금지(준비 단계만). 현재 UI 데모는 교체 시 **그 전투를 처음부터 다시 시작**한다.
+   - 전투 중 무기 교체 금지(준비 단계만). **원정 모드**에서는 준비 단계에서 바꿔도 전투가 시작되지 않고, `전투 시작`을 눌러야 시작한다. 끼울 수 있는 무기는 자기 정석 무기(무한) + 보관함 사본(`Expedition.can_equip`). 옛 **빠른 데모**(`_quick_demo`)만 교체 시 그 전투를 처음부터 다시 시작한다.
+8-1. **원정 루프 (준비 → 전투 → 보상) — 규칙은 `scripts/core/expedition.gd`, 판정은 엔진**
+   - 단계: `PREP`(자리 이동·무기 교체·연쇄 예상선) → `BATTLE` → 승리 시 `REWARD`(전투 1~3) / `VICTORY`(전투 4 보스) · 패배/시간 초과는 `DEFEAT`. 끝나면 `새 원정 시작`만 가능.
+   - 시작 파티·후보 수·단련 증가량 등은 `data > expedition`, 특성은 `data > traits[]`, 표시 문구는 `labels.expedition`. 게임을 열면 자동 전투가 아니라 **준비 단계**로 대기한다(기본: 브룬 1인, 앞2).
+   - 자리 이동: 선택 → 빈 칸이면 `move`, 다른 아군이면 `swap`(`Expedition.move_hero`). 연쇄 예상선·소시오패스 각성/붙어 있음 미리보기는 `engine.preview_links()` / `solo_state_of()` 에서 읽는다(UI 에 인접·태그 규칙 하드코딩 금지).
+   - 보상: ① 전리품 무기 후보 = 그 전투의 `reward_weapon_id` + 나머지 무기 중 추첨(최대 `loot_choices`), 1개 고르거나 넘김, 보관함 `stash_capacity` 4칸(가득이면 자동 종료). ② **동료 영입(후보 3, 정석 무기, 파티 3명이면 불가) vs 혼자 단련(특성 후보 3 중 1개 + 단련 +`train_rank_gain`, `rank_max` 한도)** — 둘 중 하나. 단련은 대장(첫 대원)이 받고 이미 가진 특성은 후보에서 제외.
+   - **후보 추첨은 전투 RNG 와 분리된 별도 LCG 스트림**(결정론): `trait_seed / loot_seed / recruit_seed(stage)` 는 모두 `run_seed`·전투 번호·`balance` 상수에서 계산하고 Fisher–Yates(`(state>>8) % (i+1)`)로 섞는다. 전투 씨앗은 여전히 `combat_seed() = (run_seed + 1009*(stage-1)) & 0xFFFFFFFF` 하나. 추첨은 전투 결과를 바꾸지 않는다.
+   - 숨은 보정 금지는 그대로: 파티 인원·특성에 따라 적 HP·공격력·수를 바꾸지 않는다.
+8-2. **혼자 단련 특성 (`traits[]`, `engine.traits_of(u, kind)`) — 수치는 전부 데이터, 무작위 없음**
+   - `on_basic_extra_damage`(번개): 기본 공격 직후 고정 추가 피해 `amount`. `on_basic_repeat`(2연타): 같은 대상에게 기본 피해의 `pct`% 한 번 더(floor 한 번). 둘 다 대상이 이미 쓰러졌으면 발동 안 함, 피해 category 는 `trait`.
+   - `on_kill_shield`(승전 방패): 적을 쓰러뜨린 대원(성격 반응 포함)이 살아 있으면 자신에게 보호막(`amount`, `duration_ticks`, 보호막 교체 규칙 그대로).
+   - `on_hurt_shield`(버티기 방패): 피해(광란 감소 후 > 0)를 받고 **살아남으면** 보호막, `cooldown_ticks` 마다 한 번(`trait_ready_tick`).
+   - `basic_period_delta`(빠른 손): 기본 공격 간격 `delta_ticks` 단축(최소 1틱, 소시오패스 각성 단축과 합산).
+   - 새 특성 종류(`kind`)를 늘리려면 `combat_engine.gd`, `phase1_data.json`, 이 문서, `test_runner.gd`(손계산 픽스처 `qa_fixtures.trait_cases`)를 함께 고친다. 표시 아이콘은 번들 폰트(NotoEmoji/NotoSansKR)에 있는 글리프만 쓴다(없으면 네모로 보임).
 9. **② 쉬운 한글 용어 (주경님 피드백)**
    - UI 라벨: 슬롯 `앞1~3 / 뒤1~3`, `단련 0`, `단련 +1`, 태그 `🎯 노출 · ⚡ 공명 · 🔥 추격 · 🛡️ 보호 · ❄️ 경고`, 줄 이름 `앞줄/뒷줄`, 대상 우선순위 `앞줄부터 / 뒷줄부터 / …`.
    - 내부 ID·로그·데이터는 영문 그대로. 표시 문자열은 `data/phase1_data.json > tags / labels` 를 우선 사용한다.
@@ -69,8 +82,9 @@ data/phase1_data.json            모든 규칙 데이터 + QA 픽스처
 scripts/core/data_loader.gd      JSON 로드, 정수 정규화, 표시 도우미
 scripts/core/combat_engine.gd    틱 루프, 대상 선택, 피해/보호막/버프/지연, 적·지역 예고, 결과
 scripts/core/relay_system.gd     기점 사건 → 성격 후보 검색 → 반응 효과 → 다음 사건
-scripts/ui/battle_board.gd       보드·로그·배속·무기 교체·이벤트→연출(빔, 떠오르는 라벨)
-scripts/ui/unit_view.gd          캐릭터 타일(Polygon2D 몸체·무기 아이콘·HP바·보호막·KO)
+scripts/core/expedition.gd       원정 루프 규칙(준비·자리 이동·무기 보관함·보상 후보 추첨·영입/단련·승패 단계). Node 를 모른다
+scripts/ui/battle_board.gd       보드·로그·배속·준비 화면(선택/이동·예상선)·보상/결과 오버레이·이벤트→연출(빔, 떠오르는 라벨)
+scripts/ui/unit_view.gd          캐릭터 타일(Polygon2D 몸체·무기 아이콘·HP바·보호막·KO·선택 테두리)
 tests/test_runner.gd             엔진 회귀 테스트 (SceneTree 스크립트)
 tests/ui_smoke.gd                메인 씬 스모크 테스트 (SceneTree 스크립트)
 ```
@@ -82,28 +96,37 @@ tests/ui_smoke.gd                메인 씬 스모크 테스트 (SceneTree 스�
 - `engine.start_battle(stage_idx, combat_seed, hero_defs, origin_enabled=true)` — 이미 configure 된 데이터로 재시작(무기 교체·재시도용).
 - `engine.step_tick() -> bool` — 한 틱 진행. `engine.events` 가 그 틱의 이벤트 배열로 교체됨. `engine.run_to_end()` — 끝까지 진행 후 `get_result()`.
 - `engine.finished`, `engine.result` (`WIN`/`LOSS`/`TIMEOUT`), `engine.tick`, `engine.heroes`, `engine.enemies` (Dictionary 배열, 참조 공유), `engine.get_unit(id)`, `engine.alive_heroes()`, `engine.alive_enemies()`.
+- 특성: `engine.traits_by_id`, `traits_of(u, kind="")`, hero_defs 의 `trait_ids: Array`(선택). 유닛 Dictionary 에 `trait_ids`, `trait_ready_tick` 추가.
+- 준비 미리보기: `engine.preview_links() -> [{from_id, to_id, tag, source:"skill"|"personality"}]` — 배치·성격·무기만으로 이어질 수 있는 정적 연결(앵커 인접 근사, 판정 아님, 엔진 상태 불변). 소시오패스는 `solo_state_of(u)`.
+- 원정(`Expedition`): `new_run(seed)`, `combat_seed()`, `hero_defs()`, `move_hero(from_slot,to_slot)->"move"|"swap"|"none"`, `can_equip/equip`, `begin_battle()`, `report_result(res)->phase`, `take_loot/skip_loot/recruit/train`, `can_advance()/advance()`, `draw_trait_candidates/draw_loot_candidates/draw_recruit_candidates(stage)`, `summary()`, 상태 `phase/stage_idx/party/stash/offers`.
 - 도우미: `select_target(actor_slot, candidates, mode)`, `select_row_targets(...)`, `slot_adjacent(a,b)`, `standard_weapon_for(class)`, `weapon_kind_for`, `weapon_kind_label_for`, `card_default_weapon(card_id)`, `skill_of(class, weapon)`, `hero_base_damage(u)`, `hero_skill_damage(u, coeff_pct)`, `hero_max_hp_for(class, rank)`, `hero_skill_damage_preview(class, weapon, rank)`.
 - `engine.run_relay(tag, anchor_id, target_id, source_kind, source_id, target_team)` → RelaySystem. 반환 `{chain_id, reactions, max_depth, stop_reason, tags}`.
 - `get_result()` 키: `result, tick, t, hp, ko, enemy_hp, nom, actual, in_nom, in_actual, absorbed, react_dmg, reactions, max_chain` (문자열 `hp`/`ko`/`enemy_hp` 형식은 PHASE1-VERIFY 결과와 동일하게 유지).
 
 ### `engine.events[]` 종류 (UI 계약)
 
-`root` · `reaction` · `chain_end` · `skill_cast` · `basic_cast` · `enemy_basic_cast` · `damage` · `shield` · `shield_kept` · `buff` · `warning`(kind=`hazard`/`enemy`) · `impact` · `delay` · `ko` · `solo_state`(소시오패스 상태 변화) · `result`.
+`root` · `reaction` · `chain_end` · `skill_cast` · `basic_cast` · `enemy_basic_cast` · `damage` · `shield` · `shield_kept` · `buff` · `warning`(kind=`hazard`/`enemy`) · `impact` · `delay` · `ko` · `solo_state`(소시오패스 상태 변화) · `trait`(혼자 단련 특성 발동: unit_id, trait_id, target_id, amount) · `result`.
 이 배열은 **연출 전용**이며 판정에 영향을 주지 않는다. 새 이벤트를 추가해도 `get_result()`·로그·기대값이 바뀌면 안 된다.
 
 ### UI 계층
 
-- `battle_board.gd`: `_ready` → 데이터 로드 → 데모 파티(`_hero_loadout`) → `_build_ui()` → `_start_stage(1)`.
+- `battle_board.gd`: `_ready` → 데이터 로드 → `Expedition` 생성 → `_build_ui()` → `_begin_new_expedition()` → `_enter_prep()`(**자동 전투 시작 없음**). `_phase`(`PREP/BATTLE/REWARD/VICTORY/DEFEAT`)가 `BATTLE` 일 때만 `_process` 가 틱을 소비한다.
+- 준비 입력: 타일/빈 칸 `gui_input` → `_on_cell_input` → `_on_cell_pressed(slot)`(선택 → 이동/맞교환 → `_refresh_prep()`; 마우스 클릭과 터치(마우스 변환) 공용). `_refresh_prep()` 는 현재 배치로 틱 0 엔진을 다시 만들어 보드·무기 패널·예상선(`_preview_layer`, `engine.preview_links()`)을 즉시 갱신. `_on_start_pressed()` → `Expedition.begin_battle()` → `_start_stage()`.
+- 보상/결과: 전투가 끝나면 `_consume_result` 가 `Expedition.report_result()` 를 부르고 `★ 보상 고르기`/`원정 결과 보기` 버튼(`_next_button`)을 띄운다. 누르면 오버레이(`_show_reward_overlay` / `_show_end_overlay`, z_index 80)가 열린다. 선택은 `_on_loot_pressed / _on_recruit_pressed / _on_train_pressed / _on_advance_pressed / _on_new_run_pressed`.
+- 빠른 데모: `_quick_demo=true`(좌측 `⚡ 빠른 데모 보기` / `▶ 원정으로 돌아가기`). 예전 방식(자동 전투 시작 · `다음 전투` · 파티 시험 소시오패스 데모)이며 `_set_demo_mode()` 가 진입점. 원정 상태(`_exp`)는 보존된다.
 - 틱 소비: `_process(delta)` 가 `_acc += delta * _speed` 후 50ms마다 `_advance_one_tick()` 호출 → `engine.step_tick()` → `_consume_events(engine.events)`.
 - 연출: `_spawn_beam(from_id, to_id, color, width)` (`Line2D`), `_spawn_float(text, world_pos, color, font_size, offset)` (`Label` 트윈). 좌표는 `_unit_center(uid)` (타일 전역 중심 → `_beam_layer` 로컬).
 - 타일 갱신: `_refresh_unit_view(uid)` → `UnitView.refresh(unit)`. 새 상태 키를 타일에 보여주려면 `unit_view.gd` 도 수정.
-- 무기 교체: `_on_weapon_choice(hero_idx, weapon_id)` → `_hero_loadout` 변경 → `_start_stage(_stage_idx)`.
-- 스테이지 이동: `_on_next_pressed()` — WIN이면 다음 전투(4전투 후 처음으로), 아니면 같은 전투 재시도.
+- 무기 교체: `_on_weapon_choice(hero_idx, weapon_id)` — 원정은 `PREP` 에서만 `Expedition.equip()` 후 `_refresh_prep()`(전투 시작 안 함), 빠른 데모는 `_start_stage(_stage_idx)` 재시작.
+- 스테이지 이동: 원정은 보상 오버레이의 `다음 준비 단계 →`(`Expedition.advance()` → `_enter_prep()`). 빠른 데모의 `_on_next_pressed()` 만 WIN이면 다음 전투(4전투 후 처음으로), 아니면 같은 전투 재시도.
+- 아이콘은 번들 폰트에 있는 글리프(★ ◆ ▲ ♪ ❖ ☀ ✓ ▶ 등)만 쓴다. 🎁🎉🧭🎒🔗✔ 등은 네모로 나오므로 금지.
 
 ## 3. 테스트 · 검증 규칙
 
-- 기본 회귀: `godot --headless --path . --script res://tests/test_runner.gd` → **0 failed** 여야 한다.
-- 씬 스모크: `godot --headless --path . --script res://tests/ui_smoke.gd` → **0 failed**.
+- 기본 회귀: `godot --headless --path . --script res://tests/test_runner.gd` → **0 failed** 여야 한다(현재 858 checks).
+- 씬 스모크: `godot --headless --path . --script res://tests/ui_smoke.gd` → **0 failed**(현재 189 checks: 원정 루프 73 + 빠른 데모 회귀 116).
+- Godot 이 없으면 GitHub 릴리스(`Godot_v4.3-stable_linux.x86_64.zip`)를 받아 실행할 수 있다. 화면 확인은 `xvfb-run` + `--rendering-driver opengl3` + `get_viewport().get_texture().get_image().save_png()`.
+- 새 기대값은 엔진 출력을 베끼지 말고 손계산 또는 독립 구현(Python)으로 만든다. 예: `qa_fixtures.trait_cases`(손계산), `qa_fixtures.expedition.draw_cases`(독립 Python 추첨 구현으로 교차 계산).
 - 참조 대조: 루트의 `../PHASE1-VERIFY.py`(stdlib)는 명세의 독립 참조 시뮬레이터다. 엔진 수치·순서를 바꾸면 양쪽 결과가 같은지 확인하고, 다르면 **규칙 문서 → 참조 → 엔진 → 데이터 → 테스트** 순으로 함께 고친다.
 - 회귀 기대값은 `data/phase1_data.json > qa_fixtures` 와 `test_runner.gd` 에 있다. 데이터 수치를 바꾸면 기대값을 "통과하도록" 임의 수정하지 말고, 명세 변경 근거를 커밋 메시지에 남긴다.
 - 새 성격·효과·대상 모드·적 패턴을 추가하면 최소 1개의 결정론적 픽스처(고정 시드·배치·기대값)를 `qa_fixtures` 와 `test_runner.gd` 에 추가한다.
@@ -111,8 +134,8 @@ tests/ui_smoke.gd                메인 씬 스모크 테스트 (SceneTree 스�
 
 ## 4. 작업 순서 (남은 Phase 1 작업을 이어받을 때)
 
-1. **준비 화면**: 영입 vs 단련 선택(후보 3인 seed42 고정 목록 M01,M02,R01 / 단계2 R01,R02,W04), 후보 추첨(§4.6 Fisher–Yates + 정적 연결 우선 + 동일 직업 최대 2장), 보관함 4칸·전리품 무기(일반 검/지팡이/활) 획득·교체·폐기.
-2. **배치 편집·연쇄 미리보기**: 드래그로 슬롯 이동, 정적 연결선(실선/점선)과 끊김 이유, 상황부(❄️/⚠️) 배지. 미리보기 계산도 엔진 데이터에서 읽는다.
+1. ~~준비 화면 · 영입 vs 단련 · 보관함~~ **1차 완료**(`expedition.gd`). 남은 것: 명세 §4.6 의 정적 연결 우선 추첨과 seed42 고정 후보 목록(M01,M02,R01 / R01,R02,W04) 맞추기(현재는 동일 직업 최대 2장만 적용, 후보 목록은 명세와 다름), 전리품 교체·폐기 UI, 단련 대상 선택(현재 대장 고정).
+2. ~~배치 편집·연쇄 미리보기~~ **1차 완료**(탭 선택 이동/맞교환 · `preview_links`). 남은 것: 드래그, 실선/점선 구분, 끊김 이유 문구, 상황부(❄️/⚠️) 배지.
 3. **결과 역추적**: 최대 콤보 타임라인(기점→반응1→반응2), 기여도, 패배 원인, 최근 사건 로그 확장.
 4. **저장/복구**(준비 스냅샷·run_seed·단계), 재현·재시도.
 5. **자동 시뮬레이션 스윕** (`--sweep` 동등: 100시드 × S1·S2·P1·P2, 고정 로스터)과 회귀 케이스 편입.
@@ -129,6 +152,7 @@ tests/ui_smoke.gd                메인 씬 스모크 테스트 (SceneTree 스�
 ## 6. 커밋 전 체크리스트
 
 - [ ] `tests/test_runner.gd` 0 failed, `tests/ui_smoke.gd` 0 failed
+- [ ] 새 아이콘이 번들 폰트에 있는 글리프인가(네모로 보이지 않는가)
 - [ ] 새 수치가 `phase1_data.json` 에 있고 코드에 매직 넘버 없음
 - [ ] UI에 규칙 하드코딩 없음(라벨·설명은 `tags`/`labels`/`ui_rules_ko` 또는 엔진 이벤트에서)
 - [ ] UI 문구가 쉬운 한글(`앞1~3/뒤1~3`, `단련 0`, `🎯 노출 · ⚡ 공명 · 🔥 추격 · 🛡️ 보호 · ❄️ 경고`)인가

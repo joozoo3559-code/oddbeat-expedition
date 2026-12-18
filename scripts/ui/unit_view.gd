@@ -31,6 +31,9 @@ var _spark: Polygon2D
 var _hit_overlay: ColorRect
 var _built: bool = false
 var _body_color: Color = Color("#8fb4ff")
+var _select_frame: Panel
+var _select_label: Label
+var _selected: bool = false
 
 
 func _init() -> void:
@@ -102,6 +105,19 @@ func clear_solo_badge() -> void:
 	_solo_label.visible = false
 	_bg_style.border_color = Color("#2e3858")
 	_bg_style.set_border_width_all(1)
+
+
+## 준비 단계 선택 표시: 두꺼운 금색 테두리 + "선택됨" 이름표(색만이 아니라 글자도 병기).
+func set_selected(on: bool, text: String = "선택됨") -> void:
+	_ensure_built()
+	_selected = on
+	_select_frame.visible = on
+	_select_label.visible = on
+	_select_label.text = "✓ " + text
+
+
+func is_selected() -> bool:
+	return _selected
 
 
 ## 반응·피해 순간의 짧은 깜빡임
@@ -340,6 +356,29 @@ func _ensure_built() -> void:
 	])
 	_spark.visible = false
 	add_child(_spark)
+
+	_select_frame = Panel.new()
+	_select_frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_select_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sel := StyleBoxFlat.new()
+	sel.bg_color = Color(1.0, 0.82, 0.25, 0.10)
+	sel.border_color = Color("#ffd166")
+	sel.set_border_width_all(4)
+	sel.set_corner_radius_all(8)
+	_select_frame.add_theme_stylebox_override("panel", sel)
+	_select_frame.visible = false
+	add_child(_select_frame)
+
+	_select_label = Label.new()
+	_select_label.position = Vector2(8, 74)
+	_select_label.size = Vector2(56, 18)
+	_select_label.add_theme_font_size_override("font_size", 11)
+	_select_label.add_theme_color_override("font_color", Color("#ffd166"))
+	_select_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_select_label.add_theme_constant_override("outline_size", 4)
+	_select_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_select_label.visible = false
+	add_child(_select_label)
 
 	_ko_overlay = ColorRect.new()
 	_ko_overlay.position = Vector2(0, 0)

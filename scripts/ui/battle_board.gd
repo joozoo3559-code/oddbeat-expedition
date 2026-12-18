@@ -10,6 +10,7 @@ extends Control
 const CombatEngine = preload("res://scripts/core/combat_engine.gd")
 const DataLoader = preload("res://scripts/core/data_loader.gd")
 const UnitView = preload("res://scripts/ui/unit_view.gd")
+const Expedition = preload("res://scripts/core/expedition.gd")
 
 const TAG_COLORS := {
 	"N": Color("#ffd166"),
@@ -43,6 +44,24 @@ var _slot_views: Dictionary = {}     # "ally:F2" -> UnitView / "enemy:F2" -> Uni
 var _weapon_buttons: Dictionary = {} # "0:S" -> Button
 var _demo_mode: int = 0              # 0 기본 파티 / 1 소시오패스 혼자 / 2 소시오패스 + 동료 붙임 (labels.demo_modes)
 var _demo_button: Button
+var _demo_box: VBoxContainer          # 파티 시험(소시오패스 데모) — 빠른 데모에서만 보인다
+var _mode_button: Button              # 원정 ↔ 빠른 데모 전환
+var _restart_button: Button
+var _start_button: Button             # ⚔ 전투 시작 (준비 단계에서만)
+var _ally_title: Label
+var _stash_label: Label
+
+# --- 원정 루프 (준비 → 전투 → 보상) : 규칙은 expedition.gd / combat_engine.gd, 여기는 그리기·입력만 ---
+var _exp: Expedition = null
+var _quick_demo: bool = false         # true 면 예전 방식(자동 전투 시작 · 다음 전투) 빠른 데모
+var _phase: String = "BATTLE"         # PREP / BATTLE / REWARD / VICTORY / DEFEAT
+var _selected_slot: String = ""
+var _run_no: int = 0
+var _ally_cells: Dictionary = {}      # "F2" -> UnitView 또는 빈칸 Panel (눌러서 자리 이동)
+var _preview_layer: Control
+var _preview_dirty: bool = false
+var _preview_wait: int = 0
+var _overlay: Control = null
 
 # --- 노드 ---
 var _beam_layer: Control
@@ -64,9 +83,10 @@ var _rules_label: Label
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_data = DataLoader.load_data()
+	_exp = Expedition.new(_data)
 	_init_demo_loadout()
 	_build_ui()
-	_start_stage(1)
+	_begin_new_expedition()
 
 
 # ============================================================
@@ -156,12 +176,12 @@ func _build_ui() -> void:
 		top.add_child(sbtn)
 		_speed_buttons[float(entry[1])] = sbtn
 
-	var restart_btn := Button.new()
-	restart_btn.text = "처음부터"
-	restart_btn.custom_minimum_size = Vector2(96, 34)
-	restart_btn.add_theme_font_size_override("font_size", 13)
-	restart_btn.pressed.connect(_on_restart_pressed)
-	top.add_child(restart_btn)
+	_restart_button = Button.new()
+	_restart_button.text = "처음부터"
+	_restart_button.custom_minimum_size = Vector2(96, 34)
+	_restart_button.add_theme_font_size_override("font_size", 13)
+	_restart_button.pressed.connect(_on_restart_pressed)
+	top.add_child(_restart_button)
 
 	# ---- 가운데 3열 ----
 	var middle := HBoxContainer.new()
@@ -193,15 +213,23 @@ func _build_ui() -> void:
 
 	var sep0 := HSeparator.new()
 	left_box.add_child(sep0)
-	left_box.add_child(_make_label("파티 시험", 14, Color("#f2f6ff")))
+	_mode_button = Button.new()
+	_mode_button.custom_minimum_size = Vector2(0, 32)
+	_mode_button.add_theme_font_size_override("font_size", 12)
+	_mode_button.pressed.connect(_on_mode_button)
+	left_box.add_child(_mode_button)
+	_demo_box = VBoxContainer.new()
+	_demo_box.add_theme_constant_override("separation", 4)
+	left_box.add_child(_demo_box)
+	_demo_box.add_child(_make_label("파티 시험", 14, Color("#f2f6ff")))
 	_demo_button = Button.new()
 	_demo_button.custom_minimum_size = Vector2(0, 28)
 	_demo_button.add_theme_font_size_override("font_size", 11)
 	_demo_button.pressed.connect(_on_demo_button)
-	left_box.add_child(_demo_button)
+	_demo_box.add_child(_demo_button)
 	var demo_hint := _make_label("눌러서 바꿔요. 소시오패스는 위·아래·양옆에 동료가 없을 때만 각성해요.", 10, Color("#9fb3d9"))
 	demo_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	left_box.add_child(demo_hint)
+	_demo_box.add_child(demo_hint)
 	_update_demo_button()
 
 	var sep1 := HSeparator.new()
@@ -213,6 +241,9 @@ func _build_ui() -> void:
 	_weapon_rows = VBoxContainer.new()
 	_weapon_rows.add_theme_constant_override("separation", 3)
 	left_box.add_child(_weapon_rows)
+	_stash_label = _make_label("", 10, Color("#ffb347"))
+	_stash_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left_box.add_child(_stash_label)
 
 	# 가운데: 적 보드 + 2×3 아군 보드
 	var center := VBoxContainer.new()
@@ -236,15 +267,23 @@ func _build_ui() -> void:
 	_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	center.add_child(_banner_label)
 
-	var ally_title := _make_label("우리 대원 — 위·아래·양옆으로 붙어야 연쇄! (대각선 X)", 14, Color("#a1f0c9"))
-	center.add_child(ally_title)
+	_ally_title = _make_label("우리 대원 — 위·아래·양옆으로 붙어야 연쇄! (대각선 X)", 14, Color("#a1f0c9"))
+	center.add_child(_ally_title)
 	var ally_center := CenterContainer.new()
 	center.add_child(ally_center)
 	_ally_grid = GridContainer.new()
 	_ally_grid.columns = 3
-	_ally_grid.add_theme_constant_override("h_separation", 8)
-	_ally_grid.add_theme_constant_override("v_separation", 6)
+	_ally_grid.add_theme_constant_override("h_separation", 10)
+	_ally_grid.add_theme_constant_override("v_separation", 8)
 	ally_center.add_child(_ally_grid)
+
+	_start_button = Button.new()
+	_start_button.text = str(_data.get("labels", {}).get("expedition", {}).get("start_button", "⚔ 전투 시작"))
+	_start_button.custom_minimum_size = Vector2(0, 44)
+	_start_button.add_theme_font_size_override("font_size", 17)
+	_start_button.visible = false
+	_start_button.pressed.connect(_on_start_pressed)
+	center.add_child(_start_button)
 
 	# 오른쪽 패널: 최근 사건 + 결과 + 규칙 요약
 	var right_panel := _make_panel()
@@ -294,6 +333,12 @@ func _build_ui() -> void:
 	bottom.add_child(seed_note)
 
 	# ---- 연출 레이어 (Line2D 빔 + 떠오르는 라벨) ----
+	_preview_layer = Control.new()
+	_preview_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_preview_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_preview_layer.z_index = 40
+	add_child(_preview_layer)
+
 	_beam_layer = Control.new()
 	_beam_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_beam_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -329,7 +374,14 @@ func _make_label(text: String, font_size: int, color: Color) -> Label:
 
 func _start_stage(stage_idx: int) -> void:
 	_stage_idx = clampi(stage_idx, 1, maxi(1, _data.get("encounters", []).size()))
-	_sync_demo_ranks()
+	if _quick_demo:
+		_sync_demo_ranks()
+	_phase = "BATTLE"
+	_selected_slot = ""
+	_clear_preview_layer()
+	_close_overlay()
+	if _start_button != null:
+		_start_button.visible = false
 	_acc = 0.0
 	_paused = false
 	_last_result = ""
@@ -339,26 +391,35 @@ func _start_stage(stage_idx: int) -> void:
 	_clear_beam_layer()
 
 	var seed: int = (42 + (_stage_idx - 1) * int(_data["balance"].get("combat_seed_step", 1009))) & 0xFFFFFFFF
+	if not _quick_demo:
+		seed = _exp.combat_seed()
 	var hero_defs: Array = []
 	for h in _hero_loadout:
 		hero_defs.append({
 			"id": str(h["id"]), "card_id": str(h["card_id"]), "name": str(h["name"]),
 			"slot": str(h["slot"]), "class_id": str(h["class_id"]),
 			"weapon_id": str(h["weapon_id"]), "personality_id": str(h["personality_id"]),
-			"rank": int(h["rank"])
+			"rank": int(h["rank"]), "trait_ids": (h.get("trait_ids", []) as Array).duplicate()
 		})
 	_engine = CombatEngine.new()
 	_engine.setup(_data, _stage_idx, seed, hero_defs, true)
 
 	var enc: Dictionary = _engine.encounter
-	_stage_label.text = "서리 고개 %d/4 · %s" % [_stage_idx, str(enc.get("name", ""))]
-	_enemy_title.text = "적 — %s" % str(enc.get("name", ""))
+	_update_stage_labels()
+	_ally_title.text = "우리 대원 — 위·아래·양옆으로 붙어야 연쇄! (대각선 X)"
 	_banner_label.text = _stage_banner_text()
 
 	_rebuild_boards()
 	_rebuild_weapon_panel()
+	_update_mode_ui()
 	_append_log("전투 %d — %s 시작 (시드 %d)" % [_stage_idx, str(enc.get("name", "")), seed])
 	_update_timer()
+
+
+func _update_stage_labels() -> void:
+	var enc: Dictionary = _engine.encounter
+	_stage_label.text = "서리 고개 %d/4 · %s" % [_stage_idx, str(enc.get("name", ""))]
+	_enemy_title.text = "적 — %s" % str(enc.get("name", ""))
 
 
 func _stage_banner_text() -> String:
@@ -378,6 +439,7 @@ func _rebuild_boards() -> void:
 		c.queue_free()
 	_unit_views.clear()
 	_slot_views.clear()
+	_ally_cells.clear()
 
 	# 적 보드: 위쪽 = 적 뒷줄(B1~B3), 아래쪽 = 적 앞줄(F1~F3) — 우리 앞줄과 마주 본다
 	for slot in ENEMY_CELL_ORDER:
@@ -400,10 +462,17 @@ func _rebuild_boards() -> void:
 				hero = h
 				break
 		if hero.is_empty():
-			_ally_grid.add_child(_make_placeholder("빈칸 · " + DataLoader.slot_name(_data, slot)))
+			var ph := _make_placeholder("빈칸 · " + DataLoader.slot_name(_data, slot))
+			ph.mouse_filter = Control.MOUSE_FILTER_STOP
+			ph.gui_input.connect(_on_cell_input.bind(slot))
+			_ally_grid.add_child(ph)
+			_ally_cells[slot] = ph
 		else:
 			var view := _make_unit_view(hero, "ally:" + slot)
+			view.gui_input.connect(_on_cell_input.bind(slot))
 			_ally_grid.add_child(view)
+			_ally_cells[slot] = view
+	_apply_selection()
 
 
 func _make_placeholder(text: String) -> Panel:
@@ -451,7 +520,7 @@ func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
 		var ev_tag: String = str(ev.get("tag", ""))
 		info = {
 			"id": str(unit["id"]), "is_enemy": false, "slot": str(unit["slot"]),
-			"name": "%s · %s" % [str(unit["name"]), str(cls.get("name", ""))],
+			"name": "%s · %s%s" % [str(unit["name"]), str(cls.get("name", "")), _trait_icons(unit)],
 			"slot_text": "%s · %s" % [DataLoader.slot_name(_data, str(unit["slot"])), DataLoader.rank_label(_data, int(unit["rank"]))],
 			"person_text": "%s\n%s → %s" % [str(pers.get("name", "")), str(pers.get("input_ko", "")), str(pers.get("output_ko", ""))],
 			"badge_text": "%s · %s · %s %s" % [kind_label, str(wpn.get("name", "")), str(sk.get("name", "")), str(_data["tags"].get(ev_tag, {}).get("icon", ""))],
@@ -495,6 +564,13 @@ func _rebuild_weapon_panel() -> void:
 			wbtn.custom_minimum_size = Vector2(0, 24)
 			wbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			wbtn.set_pressed_no_signal(str(h["weapon_id"]) == wid)
+			if not _quick_demo:
+				# 원정: 정석 무기 + 보관함에 있는 전리품만 끼울 수 있고, 준비 단계에서만 바꾼다
+				var can_use: bool = _exp.can_equip(i, wid)
+				wbtn.disabled = (not can_use) or _phase != "PREP"
+				if not can_use:
+					wbtn.text = "잠김 " + wbtn.text
+					wbtn.tooltip_text = str(_data.get("labels", {}).get("expedition", {}).get("weapon_locked", ""))
 			wbtn.pressed.connect(_on_weapon_choice.bind(i, wid))
 			line.add_child(wbtn)
 			_weapon_buttons["%d:%s" % [i, wid]] = wbtn
@@ -508,6 +584,20 @@ func _rebuild_weapon_panel() -> void:
 		summary.clip_text = true
 		row_box.add_child(summary)
 		_weapon_rows.add_child(row_box)
+	_update_stash_label()
+
+
+func _update_stash_label() -> void:
+	if _stash_label == null:
+		return
+	if _quick_demo or _exp == null:
+		_stash_label.text = ""
+		return
+	var L: Dictionary = _data.get("labels", {}).get("expedition", {})
+	var names: Array = []
+	for w in _exp.stash:
+		names.append(str(_engine.weapons_by_id.get(str(w), {}).get("full_name", w)))
+	_stash_label.text = "◆ %s %d/%d: %s" % [str(L.get("stash_title", "보관함")), _exp.stash.size(), int(_data["balance"].get("stash_capacity", 4)), ", ".join(names) if not names.is_empty() else str(L.get("stash_empty", "비어 있음"))]
 
 
 # ============================================================
@@ -519,6 +609,7 @@ func _on_demo_button() -> void:
 
 
 func _set_demo_mode(mode: int) -> void:
+	_quick_demo = true
 	var names: Array = _data.get("labels", {}).get("demo_modes", [])
 	_demo_mode = posmod(mode, maxi(1, names.size()))
 	_init_demo_loadout()
@@ -598,10 +689,21 @@ func _set_speed_visual(speed: float) -> void:
 
 
 func _on_restart_pressed() -> void:
-	_start_stage(1)
+	if _quick_demo:
+		_start_stage(1)
+	else:
+		_run_no += 1
+		_begin_new_expedition()
 
 
 func _on_next_pressed() -> void:
+	if not _quick_demo:
+		# 원정: 결과를 본 뒤 보상 선택 / 원정 결과 화면을 연다
+		if _phase == "REWARD":
+			_show_reward_overlay()
+		elif _phase == "VICTORY" or _phase == "DEFEAT":
+			_show_end_overlay()
+		return
 	if _last_result == "WIN":
 		if _stage_idx < _data.get("encounters", []).size():
 			_start_stage(_stage_idx + 1)
@@ -619,6 +721,14 @@ func _on_weapon_choice(hero_idx: int, weapon_id: String) -> void:
 		# 이미 그 무기면 표시만 되돌린다
 		_rebuild_weapon_panel()
 		return
+	if not _quick_demo:
+		# 준비 단계에서만 교체. 교체해도 전투는 시작되지 않는다.
+		if _phase != "PREP" or not _exp.equip(hero_idx, weapon_id):
+			_rebuild_weapon_panel()
+			return
+		_refresh_prep()
+		_append_log("무기 교체 — %s: %s(%s · %s)" % [str(h["name"]), str(_engine.weapons_by_id.get(weapon_id, {}).get("name", weapon_id)), _engine.weapon_kind_label_for(str(h["class_id"]), weapon_id), str(_engine.skill_of(str(h["class_id"]), weapon_id).get("name", ""))])
+		return
 	h["weapon_id"] = weapon_id
 	var kind: String = _engine.weapon_kind_label_for(str(h["class_id"]), weapon_id)
 	var sk: Dictionary = _engine.skill_of(str(h["class_id"]), weapon_id)
@@ -632,7 +742,12 @@ func _on_weapon_choice(hero_idx: int, weapon_id: String) -> void:
 # ============================================================
 
 func _process(delta: float) -> void:
-	if _engine == null or _engine.finished or _paused:
+	if _preview_dirty and _phase == "PREP":
+		_preview_wait -= 1
+		if _preview_wait <= 0:
+			_preview_dirty = false
+			_draw_preview_links()    # 레이아웃이 잡힌 뒤 한 번 더 그려 좌표를 맞춘다
+	if _engine == null or _engine.finished or _paused or _phase != "BATTLE":
 		return
 	var tick_sec: float = float(_data["balance"].get("tick_ms", 50)) / 1000.0
 	_acc += delta * _speed
@@ -730,6 +845,9 @@ func _consume_events(evs: Array) -> void:
 					elif cat == "skill":
 						fcolor = Color("#ffe08a")
 						fsize = 21
+					elif cat == "trait":
+						fcolor = Color("#ffd98a")
+						fsize = 17
 					else:
 						fcolor = Color("#e6ecff")
 						fsize = 14
@@ -757,6 +875,8 @@ func _consume_events(evs: Array) -> void:
 				_spawn_float("⬆ +%d" % int(ev["amount"]), _unit_center(bid), Color("#ffe08a"), 18, Vector2(0, 14))
 				_append_log("%s · ⬆ 다음 기본 공격 +%d → %s" % [_time_text(int(ev["tick"])), int(ev["amount"]), _unit_name(bid)])
 				changed[bid] = true
+			"trait":
+				_consume_trait(ev, changed)
 			"solo_state":
 				_consume_solo_state(ev, changed)
 			"warning":
@@ -778,6 +898,17 @@ func _consume_events(evs: Array) -> void:
 	# 타일 갱신
 	for uid in changed.keys():
 		_refresh_unit_view(str(uid))
+
+
+## 혼자 단련 특성이 터진 순간: 아이콘+이름으로 병기(색만 쓰지 않는다).
+func _consume_trait(ev: Dictionary, changed: Dictionary) -> void:
+	var tr: Dictionary = _engine.traits_by_id.get(str(ev.get("trait_id", "")), {})
+	var uid: String = str(ev["unit_id"])
+	_spawn_float("%s %s" % [str(tr.get("icon", "")), str(tr.get("name", ""))], _unit_center(uid), Color("#ffd166"), 14, Vector2(0, -30))
+	var kind: String = str(tr.get("kind", ""))
+	if kind == "on_kill_shield" or kind == "on_hurt_shield":
+		_append_log("%s · %s %s — %s 보호막 %d" % [_time_text(int(ev["tick"])), str(tr.get("icon", "")), str(tr.get("name", "")), _unit_name(uid), int(ev["amount"])])
+	changed[uid] = true
 
 
 ## 소시오패스 상태가 바뀐 순간(각성 / 광란 / 붙어 있음 / 해제)을 아이콘+이름으로 알린다.
@@ -838,6 +969,19 @@ func _consume_result(ev: Dictionary) -> void:
 	]
 	_result_label.text = stats
 	_result_label.add_theme_color_override("font_color", Color("#ffd166") if res == "WIN" else Color("#ff9a9a"))
+	if not _quick_demo:
+		var ph: String = _exp.report_result(res)
+		_phase = ph
+		match ph:
+			"REWARD":
+				_next_button.text = "★ 보상 고르기"
+			"VICTORY":
+				_next_button.text = "★ 원정 결과 보기"
+			_:
+				_next_button.text = "💀 원정 결과 보기"
+		_next_button.visible = true
+		_append_log("%s %.1f초" % [head, t_sec])
+		return
 	if _last_result == "WIN":
 		if _stage_idx < _data.get("encounters", []).size():
 			var next_enc: Dictionary = _data["encounters"][_stage_idx]
@@ -851,11 +995,435 @@ func _consume_result(ev: Dictionary) -> void:
 
 
 # ============================================================
+# 원정 루프: 준비(PREP) · 자리 이동 · 연쇄 예상선 · 보상 선택
+# ============================================================
+
+func _exp_labels() -> Dictionary:
+	return _data.get("labels", {}).get("expedition", {})
+
+
+## 새 원정: 시드는 데이터(expedition.start_seed + new_run_seed_step × 원정 번호). 게임을 열면 곧바로 준비 단계.
+func _begin_new_expedition() -> void:
+	var cfg: Dictionary = _data.get("expedition", {})
+	_quick_demo = false
+	_demo_mode = 0
+	_update_demo_button()
+	_exp.new_run(int(cfg.get("start_seed", 42)) + _run_no * int(cfg.get("new_run_seed_step", 101)))
+	_enter_prep()
+
+
+func _enter_prep() -> void:
+	_quick_demo = false
+	_phase = "PREP"
+	_stage_idx = _exp.stage_idx
+	_hero_loadout = _exp.party
+	_selected_slot = ""
+	_acc = 0.0
+	_paused = false
+	_last_result = ""
+	_log_lines = []
+	_result_label.text = ""
+	_next_button.visible = false
+	_clear_beam_layer()
+	_close_overlay()
+	_refresh_prep()
+	_append_log("▶ 준비 단계 — 전투 %d (자리·무기를 정하고 '전투 시작')" % _stage_idx)
+
+
+## 준비 화면 갱신: 현재 배치로 전투 직전 상태의 엔진을 만들어 보드·예상선을 다시 그린다(틱은 진행하지 않음).
+func _refresh_prep() -> void:
+	var seed: int = _exp.combat_seed()
+	_engine = CombatEngine.new()
+	_engine.setup(_data, _exp.stage_idx, seed, _exp.hero_defs(), true)
+	_update_stage_labels()
+	_banner_label.text = _stage_banner_text()
+	_rebuild_boards()
+	_rebuild_weapon_panel()
+	_update_mode_ui()
+	_update_timer()
+	_start_button.visible = _phase == "PREP"
+	_ally_title.text = "우리 대원 — %s" % str(_exp_labels().get("prep_help", "")) if _phase == "PREP" else "우리 대원 — 위·아래·양옆으로 붙어야 연쇄! (대각선 X)"
+	_draw_preview_links()
+	_preview_dirty = _phase == "PREP"
+	_preview_wait = 2
+
+
+func _on_start_pressed() -> void:
+	if _phase != "PREP" or _exp == null:
+		return
+	if _exp.begin_battle():
+		_start_stage(_exp.stage_idx)
+
+
+## 칸(대원/빈칸)을 눌렀을 때: 마우스 클릭과 터치(마우스로 변환됨) 모두 여기로 들어온다.
+func _on_cell_input(event: InputEvent, slot: String) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_on_cell_pressed(slot)
+
+
+## 선택 → 이동/맞교환. 같은 칸을 다시 누르면 선택 취소. 규칙(이동·맞교환)은 expedition.gd.
+func _on_cell_pressed(slot: String) -> void:
+	if _quick_demo or _phase != "PREP" or _exp == null:
+		return
+	if _selected_slot == "":
+		if _exp.hero_index_at(slot) >= 0:
+			_selected_slot = slot
+			_apply_selection()
+		return
+	if slot == _selected_slot:
+		_selected_slot = ""
+		_apply_selection()
+		return
+	var kind: String = _exp.move_hero(_selected_slot, slot)
+	_selected_slot = ""
+	if kind != "none":
+		_refresh_prep()
+		_append_log("자리 %s — 연쇄 예상선이 바뀌었어요" % ("이동" if kind == "move" else "맞교환"))
+	else:
+		_apply_selection()
+
+
+func _apply_selection() -> void:
+	var sel_name: String = ""
+	for slot in _ally_cells.keys():
+		var cell = _ally_cells[slot]
+		if cell is UnitView:
+			(cell as UnitView).set_selected(str(slot) == _selected_slot, str(_exp_labels().get("selected", "선택됨")))
+			if str(slot) == _selected_slot:
+				sel_name = _unit_name((cell as UnitView).unit_id)
+	if _phase == "PREP" and _banner_label != null:
+		if _selected_slot != "":
+			_banner_label.text = str(_exp_labels().get("move_hint", "%s")) % sel_name
+		else:
+			_banner_label.text = _preview_summary_text()
+
+
+func _clear_preview_layer() -> void:
+	if _preview_layer == null:
+		return
+	for c in _preview_layer.get_children():
+		_preview_layer.remove_child(c)
+		c.queue_free()
+
+
+## 엔진이 알려 주는 정적 연결(preview_links)을 Line2D 로 그린다. 규칙 계산은 엔진.
+func _draw_preview_links() -> void:
+	_clear_preview_layer()
+	if _engine == null or _phase != "PREP":
+		return
+	var links: Array = _engine.preview_links()
+	for lk in links:
+		_add_preview_line(str(lk["from_id"]), str(lk["to_id"]), str(lk["tag"]), str(lk["source"]) == "skill")
+	if _selected_slot == "" and _banner_label != null:
+		_banner_label.text = _preview_summary_text()
+
+
+func _preview_summary_text() -> String:
+	var L: Dictionary = _exp_labels()
+	var links: Array = _engine.preview_links() if _engine != null else []
+	if links.is_empty():
+		return str(L.get("links_none", ""))
+	var parts: Array = []
+	for lk in links:
+		if parts.size() >= 3:
+			break
+		var f: String = _unit_name(str(lk["from_id"]))
+		var t: String = _unit_name(str(lk["to_id"]))
+		parts.append("%s → %s %s" % [f, t, str(_data["tags"].get(str(lk["tag"]), {}).get("icon", ""))])
+	return "%s · %s" % [str(L.get("links_head", "%d")) % links.size(), " / ".join(parts)]
+
+
+func _add_preview_line(from_id: String, to_id: String, tag: String, is_skill: bool) -> void:
+	var a: Vector2 = _unit_center(from_id)
+	var b: Vector2 = _unit_center(to_id)
+	var col: Color = TAG_COLORS.get(tag, Color.WHITE)
+	col.a = 0.85
+	var line := Line2D.new()
+	line.width = 3.0 if is_skill else 5.0
+	line.default_color = col
+	line.antialiased = true
+	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	line.end_cap_mode = Line2D.LINE_CAP_ROUND
+	line.joint_mode = Line2D.LINE_JOINT_ROUND
+	var mid: Vector2
+	if from_id == to_id:
+		line.points = PackedVector2Array([a + Vector2(-26, -6), a + Vector2(-16, -46), a + Vector2(0, -56), a + Vector2(16, -46), a + Vector2(26, -6)])
+		mid = a + Vector2(0, -56)
+	else:
+		# 서로 반대 방향 연결이 겹치지 않도록 진행 방향의 오른쪽으로 살짝 비켜 그린다
+		var dir: Vector2 = (b - a).normalized() if (b - a).length() > 0.01 else Vector2(1, 0)
+		var off: Vector2 = Vector2(-dir.y, dir.x) * 7.0
+		line.points = PackedVector2Array([a + off, b + off])
+		mid = (a + b) * 0.5 + off
+	line.z_index = 1
+	_preview_layer.add_child(line)
+	var icon := _make_label(str(_data["tags"].get(tag, {}).get("icon", "")), 14, col)
+	icon.position = mid - Vector2(8, 11)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.z_index = 2
+	_preview_layer.add_child(icon)
+
+
+# ---- 보상 / 결과 오버레이 ----
+
+func _close_overlay() -> void:
+	if _overlay != null and is_instance_valid(_overlay):
+		remove_child(_overlay)
+		_overlay.queue_free()
+	_overlay = null
+
+
+## 화면 가운데에 패널을 띄우고 내용 VBox 를 돌려준다. 뒤 화면은 누를 수 없게 막는다.
+func _open_overlay(width: float) -> VBoxContainer:
+	_close_overlay()
+	_overlay = Control.new()
+	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay.z_index = 80
+	_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0.03, 0.04, 0.09, 0.78)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_overlay.add_child(dim)
+	var cc := CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(cc)
+	var panel := _make_panel()
+	panel.custom_minimum_size = Vector2(width, 0)
+	cc.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
+	return box
+
+
+func _overlay_button(text: String, enabled: bool, cb: Callable, min_h: float = 52.0) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0, min_h)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", 13)
+	b.disabled = not enabled
+	b.pressed.connect(cb)
+	return b
+
+
+func _weapon_standard_for_text(weapon_id: String) -> String:
+	var names: Array = []
+	for cid in _data.get("standard_weapon", {}).keys():
+		if str(_data["standard_weapon"][cid]) == weapon_id:
+			names.append(str(_engine.classes_by_id.get(str(cid), {}).get("name", cid)))
+	return "%s 정석 · 나머지가 끼면 변칙" % "/".join(names)
+
+
+func _show_reward_overlay() -> void:
+	if _exp == null or _exp.phase != "REWARD":
+		return
+	var L: Dictionary = _exp_labels()
+	var box := _open_overlay(860.0)
+	box.add_child(_make_label(str(L.get("reward_title", "%d")) % _exp.stage_idx, 20, Color("#ffd166")))
+
+	# ① 무기 전리품
+	box.add_child(_make_label(str(L.get("loot_title", "")), 14, Color("#f2f6ff")))
+	var loot_row := HBoxContainer.new()
+	loot_row.add_theme_constant_override("separation", 8)
+	box.add_child(loot_row)
+	var can_loot: bool = not _exp.loot_resolved
+	for wid in _exp.offers.get("loot", []):
+		var w: Dictionary = _engine.weapons_by_id.get(str(wid), {})
+		var txt: String = "%s %s\n%s" % [str(w.get("icon", "")), str(w.get("full_name", wid)), _weapon_standard_for_text(str(wid))]
+		var lb := _overlay_button(txt, can_loot, _on_loot_pressed.bind(str(wid)))
+		lb.name = "Loot_" + str(wid)
+		loot_row.add_child(lb)
+	var skip := _overlay_button(str(L.get("loot_skip", "")), can_loot, _on_skip_loot_pressed)
+	skip.name = "LootSkip"
+	loot_row.add_child(skip)
+
+	# ② 동료 영입 vs 혼자 단련
+	box.add_child(HSeparator.new())
+	box.add_child(_make_label(str(L.get("growth_title", "")), 14, Color("#f2f6ff")))
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 14)
+	box.add_child(cols)
+	var can_grow: bool = not _exp.growth_done
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", 6)
+	cols.add_child(left)
+	left.add_child(_make_label(str(L.get("recruit_title", "")), 13, Color("#a1f0c9")))
+	if _exp.offers.get("recruits", []).is_empty():
+		left.add_child(_make_label(str(L.get("party_full", "")), 12, Color("#9fb3d9")))
+	for cid in _exp.offers.get("recruits", []):
+		var card: Dictionary = _exp.cards_by_id.get(str(cid), {})
+		var cls: Dictionary = _engine.classes_by_id.get(str(card.get("class_id", "")), {})
+		var pers: Dictionary = _engine.personalities_by_id.get(str(card.get("personality_id", "")), {})
+		var ctext: String = "%s · %s · %s\n%s → %s" % [str(card.get("name", cid)), str(cls.get("name", "")), str(pers.get("name", "")), str(pers.get("input_ko", "")), str(pers.get("output_ko", ""))]
+		var rb := _overlay_button(ctext, can_grow and _exp.can_recruit(), _on_recruit_pressed.bind(str(cid)))
+		rb.name = "Recruit_" + str(cid)
+		left.add_child(rb)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 6)
+	cols.add_child(right)
+	right.add_child(_make_label(str(L.get("train_title", "")), 13, Color("#ffb347")))
+	for tid in _exp.offers.get("traits", []):
+		var tr: Dictionary = _exp.traits_by_id.get(str(tid), {})
+		var ttext: String = "%s %s\n%s" % [str(tr.get("icon", "")), str(tr.get("name", tid)), str(tr.get("desc", ""))]
+		var tb := _overlay_button(ttext, can_grow, _on_train_pressed.bind(str(tid)))
+		tb.name = "Train_" + str(tid)
+		right.add_child(tb)
+	right.add_child(_make_label(str(L.get("leader_note", "")), 10, Color("#9fb3d9")))
+
+	# 안내 + 다음
+	box.add_child(HSeparator.new())
+	var notes: Array = []
+	if _exp.loot_resolved:
+		notes.append(str(L.get("loot_taken", "%s")) % _stash_text() if _exp.stash.size() > 0 and _loot_taken_this_stage() else str(L.get("loot_skipped", "")))
+	if _exp.growth_done:
+		notes.append("✓ %s" % _exp.growth_note)
+	else:
+		notes.append(str(L.get("need_growth", "")))
+	box.add_child(_make_label("  ·  ".join(notes), 12, Color("#c6d4f0")))
+	var nxt := _overlay_button(str(L.get("next_prep", "")), _exp.can_advance(), _on_advance_pressed, 46.0)
+	nxt.name = "Advance"
+	box.add_child(nxt)
+
+
+func _stash_text() -> String:
+	var names: Array = []
+	for w in _exp.stash:
+		names.append(str(_engine.weapons_by_id.get(str(w), {}).get("full_name", w)))
+	return ", ".join(names)
+
+
+var _loot_taken_stage: int = -1
+
+
+func _loot_taken_this_stage() -> bool:
+	return _loot_taken_stage == _exp.stage_idx
+
+
+func _on_loot_pressed(weapon_id: String) -> void:
+	if _exp.take_loot(weapon_id):
+		_loot_taken_stage = _exp.stage_idx
+		_show_reward_overlay()
+
+
+func _on_skip_loot_pressed() -> void:
+	if _exp.skip_loot():
+		_show_reward_overlay()
+
+
+func _on_recruit_pressed(card_id: String) -> void:
+	if _exp.recruit(card_id):
+		_show_reward_overlay()
+
+
+func _on_train_pressed(trait_id: String) -> void:
+	if _exp.train(trait_id):
+		_show_reward_overlay()
+
+
+func _on_advance_pressed() -> void:
+	if _exp.advance():
+		_enter_prep()
+
+
+func _show_end_overlay() -> void:
+	if _exp == null or (_exp.phase != "VICTORY" and _exp.phase != "DEFEAT"):
+		return
+	var L: Dictionary = _exp_labels()
+	var sm: Dictionary = _exp.summary()
+	var won: bool = _exp.phase == "VICTORY"
+	var box := _open_overlay(700.0)
+	box.add_child(_make_label(str(L.get("victory_title" if won else "defeat_title", "")), 22, Color("#ffd166") if won else Color("#ff9a9a")))
+	box.add_child(_make_label("돌파한 전투: %d / %d" % [int(sm["stages_cleared"]), int(sm["final_stage"])], 15, Color("#f2f6ff")))
+	if not won:
+		box.add_child(_make_label("쓰러진 곳: 전투 %d" % int(sm["stage_idx"]), 13, Color("#c6d4f0")))
+	for m in sm["members"]:
+		var cname: String = str(_engine.classes_by_id.get(str(m["class_id"]), {}).get("name", ""))
+		var wname: String = str(_engine.weapons_by_id.get(str(m["weapon_id"]), {}).get("name", ""))
+		var kind: String = _engine.weapon_kind_label_for(str(m["class_id"]), str(m["weapon_id"]))
+		var tline: String = ", ".join(m["traits"]) if not (m["traits"] as Array).is_empty() else "없음"
+		var line := "· %s (%s) · %s · %s %s · 특수 능력: %s" % [str(m["name"]), cname, DataLoader.rank_label(_data, int(m["rank"])), kind, wname, tline]
+		var ml := _make_label(line, 12, Color("#c6d4f0"))
+		ml.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(ml)
+	box.add_child(HSeparator.new())
+	var nb := _overlay_button(str(L.get("new_run", "새 원정 시작")), true, _on_new_run_pressed, 52.0)
+	nb.name = "NewRun"
+	box.add_child(nb)
+
+
+func _on_new_run_pressed() -> void:
+	_run_no += 1
+	_begin_new_expedition()
+
+
+# ---- 원정 ↔ 빠른 데모 전환 ----
+
+func _on_mode_button() -> void:
+	if _quick_demo:
+		_resume_expedition()
+	else:
+		_enter_quick_demo()
+
+
+## 빠른 데모(예전 방식): 기본 파티 · 1전투부터 자동 시작. 원정 상태(_exp)는 그대로 보존된다.
+func _enter_quick_demo() -> void:
+	_stage_idx = 1
+	_set_demo_mode(0)
+
+
+func _resume_expedition() -> void:
+	_quick_demo = false
+	_demo_mode = 0
+	_update_demo_button()
+	if _exp.phase == "BATTLE":
+		_exp.phase = "PREP"      # 전투 도중 떠났다면 같은 전투의 준비 단계부터
+	_phase = _exp.phase
+	if _phase == "PREP":
+		_enter_prep()
+		return
+	_stage_idx = _exp.stage_idx
+	_hero_loadout = _exp.party
+	_clear_beam_layer()
+	_refresh_prep()
+	_next_button.visible = true
+	_next_button.text = "★ 보상 고르기" if _phase == "REWARD" else "★ 원정 결과 보기"
+	_on_next_pressed()
+
+
+func _update_mode_ui() -> void:
+	if _mode_button == null:
+		return
+	var L: Dictionary = _exp_labels()
+	_mode_button.text = str(L.get("to_expedition", "")) if _quick_demo else str(L.get("to_quick", ""))
+	if _demo_box != null:
+		_demo_box.visible = _quick_demo
+	if _restart_button != null:
+		_restart_button.text = "처음부터" if _quick_demo else str(L.get("new_run", "새 원정"))
+	if _start_button != null and _quick_demo:
+		_start_button.visible = false
+
+
+# ============================================================
 # 연출 도우미
 # ============================================================
 
 func _time_text(tick: int) -> String:
 	return "%.2f초" % (float(tick) / 20.0)
+
+
+func _trait_icons(unit: Dictionary) -> String:
+	if _engine == null or bool(unit.get("is_enemy", false)):
+		return ""
+	var icons: String = ""
+	for tr in _engine.traits_of(unit):
+		icons += str(tr.get("icon", ""))
+	return (" " + icons) if icons != "" else ""
 
 
 func _unit_name(uid: String) -> String:
