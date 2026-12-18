@@ -21,6 +21,12 @@ var _hp_label: Label
 var _ko_overlay: ColorRect
 var _ko_label: Label
 var _bg: Panel
+var _weapon_shape: Polygon2D
+var _weapon_id: String = ""
+var _motion_tween: Tween = null
+var _home: Vector2 = Vector2.ZERO
+var _spark: Polygon2D
+var _hit_overlay: ColorRect
 var _built: bool = false
 var _body_color: Color = Color("#8fb4ff")
 
@@ -47,6 +53,8 @@ func configure(info: Dictionary) -> void:
 	_badge_label.add_theme_color_override("font_color", badge_color)
 	_weapon_label.text = str(info.get("weapon_icon", ""))
 	_weapon_label.visible = _weapon_label.text != ""
+	_weapon_id = str(info.get("weapon_id", ""))
+	_set_weapon_shape(_weapon_id)
 	_ko_overlay.visible = false
 	_ko_label.visible = false
 	modulate = Color(1, 1, 1, 1)
@@ -81,6 +89,86 @@ func flash(color: Color = Color(1, 1, 1, 1)) -> void:
 	modulate = Color(color.r, color.g, color.b, 1.0).lerp(Color.WHITE, 0.35)
 	var tw := create_tween()
 	tw.tween_property(self, "modulate", Color(1, 1, 1, 1), 0.22)
+
+
+## 무기별 2D 도형 (정식 아트 전 플레이스홀더). S=검 · T=지팡이 · B=활. 이모지 라벨은 그대로 둔다.
+const WEAPON_SHAPES := {
+	"S": {"color": "#e6ecff", "pts": [Vector2(-2, -22), Vector2(2, -22), Vector2(4, 6), Vector2(9, 6), Vector2(9, 9), Vector2(-9, 9), Vector2(-9, 6), Vector2(-4, 6)]},
+	"T": {"color": "#d7a8ff", "pts": [Vector2(-2, -12), Vector2(2, -12), Vector2(2, 20), Vector2(-2, 20)], "tip": [Vector2(0, -26), Vector2(7, -17), Vector2(0, -9), Vector2(-7, -17)]},
+	"B": {"color": "#ffd9a0", "pts": [Vector2(-9, -20), Vector2(-5, -20), Vector2(5, -2), Vector2(-5, 16), Vector2(-9, 16), Vector2(0, -2)]}
+}
+
+
+func _set_weapon_shape(weapon_id: String) -> void:
+	for c in _weapon_shape.get_children():
+		c.queue_free()
+	var def: Dictionary = WEAPON_SHAPES.get(weapon_id, {})
+	_weapon_shape.visible = not def.is_empty()
+	if def.is_empty():
+		return
+	_weapon_shape.color = Color(str(def["color"]))
+	_weapon_shape.polygon = PackedVector2Array(def["pts"])
+	if def.has("tip"):
+		var tip := Polygon2D.new()
+		tip.polygon = PackedVector2Array(def["tip"])
+		tip.color = Color("#7ad7ff")
+		_weapon_shape.add_child(tip)
+
+
+## 타격 모션: 대상 방향(전역 방향 벡터)으로 짧게 돌진했다가 제자리로 돌아온다. 연출 전용.
+func play_attack(direction: Vector2, distance: float = 26.0) -> void:
+	_reset_motion()
+	_home = position
+	var dir: Vector2 = direction.normalized() if direction.length() > 0.01 else Vector2(0, -1)
+	var home: Vector2 = _home
+	_motion_tween = create_tween()
+	_motion_tween.tween_property(self, "position", home + dir * distance, 0.07).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.tween_property(self, "position", home, 0.13).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.tween_callback(func(): position = home)
+
+
+## 피격 모션: 붉은 플래시 + 작은 좌우 흔들림(화면 전체 흔들림 아님).
+func play_hit() -> void:
+	_reset_motion()
+	_home = position
+	var home: Vector2 = _home
+	_hit_overlay.color = Color(1.0, 0.18, 0.18, 0.5)
+	_hit_overlay.visible = true
+	_motion_tween = create_tween()
+	_motion_tween.tween_property(self, "position", home + Vector2(5, 0), 0.04)
+	_motion_tween.tween_property(self, "position", home + Vector2(-5, 0), 0.06)
+	_motion_tween.tween_property(self, "position", home, 0.05)
+	_motion_tween.parallel().tween_property(_hit_overlay, "color:a", 0.0, 0.18)
+	_motion_tween.tween_callback(func():
+		position = home
+		_hit_overlay.visible = false
+	)
+
+
+## 성격 연쇄 발동 모션: 짧은 점프 + 반짝임(Polygon2D 별).
+func play_reaction_jump(color: Color = Color(1, 0.9, 0.5, 1)) -> void:
+	_reset_motion()
+	_home = position
+	var home: Vector2 = _home
+	_spark.color = Color(color.r, color.g, color.b, 0.95)
+	_spark.visible = true
+	_spark.scale = Vector2(0.6, 0.6)
+	_motion_tween = create_tween()
+	_motion_tween.tween_property(self, "position", home + Vector2(0, -14), 0.09).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.parallel().tween_property(_spark, "scale", Vector2(1.4, 1.4), 0.09)
+	_motion_tween.tween_property(self, "position", home, 0.11).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.parallel().tween_property(_spark, "color:a", 0.0, 0.11)
+	_motion_tween.tween_callback(func():
+		position = home
+		_spark.visible = false
+	)
+
+
+func _reset_motion() -> void:
+	if _motion_tween != null and _motion_tween.is_valid():
+		_motion_tween.kill()
+		position = _home
+	_motion_tween = null
 
 
 func _ensure_built() -> void:
@@ -118,6 +206,14 @@ func _ensure_built() -> void:
 	_weapon_label.add_theme_font_size_override("font_size", 24)
 	_weapon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_weapon_label)
+
+	# 무기 모양(검/지팡이/활) — 몸체 오른쪽 아래에 비스듬히
+	_weapon_shape = Polygon2D.new()
+	_weapon_shape.position = Vector2(60, 84)
+	_weapon_shape.rotation = 0.5
+	_weapon_shape.scale = Vector2(0.8, 0.8)
+	_weapon_shape.visible = false
+	add_child(_weapon_shape)
 
 	_name_label = Label.new()
 	_name_label.position = Vector2(8, 4)
@@ -191,6 +287,22 @@ func _ensure_built() -> void:
 	_hp_label.add_theme_color_override("font_color", Color("#0b0f1a"))
 	_hp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hp_label)
+
+	_hit_overlay = ColorRect.new()
+	_hit_overlay.size = Vector2(TILE_W, TILE_H)
+	_hit_overlay.color = Color(1.0, 0.18, 0.18, 0.0)
+	_hit_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hit_overlay.visible = false
+	add_child(_hit_overlay)
+
+	_spark = Polygon2D.new()
+	_spark.position = Vector2(38, 60)
+	_spark.polygon = PackedVector2Array([
+		Vector2(0, -34), Vector2(7, -10), Vector2(30, 0), Vector2(7, 10),
+		Vector2(0, 34), Vector2(-7, 10), Vector2(-30, 0), Vector2(-7, -10)
+	])
+	_spark.visible = false
+	add_child(_spark)
 
 	_ko_overlay = ColorRect.new()
 	_ko_overlay.position = Vector2(0, 0)
