@@ -1,6 +1,13 @@
 extends Control
 ## 2D 캐릭터 타일 — 플레이스홀더 Polygon2D 몸체 + 무기 아이콘 + HP 바 + 보호막 표시
-## (정식 아트 전까지 쓰는 회색박스 캐릭터. 나중에 Sprite2D/AnimatedSprite2D 로 교체)
+## 몸체는 32비트 도트 스프라이트(TextureRect). 텍스처를 못 불러오면 Polygon2D 육각형 폴백.
+
+## 스프라이트 매핑은 이 파일 한 곳에서만 정한다(battle_board 는 sprite_path_for 결과만 넘김).
+const SPRITE_DIR := "res://assets/sprites/"
+const CLASS_SPRITES := {"W": "warrior.png", "M": "mage.png", "R": "ranger.png"}
+const ENEMY_SPRITES := {"wolf": "enemy_wolf.png", "hunter": "enemy_hunter.png", "guard": "enemy_guard.png", "boss": "enemy_boss.png"}
+const SOCIO_RANGER_SPRITE := "sociopath_ranger.png"
+const SPRITE_AREA := Rect2(2, 20, 64, 76)
 
 const TILE_W := 180.0
 const TILE_H := 120.0
@@ -10,6 +17,10 @@ var is_enemy: bool = false
 var slot: String = ""
 
 var _body: Polygon2D
+var _sprite: TextureRect
+var _sprite_path: String = ""
+var _ko: bool = false
+var _flash_tween: Tween = null
 var _weapon_label: Label
 var _name_label: Label
 var _slot_label: Label
@@ -36,6 +47,21 @@ var _select_label: Label
 var _selected: bool = false
 
 
+## 아군(class_id, personality_id) / 적(enemy_id) → 스프라이트 경로. 없으면 "".
+static func sprite_path_for(is_enemy: bool, class_id: String, personality_id: String, enemy_id: String) -> String:
+	if is_enemy:
+		return SPRITE_DIR + str(ENEMY_SPRITES[enemy_id]) if ENEMY_SPRITES.has(enemy_id) else ""
+	if class_id == "R" and personality_id == "sociopath":
+		return SPRITE_DIR + SOCIO_RANGER_SPRITE
+	return SPRITE_DIR + str(CLASS_SPRITES[class_id]) if CLASS_SPRITES.has(class_id) else ""
+
+
+static func load_sprite(path: String) -> Texture2D:
+	if path == "" or not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
+
+
 func _init() -> void:
 	custom_minimum_size = Vector2(TILE_W, TILE_H)
 	size = Vector2(TILE_W, TILE_H)
@@ -50,6 +76,8 @@ func configure(info: Dictionary) -> void:
 	slot = str(info.get("slot", ""))
 	_body_color = Color(str(info.get("body_color", "#8fb4ff")))
 	_body.color = _body_color
+	_set_sprite(str(info.get("sprite", "")))
+	_ko = false
 	_name_label.text = str(info.get("name", ""))
 	_slot_label.text = str(info.get("slot_text", ""))
 	_person_label.text = str(info.get("person_text", ""))
@@ -62,7 +90,9 @@ func configure(info: Dictionary) -> void:
 	_set_weapon_shape(_weapon_id)
 	_ko_overlay.visible = false
 	_ko_label.visible = false
+	_reset_motion()
 	modulate = Color(1, 1, 1, 1)
+	_apply_sprite_state()
 
 
 func refresh(unit: Dictionary) -> void:
@@ -87,6 +117,10 @@ func refresh(unit: Dictionary) -> void:
 		_body.color = Color(_body_color.r, _body_color.g, _body_color.b, 0.35)
 	else:
 		_body.color = _body_color
+	if ko and not _ko:
+		_reset_motion()  # KO 뒤에 붉은 플래시·흰 깜빡임이 남지 않게 정리
+	_ko = ko
+	_apply_sprite_state()
 
 
 ## 소시오패스 상태 배지: 문구와 색(테두리 포함)만 그린다. 규칙 판정은 엔진.
@@ -122,9 +156,34 @@ func is_selected() -> bool:
 
 ## 반응·피해 순간의 짧은 깜빡임
 func flash(color: Color = Color(1, 1, 1, 1)) -> void:
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
 	modulate = Color(color.r, color.g, color.b, 1.0).lerp(Color.WHITE, 0.35)
-	var tw := create_tween()
-	tw.tween_property(self, "modulate", Color(1, 1, 1, 1), 0.22)
+	_flash_tween = create_tween()
+	_flash_tween.tween_property(self, "modulate", Color(1, 1, 1, 1), 0.22)
+	_flash_tween.tween_callback(func(): modulate = Color(1, 1, 1, 1))
+
+
+func _set_sprite(path: String) -> void:
+	_sprite_path = path
+	var tex: Texture2D = load_sprite(path)
+	_sprite.texture = tex
+	_sprite.visible = tex != null
+	_body.visible = tex == null
+	_sprite.flip_h = is_enemy  # 마주보기: 아군은 오른쪽, 적은 왼쪽
+	_apply_sprite_state()
+
+
+## 스프라이트 색 상태를 한 곳에서 정리: 평상시 흰색(원래 색), KO면 흐리게.
+func _apply_sprite_state() -> void:
+	if _sprite == null:
+		return
+	_sprite.self_modulate = Color(1, 1, 1, 1)
+	_sprite.modulate = Color(1, 1, 1, 0.35) if _ko else Color(1, 1, 1, 1)
+
+
+func sprite_path() -> String:
+	return _sprite_path
 
 
 ## 무기별 2D 도형 (정식 아트 전 플레이스홀더). S=검 · T=지팡이 · B=활. 이모지 라벨은 그대로 둔다.
@@ -170,14 +229,17 @@ func play_hit() -> void:
 	var home: Vector2 = _home
 	_hit_overlay.color = Color(1.0, 0.18, 0.18, 0.5)
 	_hit_overlay.visible = true
+	_sprite.self_modulate = Color(1.0, 0.45, 0.45, 1.0)
 	_motion_tween = create_tween()
 	_motion_tween.tween_property(self, "position", home + Vector2(5, 0), 0.04)
 	_motion_tween.tween_property(self, "position", home + Vector2(-5, 0), 0.06)
 	_motion_tween.tween_property(self, "position", home, 0.05)
 	_motion_tween.parallel().tween_property(_hit_overlay, "color:a", 0.0, 0.18)
+	_motion_tween.parallel().tween_property(_sprite, "self_modulate", Color(1, 1, 1, 1), 0.18)
 	_motion_tween.tween_callback(func():
 		position = home
 		_hit_overlay.visible = false
+		_apply_sprite_state()
 	)
 
 
@@ -205,6 +267,12 @@ func _reset_motion() -> void:
 		_motion_tween.kill()
 		position = _home
 	_motion_tween = null
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	_flash_tween = null
+	if _built:
+		modulate = Color(1, 1, 1, 1)
+		_apply_sprite_state()
 	# 끊긴 모션이 남기는 잔상 정리 (붉은 플래시 · 반짝임)
 	if _hit_overlay != null:
 		_hit_overlay.visible = false
@@ -240,21 +308,32 @@ func _ensure_built() -> void:
 	_body.color = _body_color
 	add_child(_body)
 
+	# 스프라이트: 256×256 도트를 비율 유지·가운데 정렬·nearest 로 표시
+	_sprite = TextureRect.new()
+	_sprite.position = SPRITE_AREA.position
+	_sprite.size = SPRITE_AREA.size
+	_sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sprite.visible = false
+	add_child(_sprite)
+
 	# 무기 아이콘 (이모지 텍스트)
 	_weapon_label = Label.new()
-	_weapon_label.position = Vector2(16, 38)
-	_weapon_label.size = Vector2(44, 44)
+	_weapon_label.position = Vector2(40, 68)
+	_weapon_label.size = Vector2(28, 28)
 	_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_weapon_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_weapon_label.add_theme_font_size_override("font_size", 24)
+	_weapon_label.add_theme_font_size_override("font_size", 16)
 	_weapon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_weapon_label)
 
 	# 무기 모양(검/지팡이/활) — 몸체 오른쪽 아래에 비스듬히
 	_weapon_shape = Polygon2D.new()
-	_weapon_shape.position = Vector2(60, 84)
+	_weapon_shape.position = Vector2(14, 84)
 	_weapon_shape.rotation = 0.5
-	_weapon_shape.scale = Vector2(0.8, 0.8)
+	_weapon_shape.scale = Vector2(0.55, 0.55)
 	_weapon_shape.visible = false
 	add_child(_weapon_shape)
 

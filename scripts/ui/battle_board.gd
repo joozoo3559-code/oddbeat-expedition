@@ -507,7 +507,8 @@ func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
 			"badge_text": "1초 전 🎯 노출 예고",
 			"badge_color": "#ffb3a1",
 			"body_color": str(edef.get("color", "#8fa7c9")),
-			"weapon_icon": str(edef.get("glyph", ""))
+			"weapon_icon": str(edef.get("glyph", "")),
+			"sprite": UnitView.sprite_path_for(true, "", "", str(unit["enemy_id"]))
 		}
 	else:
 		var cls: Dictionary = _engine.classes_by_id.get(str(unit["class_id"]), {})
@@ -527,7 +528,8 @@ func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
 			"badge_color": "#ffb347" if is_variation else "#9fb3d9",
 			"body_color": str(cls.get("color", "#8fb4ff")),
 			"weapon_icon": str(wpn.get("icon", "")),
-				"weapon_id": str(unit["weapon_id"])
+				"weapon_id": str(unit["weapon_id"]),
+			"sprite": UnitView.sprite_path_for(false, str(unit["class_id"]), str(unit["personality_id"]), "")
 		}
 	view.configure(info)
 	view.refresh(unit)
@@ -1210,6 +1212,18 @@ func _overlay_button(text: String, enabled: bool, cb: Callable, min_h: float = 5
 	return b
 
 
+## 영입 카드 버튼에 작은 도트 스프라이트(48~64px, 비율 유지, nearest)를 왼쪽에 붙인다.
+func _set_button_sprite(b: Button, path: String) -> void:
+	var tex: Texture2D = UnitView.load_sprite(path)
+	if tex == null:
+		return
+	b.icon = tex
+	b.expand_icon = true
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_constant_override("icon_max_width", 56)
+	b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+
 func _weapon_standard_for_text(weapon_id: String) -> String:
 	var names: Array = []
 	for cid in _data.get("standard_weapon", {}).keys():
@@ -1262,6 +1276,7 @@ func _show_reward_overlay() -> void:
 		var ctext: String = "%s · %s · %s\n%s → %s" % [str(card.get("name", cid)), str(cls.get("name", "")), str(pers.get("name", "")), str(pers.get("input_ko", "")), str(pers.get("output_ko", ""))]
 		var rb := _overlay_button(ctext, can_grow and _exp.can_recruit(), _on_recruit_pressed.bind(str(cid)))
 		rb.name = "Recruit_" + str(cid)
+		_set_button_sprite(rb, UnitView.sprite_path_for(false, str(card.get("class_id", "")), str(card.get("personality_id", "")), ""))
 		left.add_child(rb)
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
