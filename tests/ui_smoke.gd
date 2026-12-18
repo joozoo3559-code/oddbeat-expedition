@@ -82,7 +82,15 @@ func _run_checks() -> void:
 	var av = _board._unit_views["A"]
 	_check(av._sprite.visible and av._sprite.texture != null and not av._sprite.flip_h and av.sprite_path().ends_with("warrior.png"), "아군 타일: 전사 스프라이트 · flip 없음(오른쪽)")
 	var ev = _board._unit_views["E1"]
-	_check(ev._sprite.visible and ev._sprite.flip_h and ev.sprite_path().ends_with("enemy_wolf.png"), "적 타일: 늑대 스프라이트 · flip_h(왼쪽)")
+	_check(ev._sprite.visible and not ev._sprite.flip_h and ev.sprite_path().ends_with("enemy_wolf.png"), "적 타일: 늑대 스프라이트 · flip 없음(원본이 왼쪽)")
+	for fe in {"wolf": false, "guard": false, "boss": false, "hunter": true}.items():
+		_check(UnitViewScript.sprite_flip_h_for(true, fe[0]) == fe[1], "적 flip_h %s = %s" % [fe[0], fe[1]])
+	for fc in ["W", "M", "R"]:
+		_check(not UnitViewScript.sprite_flip_h_for(false, ""), "아군 %s flip 없음" % fc)
+	var hv = UnitViewScript.new()
+	hv.configure({"id": "H", "is_enemy": true, "sprite": "res://assets/sprites/enemy_hunter.png", "sprite_flip_h": true})
+	_check(hv._sprite.flip_h, "사냥꾼 타일: flip_h=true(원본이 오른쪽)")
+	hv.free()
 	_check(av._sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "스프라이트 nearest 필터")
 	# 붉은 잔상 방지: 피격 → 모션 중단 → 색 복원
 	av.play_hit()

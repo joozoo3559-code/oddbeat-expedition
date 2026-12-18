@@ -6,6 +6,8 @@ extends Control
 const SPRITE_DIR := "res://assets/sprites/"
 const CLASS_SPRITES := {"W": "warrior.png", "M": "mage.png", "R": "ranger.png"}
 const ENEMY_SPRITES := {"wolf": "enemy_wolf.png", "hunter": "enemy_hunter.png", "guard": "enemy_guard.png", "boss": "enemy_boss.png"}
+## 원본이 오른쪽을 보는 적만 뒤집는다(적은 왼쪽을 봐야 함). 늑대·경비병·보스는 원본이 이미 왼쪽.
+const ENEMY_FLIP_H := {"hunter": true}
 const SOCIO_RANGER_SPRITE := "sociopath_ranger.png"
 const SPRITE_AREA := Rect2(2, 20, 64, 76)
 
@@ -19,6 +21,7 @@ var slot: String = ""
 var _body: Polygon2D
 var _sprite: TextureRect
 var _sprite_path: String = ""
+var _flip_h: bool = false
 var _ko: bool = false
 var _flash_tween: Tween = null
 var _weapon_label: Label
@@ -56,6 +59,11 @@ static func sprite_path_for(is_enemy: bool, class_id: String, personality_id: St
 	return SPRITE_DIR + str(CLASS_SPRITES[class_id]) if CLASS_SPRITES.has(class_id) else ""
 
 
+## 좌우 반전 여부. 아군은 원본이 오른쪽이라 항상 false.
+static func sprite_flip_h_for(is_enemy: bool, enemy_id: String) -> bool:
+	return is_enemy and bool(ENEMY_FLIP_H.get(enemy_id, false))
+
+
 static func load_sprite(path: String) -> Texture2D:
 	if path == "" or not ResourceLoader.exists(path):
 		return null
@@ -76,6 +84,7 @@ func configure(info: Dictionary) -> void:
 	slot = str(info.get("slot", ""))
 	_body_color = Color(str(info.get("body_color", "#8fb4ff")))
 	_body.color = _body_color
+	_flip_h = bool(info.get("sprite_flip_h", false))
 	_set_sprite(str(info.get("sprite", "")))
 	_ko = false
 	_name_label.text = str(info.get("name", ""))
@@ -170,7 +179,7 @@ func _set_sprite(path: String) -> void:
 	_sprite.texture = tex
 	_sprite.visible = tex != null
 	_body.visible = tex == null
-	_sprite.flip_h = is_enemy  # 마주보기: 아군은 오른쪽, 적은 왼쪽
+	_sprite.flip_h = _flip_h  # 마주보기: 아군은 오른쪽, 적은 왼쪽(원본 방향별 보정)
 	_apply_sprite_state()
 
 

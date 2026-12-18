@@ -508,7 +508,8 @@ func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
 			"badge_color": "#ffb3a1",
 			"body_color": str(edef.get("color", "#8fa7c9")),
 			"weapon_icon": str(edef.get("glyph", "")),
-			"sprite": UnitView.sprite_path_for(true, "", "", str(unit["enemy_id"]))
+			"sprite": UnitView.sprite_path_for(true, "", "", str(unit["enemy_id"])),
+			"sprite_flip_h": UnitView.sprite_flip_h_for(true, str(unit["enemy_id"]))
 		}
 	else:
 		var cls: Dictionary = _engine.classes_by_id.get(str(unit["class_id"]), {})
