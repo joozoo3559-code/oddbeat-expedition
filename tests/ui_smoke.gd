@@ -83,8 +83,9 @@ func _run_checks() -> void:
 	_check(av._sprite.visible and av._sprite.texture != null and not av._sprite.flip_h and av.sprite_path().ends_with("warrior.png"), "아군 타일: 전사 스프라이트 · flip 없음(오른쪽)")
 	var ev = _board._unit_views["E1"]
 	_check(ev._sprite.visible and not ev._sprite.flip_h and ev.sprite_path().ends_with("enemy_wolf.png"), "적 타일: 늑대 스프라이트 · flip 없음(원본이 왼쪽)")
-	for fe in {"wolf": false, "guard": false, "boss": false, "hunter": true}.items():
-		_check(UnitViewScript.sprite_flip_h_for(true, fe[0]) == fe[1], "적 flip_h %s = %s" % [fe[0], fe[1]])
+	for flip_eid in ["wolf", "guard", "boss", "hunter"]:
+		var want_flip: bool = (flip_eid == "hunter")
+		_check(UnitViewScript.sprite_flip_h_for(true, flip_eid) == want_flip, "적 flip_h %s" % flip_eid)
 	for fc in ["W", "M", "R"]:
 		_check(not UnitViewScript.sprite_flip_h_for(false, ""), "아군 %s flip 없음" % fc)
 	var hv = UnitViewScript.new()
