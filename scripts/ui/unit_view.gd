@@ -169,6 +169,12 @@ func _reset_motion() -> void:
 		_motion_tween.kill()
 		position = _home
 	_motion_tween = null
+	# 끊긴 모션이 남기는 잔상 정리 (붉은 플래시 · 반짝임)
+	if _hit_overlay != null:
+		_hit_overlay.visible = false
+		_hit_overlay.color = Color(1.0, 0.18, 0.18, 0.0)
+	if _spark != null:
+		_spark.visible = false
 
 
 func _ensure_built() -> void:

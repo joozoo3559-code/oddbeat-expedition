@@ -584,7 +584,7 @@
       "special": {
         "name": "서리 심장",
         "first_impact_tick": 160,
-        "period_ticks": 160,
+        "period_ticks": 130,
         "warning_lead_ticks": 20,
         "target": "FRONT",
         "damage": 18,
@@ -914,8 +914,8 @@
           {
             "id": "C",
             "slot": "B2",
-            "class_id": "M",
-            "weapon_id": "T",
+            "class_id": "W",
+            "weapon_id": "S",
             "personality_id": "kind",
             "rank": 0
           }
@@ -940,35 +940,35 @@
           {
             "id": "C",
             "slot": "B2",
-            "class_id": "M",
-            "weapon_id": "T",
+            "class_id": "W",
+            "weapon_id": "S",
             "personality_id": "kind",
             "rank": 0
           }
         ],
         "expected_A": {
           "result": "WIN",
-          "t": 35.0,
-          "nom": 954,
+          "t": 37.5,
+          "nom": 953,
           "actual": 950,
-          "in_actual": 208,
-          "absorbed": 48,
-          "react_dmg": 146,
-          "max_chain": 1,
-          "ko": "A:30.00,B:20.00,E1:35.00",
-          "hp": "A:0/82,B:0/100,C:56/82"
+          "in_actual": 226,
+          "absorbed": 82,
+          "react_dmg": 114,
+          "max_chain": 2,
+          "ko": "A:27.50,B:21.00,E1:37.50",
+          "hp": "A:0/82,B:0/100,C:56/100"
         },
         "expected_B": {
           "result": "LOSS",
-          "t": 42.5,
-          "nom": 842,
-          "actual": 842,
-          "in_actual": 264,
-          "absorbed": 32,
+          "t": 45.0,
+          "nom": 906,
+          "actual": 906,
+          "in_actual": 282,
+          "absorbed": 56,
           "react_dmg": 36,
           "max_chain": 1,
-          "ko": "A:15.00,B:30.00,C:42.50",
-          "hp": "A:0/82,B:0/100,C:0/82"
+          "ko": "A:14.50,B:27.50,C:45.00",
+          "hp": "A:0/82,B:0/100,C:0/100"
         },
         "variant_labels": {
           "A": "연결 (앞1·앞2)",
@@ -1086,10 +1086,10 @@
           {
             "id": "C",
             "slot": "B2",
-            "class_id": "M",
-            "weapon_id": "T",
+            "class_id": "W",
+            "weapon_id": "S",
             "personality_id": "kind",
-            "rank": 2
+            "rank": 1
           }
         ],
         "heroes_B": [
@@ -1112,35 +1112,35 @@
           {
             "id": "C",
             "slot": "B2",
-            "class_id": "M",
-            "weapon_id": "T",
+            "class_id": "W",
+            "weapon_id": "S",
             "personality_id": "kind",
-            "rank": 2
+            "rank": 1
           }
         ],
         "expected_A": {
           "result": "WIN",
-          "t": 36.4,
-          "nom": 951,
+          "t": 40.0,
+          "nom": 966,
           "actual": 950,
-          "in_actual": 206,
-          "absorbed": 44,
+          "in_actual": 232,
+          "absorbed": 82,
           "react_dmg": 78,
           "max_chain": 2,
-          "ko": "A:32.00,B:22.50,E1:36.40",
-          "hp": "A:0/91,B:0/91,C:77/101"
+          "ko": "A:27.50,B:21.00,E1:40.00",
+          "hp": "A:0/91,B:0/91,C:62/112"
         },
         "expected_B": {
           "result": "LOSS",
-          "t": 48.0,
-          "nom": 921,
-          "actual": 921,
-          "in_actual": 283,
-          "absorbed": 50,
+          "t": 47.0,
+          "nom": 903,
+          "actual": 903,
+          "in_actual": 294,
+          "absorbed": 84,
           "react_dmg": 0,
           "max_chain": 1,
-          "ko": "A:16.00,B:32.00,C:48.00",
-          "hp": "A:0/91,B:0/91,C:0/101"
+          "ko": "A:14.50,B:27.50,C:47.00",
+          "hp": "A:0/91,B:0/91,C:0/112"
         },
         "variant_labels": {
           "A": "연결 (앞1·앞2)",
@@ -1245,14 +1245,14 @@
             ],
             "expected": {
               "result": "LOSS",
-              "t": 24.0,
-              "nom": 426,
-              "actual": 426,
+              "t": 21.0,
+              "nom": 398,
+              "actual": 398,
               "in_actual": 148,
               "absorbed": 0,
               "react_dmg": 72,
               "max_chain": 1,
-              "ko": "A:24.00",
+              "ko": "A:21.00",
               "hp": "A:0/148"
             }
           }
@@ -1354,14 +1354,14 @@
             ],
             "expected": {
               "result": "LOSS",
-              "t": 32.0,
-              "nom": 517,
-              "actual": 517,
+              "t": 27.5,
+              "nom": 442,
+              "actual": 442,
               "in_actual": 148,
-              "absorbed": 84,
+              "absorbed": 72,
               "react_dmg": 0,
               "max_chain": 1,
-              "ko": "A:32.00",
+              "ko": "A:27.50",
               "hp": "A:0/148"
             }
           }
@@ -1684,15 +1684,15 @@
             ],
             "expected": {
               "result": "WIN",
-              "t": 30.0,
-              "nom": 968,
+              "t": 30.8,
+              "nom": 952,
               "actual": 950,
-              "in_actual": 120,
-              "absorbed": 114,
+              "in_actual": 184,
+              "absorbed": 118,
               "react_dmg": 0,
-              "max_chain": 1,
-              "ko": "E1:30.00",
-              "hp": "A:34/124,B:82/82,C:60/90"
+              "max_chain": 2,
+              "ko": "A:27.50,E1:30.80",
+              "hp": "A:0/124,B:82/82,C:30/90"
             }
           }
         ]

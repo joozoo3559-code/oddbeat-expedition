@@ -262,6 +262,15 @@ func _run_difficulty_cases() -> void:
 		check(pct >= int(c["chain_hp_pct_min"]) and pct <= int(c["chain_hp_pct_max"]), "%s 연쇄 배치 잔여 HP %d%% (15~45%% 아슬아슬)" % [prefix, pct])
 		check(str(rs["result"]) != "WIN", "%s 대충 배치(연쇄 없음)는 패배" % prefix)
 		check(int(rs["reactions"]) == 0, "%s 대충 배치는 성격 반응 0회 (got %d)" % [prefix, int(rs["reactions"])])
+	# 대표 경로 P1·P2 의 2~4전투도 모두 승리 + 잔여 HP 15~45%
+	for path_id in ["P1", "P2"]:
+		for st in _data["qa_fixtures"]["paths"][path_id]["stages"]:
+			if int(st["stage"]) < 2:
+				continue
+			var pe := _new_engine(int(st["stage"]), int(st["combat_seed"]), st["heroes"])
+			var rp: Dictionary = pe.run_to_end()
+			var pp: int = _hp_percent(str(rp["hp"]))
+			check(str(rp["result"]) == "WIN" and pp >= 15 and pp <= 45, "%s %d전투 승리 · 잔여 HP %d%% (15~45%%)" % [path_id, int(st["stage"]), pp])
 	# 1전투는 튜토리얼: 서리 환경 없이 무난히 승리(정석 배치 · 잔여 HP 50% 이상)
 	var p1_first: Dictionary = _data["qa_fixtures"]["paths"]["P1"]["stages"][0]
 	var tut := _new_engine(1, int(p1_first["combat_seed"]), p1_first["heroes"])
