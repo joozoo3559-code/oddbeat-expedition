@@ -157,7 +157,7 @@ func _build_ui() -> void:
 		_speed_buttons[float(entry[1])] = sbtn
 
 	var restart_btn := Button.new()
-	restart_btn.text = "⟲ 처음부터"
+	restart_btn.text = "처음부터"
 	restart_btn.custom_minimum_size = Vector2(96, 34)
 	restart_btn.add_theme_font_size_override("font_size", 13)
 	restart_btn.pressed.connect(_on_restart_pressed)
