@@ -15,6 +15,7 @@ extends RefCounted
 ##    대상(target)과 대상 진영은 연쇄 끝까지 그대로다.
 ##  · 한 연쇄 최대 반응 3회(기점 포함 4단계). 한 유닛은 한 연쇄에서 1회만.
 ##  · 출력이 없으면(null) 종료. 대상이 KO되면 즉시 종료(재선정 없음).
+##  · 소시오패스(target_condition "solo_only")는 인접 아군이 없어 각성한 때만 후보가 된다.
 ##
 ## 연출(Line2D 빔·떠오르는 숫자)은 engine.events[] 의 root/reaction/shield/damage 이벤트를
 ## UI가 소비한다. 규칙 판정은 여기서 끝난다.
@@ -162,5 +163,9 @@ func _accepts(engine, pers: Dictionary, tag: String, side: String, candidate: Di
 	if cond == "self_or_adjacent":
 		# 예민함·친절함: 대상이 후보 자신이거나 후보에게 상하좌우 인접해야 한다
 		if not engine.slot_adjacent(str(candidate["slot"]), str(target["slot"])):
+			return false
+	elif cond == "solo_only":
+		# 소시오패스: 인접한 살아 있는 아군이 없어 '각성' 상태일 때만 연쇄에 낀다(판정은 엔진).
+		if engine.solo_state_of(candidate) != "awakened":
 			return false
 	return true
