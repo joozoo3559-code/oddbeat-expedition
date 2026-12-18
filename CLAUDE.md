@@ -33,6 +33,11 @@
    - 반응이 일어나면 다음 사건의 **기준점은 반응한 유닛**으로 이동, **대상과 대상 진영은 연쇄 끝까지 고정**.
    - 종료: 후보 없음 / 출력 없음(null) / 대상 KO / 3반응 도달. KO 대상 재선정·격파 태그로 새 루트 만들기는 금지.
    - 성격 반응 피해·보호막·버프는 **고정값**(기량·공격력·무기 배율 미적용).
+5-1. **소시오패스 (솔로 특화 성격, `personalities[].passive.type == "solo_awaken"`)**
+   - 판정은 엔진만: `solo_state_of(u)` = `awakened`(살아 있는 아군이 상하좌우에 없음) / `crowded`(인접 아군 있음). 대각선·먼 칸은 인접이 아니다.
+   - 각성: 공격 배율 `awake_power_pct`, 기본 공격 간격 `-awake_basic_period_delta_ticks`틱, 🎯 노출(적)에 고정 피해(`input.target_condition == "solo_only"`). 붙어 있음: 공격 배율 `crowded_power_pct` · 연쇄 불참.
+   - 광란: 각성 중 HP ≤ `awake_low_hp_pct`% → 배율 `+awake_low_hp_power_bonus_pct`, 받는 피해 `awake_low_hp_taken_pct`%(보호막 앞에서 floor 한 번).
+   - 배율은 `atk0*(100+10k)*power/10000` 처럼 분자 전체에 곱한 뒤 floor 한 번. 일반 성격은 배율 100이라 기존 수치가 그대로다. 수치는 전부 데이터(`passive`)에 있다.
 6. **전투 산술**
    - 반올림: 정수 분자/분모로 계산 후 `floor` 한 번. `max_hp = hp0*(100+12k)/100`, `basic = atk0*(100+10k)/100`, `skill = atk0*coeff*(100+10k)/10000`. 별도 최소 1 피해 없음.
    - 보호막: 단일 현재값. 새 부여량 ≥ 잔량일 때만 교체 + 만료 `tick+duration`, 작으면 잔량·만료 유지.
@@ -83,7 +88,7 @@ tests/ui_smoke.gd                메인 씬 스모크 테스트 (SceneTree 스�
 
 ### `engine.events[]` 종류 (UI 계약)
 
-`root` · `reaction` · `chain_end` · `skill_cast` · `basic_cast` · `enemy_basic_cast` · `damage` · `shield` · `shield_kept` · `buff` · `warning`(kind=`hazard`/`enemy`) · `impact` · `delay` · `ko` · `result`.
+`root` · `reaction` · `chain_end` · `skill_cast` · `basic_cast` · `enemy_basic_cast` · `damage` · `shield` · `shield_kept` · `buff` · `warning`(kind=`hazard`/`enemy`) · `impact` · `delay` · `ko` · `solo_state`(소시오패스 상태 변화) · `result`.
 이 배열은 **연출 전용**이며 판정에 영향을 주지 않는다. 새 이벤트를 추가해도 `get_result()`·로그·기대값이 바뀌면 안 된다.
 
 ### UI 계층

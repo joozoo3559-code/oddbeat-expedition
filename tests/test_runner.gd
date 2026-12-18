@@ -5,11 +5,12 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/test_runner.gd
 ##
 ## 검증 범위:
-##  1) 데이터 무결성 (직업 3 × 무기 3 = 스킬 9, 성격 6, 카드 13, 적 4, 편성 4, 참조)
+##  1) 데이터 무결성 (직업 3 × 무기 3 = 스킬 9, 성격 7, 카드 14, 적 4, 편성 4, 참조)
 ##  2) ① 정석 무기 기본 장착 규칙 (전사=검 / 마법사=지팡이 / 정찰자=활, 변칙 스킬 열림)
 ##  3) QA-01 ~ QA-03 A/B (같은 파티, 배치만 바꿔 승리가 패배로 뒤집힘)
-##  4) 대표 4경로 S1·S2·P1·P2 × 4전투 = 16전투 (PHASE1-VERIFY.py 기대값)
+##  4) 대표 5경로 S1·S2·S3·P1·P2 × 4전투 = 20전투 (PHASE1-VERIFY.py 기대값)
 ##  4-b) 서리 고개 2~4전투 난이도: 연쇄 배치 승리(잔여 HP 15~45%) vs 대충 배치(연쇄 없음) 패배
+##  4-c) 소시오패스: S3 솔로 4전투 전승(잔여 HP 5~35%) · 각성/붙어 있음/광란 단위 검사 · 기존 성격 무영향
 ##  5) U01 4연쇄 풀콤보, U02 후보 충돌, 소형 단위 검사(보호막 교체·기량 수치·재현성)
 
 const CombatEngine = preload("res://scripts/core/combat_engine.gd")
@@ -33,6 +34,7 @@ func _initialize() -> void:
 	_run_qa_cases()
 	_run_paths()
 	_run_difficulty_cases()
+	_run_sociopath()
 	_run_u01_u02()
 	_run_small_units()
 
@@ -100,9 +102,9 @@ func _run_data_integrity() -> void:
 	check(classes.size() == 3, "직업 3종")
 	check(weapons.size() == 3, "무기 3종")
 	check(skills.size() == 9, "주력 기술 9개 (직업 3 × 무기 3)")
-	check(personalities.size() == 6, "성격 6종")
+	check(personalities.size() == 7, "성격 7종 (기존 6 + 소시오패스)")
 	check(enemies.size() == 4, "적 4종 (일반 3 + 보스 1)")
-	check(cards.size() == 13, "카드 13장")
+	check(cards.size() == 14, "카드 14장 (기존 13 + R05 소시오패스)")
 	check(encounters.size() == 4, "서리 고개 4전투")
 	check(tags.size() == 5, "사건 태그 5개 (추가 금지)")
 	check(str(tags["N"]["label"]) == "🎯 노출", "태그 표시 🎯 노출")
@@ -124,7 +126,7 @@ func _run_data_integrity() -> void:
 			var key: String = str(c["id"]) + "-" + str(w["id"])
 			check(skill_ids.has(key), "직업×무기 스킬 존재: " + key)
 
-	# 성격 6종 입력/출력 참조
+	# 성격 7종 입력/출력 참조
 	for p in personalities:
 		check(tags.has(str(p["input"]["tag"])), "성격 %s 입력 태그 유효" % str(p["id"]))
 		check(str(p["input"]["team"]) in ["ally", "enemy"], "성격 %s 입력 진영 유효" % str(p["id"]))
@@ -133,7 +135,25 @@ func _run_data_integrity() -> void:
 		if p["output"] != null:
 			check(tags.has(str(p["output"]["tag"])), "성격 %s 출력 태그 유효" % str(p["id"]))
 
-	# 카드 13장 참조 + 정석 무기 기본 장착
+	# 소시오패스: 형식 · 패시브 수치는 데이터에 있고 R05 카드가 쓴다
+	var pers_by_id: Dictionary = DataLoader.index_by_id(personalities)
+	var soc: Dictionary = pers_by_id.get("sociopath", {})
+	check(not soc.is_empty() and str(soc["name"]) == "소시오패스", "성격 sociopath = 소시오패스")
+	for key in ["input", "cooldown_ticks", "effect", "output", "input_ko", "output_ko", "effect_ko", "desc"]:
+		check(soc.has(key), "소시오패스 필드 %s (기존 성격과 같은 형식)" % key)
+	check(str(soc["input"]["target_condition"]) == "solo_only", "소시오패스 입력 조건 solo_only")
+	var passive: Dictionary = soc.get("passive", {})
+	check(str(passive.get("type", "")) == "solo_awaken", "소시오패스 passive.type = solo_awaken")
+	for key in ["awake_power_pct", "awake_basic_period_delta_ticks", "awake_low_hp_pct", "awake_low_hp_power_bonus_pct", "awake_low_hp_taken_pct", "crowded_power_pct"]:
+		check(passive.has(key) and int(passive[key]) >= 0, "소시오패스 passive.%s 정수" % key)
+	for pid in pers_by_id.keys():
+		if str(pid) != "sociopath":
+			check(not pers_by_id[pid].has("passive"), "기존 성격 %s 는 passive 없음(무영향)" % str(pid))
+	var solo_labels: Dictionary = _data["labels"].get("solo_states", {})
+	for key in ["awakened", "frenzy", "crowded"]:
+		check(solo_labels.has(key) and str(solo_labels[key].get("name", "")) != "", "labels.solo_states.%s 한글 이름" % key)
+
+	# 카드 14장 참조 + 정석 무기 기본 장착
 	var class_ids: Dictionary = DataLoader.index_by_id(classes)
 	var pers_ids: Dictionary = DataLoader.index_by_id(personalities)
 	var std: Dictionary = _data["standard_weapon"]
@@ -165,6 +185,7 @@ func _run_standard_weapon_rules() -> void:
 	check(e.card_default_weapon("W01") == "S", "브룬 기본 무기 = 검(정석)")
 	check(e.card_default_weapon("M01") == "T", "리아 기본 무기 = 지팡이(정석)")
 	check(e.card_default_weapon("R01") == "B", "팁 기본 무기 = 활(정석)")
+	check(e.card_default_weapon("R05") == "B", "녹(소시오패스) 기본 무기 = 활(정석)")
 	check(e.weapon_kind_for("W", "S") == "standard", "전사+검 = 정석")
 	check(e.weapon_kind_for("W", "B") == "variation", "전사+활 = 변칙")
 	check(e.weapon_kind_label_for("W", "S") == "정석", "정석 라벨")
@@ -213,7 +234,7 @@ func _run_qa_cases() -> void:
 
 func _run_paths() -> void:
 	var paths: Dictionary = _data["qa_fixtures"]["paths"]
-	for path_id in ["S1", "S2", "P1", "P2"]:
+	for path_id in ["S1", "S2", "S3", "P1", "P2"]:
 		var stages: Array = paths[path_id]["stages"]
 		for st in stages:
 			var eng := _new_engine(int(st["stage"]), int(st["combat_seed"]), st["heroes"])
@@ -225,7 +246,7 @@ func _run_paths() -> void:
 			_check_int(r, exp, "nom", prefix)
 			_check_int(r, exp, "actual", prefix)
 			_check_str(r, exp, "hp", prefix)
-	print("[PASS] 대표 4경로 × 4전투 = 16전투")
+	print("[PASS] 대표 5경로 × 4전투 = 20전투")
 
 
 # ---------------- 4-b. 난이도 회귀 (2~4전투) ----------------
@@ -277,6 +298,105 @@ func _run_difficulty_cases() -> void:
 	var rt: Dictionary = tut.run_to_end()
 	check(str(rt["result"]) == "WIN" and _hp_percent(str(rt["hp"])) >= 50, "1전투 튜토리얼 무난히 승리 (HP %d%%)" % _hp_percent(str(rt["hp"])))
 	print("[PASS] 난이도 회귀 (연쇄 승리 vs 대충 패배)")
+
+
+# ---------------- 4-c. 소시오패스 ----------------
+
+func _check_soc_state(eng: CombatEngine, exp: Dictionary, coeff: int, prefix: String) -> void:
+	var a: Dictionary = eng.get_unit("A")
+	check(eng.solo_state_of(a) == str(exp["state"]), "%s 상태 %s (got %s)" % [prefix, str(exp["state"]), eng.solo_state_of(a)])
+	check(str(a["solo_state"]) == str(exp["state"]), "%s 표시용 solo_state 키 일치 (got %s)" % [prefix, str(a["solo_state"])])
+	check(eng.solo_power_pct_for(a) == int(exp["power_pct"]), "%s 공격 배율 %d%% (got %d)" % [prefix, int(exp["power_pct"]), eng.solo_power_pct_for(a)])
+	check(eng.hero_base_damage(a) == int(exp["base_damage"]), "%s 기본 공격 %d (got %d)" % [prefix, int(exp["base_damage"]), eng.hero_base_damage(a)])
+	check(eng.hero_skill_damage(a, coeff) == int(exp["skill_damage"]), "%s 스킬 피해 %d (got %d)" % [prefix, int(exp["skill_damage"]), eng.hero_skill_damage(a, coeff)])
+	check(eng.basic_period_for(a) == int(exp["basic_period_ticks"]), "%s 기본 공격 간격 %d틱 (got %d)" % [prefix, int(exp["basic_period_ticks"]), eng.basic_period_for(a)])
+	# 🎯 노출(적) 사건 → 각성한 소시오패스만 받는다
+	var res: Dictionary = eng.run_relay("N", "A", "E1", "test", "test", "enemy")
+	check(int(res["reactions"]) == int(exp["reactions"]), "%s 연쇄 반응 %d회 (got %d)" % [prefix, int(exp["reactions"]), int(res["reactions"])])
+	check(int(eng.get_unit("E1")["hp"]) == int(exp["enemy_hp_after"]), "%s 적 HP %d (got %d)" % [prefix, int(exp["enemy_hp_after"]), int(eng.get_unit("E1")["hp"])])
+
+
+func _run_sociopath() -> void:
+	# (a) S3: 소시오패스 솔로 1인 단련 루트 — 서리 고개 4전투 전승, 잔여 HP 5~35%(아슬아슬)
+	var s3: Dictionary = _data["qa_fixtures"]["paths"]["S3"]
+	check(s3["stages"].size() == 4, "S3 4전투")
+	for st in s3["stages"]:
+		var prefix: String = "S3 %d전투" % int(st["stage"])
+		check(st["heroes"].size() == 1 and str(st["heroes"][0]["personality_id"]) == "sociopath", "%s 솔로 1인 소시오패스" % prefix)
+		check(int(st["heroes"][0]["rank"]) == int(st["stage"]), "%s 단련 +%d" % [prefix, int(st["stage"])])
+		var eng := _new_engine(int(st["stage"]), int(st["combat_seed"]), st["heroes"])
+		var r: Dictionary = eng.run_to_end()
+		var pct: int = _hp_percent(str(r["hp"]))
+		check(str(r["result"]) == "WIN", "%s 승리 (got %s)" % [prefix, str(r["result"])])
+		check(pct >= int(s3["hp_pct_min"]) and pct <= int(s3["hp_pct_max"]), "%s 잔여 HP %d%% (%d~%d%% 아슬아슬)" % [prefix, pct, int(s3["hp_pct_min"]), int(s3["hp_pct_max"])])
+		check(int(r["reactions"]) >= 1, "%s 소시오패스 반응 참여 (got %d)" % [prefix, int(r["reactions"])])
+		var again := _new_engine(int(st["stage"]), int(st["combat_seed"]), st["heroes"])
+		check(again.run_to_end() == r and again.log_lines == eng.log_lines, "%s 같은 시드 두 번 → 결과·로그 동일" % prefix)
+
+	# (b) 단위 검사: 인접 아군 없음 → 각성 / 있음 → 약화·연쇄 불참 / 죽으면 다시 각성 / HP 25% 이하 광란
+	var uc: Dictionary = _data["qa_fixtures"]["unit_cases"]["u03_sociopath"]
+	var coeff: int = int(uc["skill_coeff_pct"])
+	var hero: Dictionary = uc["hero"]
+	var solo := _new_engine(int(uc["stage"]), int(uc["combat_seed"]), [hero])
+	_check_soc_state(solo, uc["solo"], coeff, "소시오패스 혼자")
+	for slot in uc["crowded_slots"]:
+		var ally: Dictionary = uc["ally"].duplicate()
+		ally["slot"] = str(slot)
+		var crowd := _new_engine(int(uc["stage"]), int(uc["combat_seed"]), [hero, ally])
+		_check_soc_state(crowd, uc["crowded"], coeff, "소시오패스 + 동료(%s) 인접" % str(slot))
+	for slot in uc["far_slots"]:
+		var far_ally: Dictionary = uc["ally"].duplicate()
+		far_ally["slot"] = str(slot)
+		var far := _new_engine(int(uc["stage"]), int(uc["combat_seed"]), [hero, far_ally])
+		_check_soc_state(far, uc["solo"], coeff, "소시오패스 + 동료(%s) 비인접(대각선·먼 칸)" % str(slot))
+
+	# 인접 동료가 KO되면 다시 각성 + solo_state 이벤트
+	var ally_ko: Dictionary = uc["ally"].duplicate()
+	ally_ko["slot"] = str(uc["crowded_slots"][0])
+	var ke := _new_engine(int(uc["stage"]), int(uc["combat_seed"]), [hero, ally_ko])
+	check(ke.solo_state_of(ke.get_unit("A")) == "crowded", "KO 전: 붙어 있음")
+	ke.apply_damage("E1", ke.get_unit("B"), 99999, "enemy_basic")
+	check(ke.solo_state_of(ke.get_unit("A")) == "awakened", "동료 KO 후: 다시 각성")
+	check(str(ke.get_unit("A")["solo_state"]) == "awakened", "동료 KO 후 표시용 상태도 각성")
+	var saw_event: bool = false
+	for ev in ke.events:
+		if str(ev["type"]) == "solo_state" and str(ev["unit_id"]) == "A" and str(ev["state"]) == "awakened":
+			saw_event = true
+	check(saw_event, "동료 KO → solo_state(각성) 이벤트 발행")
+
+	# 광란: HP 25% 이하 → 배율 추가 · 받는 피해 감소 (경계값 hp ± 1)
+	var fz: Dictionary = uc["frenzy"]
+	var fe := _new_engine(int(uc["stage"]), int(uc["combat_seed"]), [hero])
+	var fa: Dictionary = fe.get_unit("A")
+	fa["hp"] = int(fz["edge_hp"])
+	fe.refresh_solo_states()
+	check(not bool(fa["solo_frenzy"]) and fe.solo_power_pct_for(fa) == int(fz["edge_power_pct"]), "HP %d 는 광란 아님" % int(fz["edge_hp"]))
+	fa["hp"] = int(fz["hp"])
+	fe.refresh_solo_states()
+	check(bool(fa["solo_frenzy"]), "HP %d 광란" % int(fz["hp"]))
+	check(fe.solo_power_pct_for(fa) == int(fz["power_pct"]), "광란 배율 %d%% (got %d)" % [int(fz["power_pct"]), fe.solo_power_pct_for(fa)])
+	check(fe.hero_base_damage(fa) == int(fz["base_damage"]), "광란 기본 공격 %d (got %d)" % [int(fz["base_damage"]), fe.hero_base_damage(fa)])
+	check(fe.solo_taken_damage(fa, int(fz["incoming_damage"])) == int(fz["taken_damage"]), "광란 받는 피해 %d → %d" % [int(fz["incoming_damage"]), int(fz["taken_damage"])])
+	fe.apply_damage("E1", fa, int(fz["incoming_damage"]), "enemy_basic")
+	check(int(fa["hp"]) == int(fz["hp_after"]), "광란 피격 후 HP %d (got %d)" % [int(fz["hp_after"]), int(fa["hp"])])
+	# 붙어 있으면 HP가 낮아도 광란이 아니다(각성이 전제)
+	var ally_f: Dictionary = uc["ally"].duplicate()
+	ally_f["slot"] = str(uc["crowded_slots"][0])
+	var ce := _new_engine(int(uc["stage"]), int(uc["combat_seed"]), [hero, ally_f])
+	ce.get_unit("A")["hp"] = int(fz["hp"])
+	check(not ce.solo_frenzy_of(ce.get_unit("A")), "동료가 붙어 있으면 HP가 낮아도 광란 아님")
+
+	# (c) 기존 성격은 보정 없음: 공식이 예전과 완전히 같다
+	var pct_rank: int = int(_data["balance"]["rank_dmg_pct"])
+	var base := _new_engine(1, 42, [
+		{"id": "A", "slot": "F2", "class_id": "W", "weapon_id": "S", "personality_id": "sensitive", "rank": 2},
+		{"id": "B", "slot": "F1", "class_id": "R", "weapon_id": "B", "personality_id": "genius", "rank": 3}
+	])
+	for u in base.heroes:
+		check(base.solo_power_pct_for(u) == 100 and base.solo_state_of(u) == "none", "기존 성격 %s 보정 없음" % str(u["personality_id"]))
+		check(base.hero_base_damage(u) == (int(u["atk0"]) * (100 + pct_rank * int(u["rank"]))) / 100, "기존 성격 %s 기본 공격 공식 동일" % str(u["personality_id"]))
+		check(base.basic_period_for(u) == int(u["basic_period_ticks"]), "기존 성격 %s 기본 공격 간격 동일" % str(u["personality_id"]))
+	print("[PASS] 소시오패스 (S3 솔로 4전투 · 각성/붙어 있음/광란 · 기존 성격 무영향)")
 
 
 # ---------------- 5. U01 · U02 ----------------

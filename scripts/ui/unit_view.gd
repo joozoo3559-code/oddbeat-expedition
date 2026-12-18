@@ -21,6 +21,8 @@ var _hp_label: Label
 var _ko_overlay: ColorRect
 var _ko_label: Label
 var _bg: Panel
+var _bg_style: StyleBoxFlat
+var _solo_label: Label
 var _weapon_shape: Polygon2D
 var _weapon_id: String = ""
 var _motion_tween: Tween = null
@@ -82,6 +84,24 @@ func refresh(unit: Dictionary) -> void:
 		_body.color = Color(_body_color.r, _body_color.g, _body_color.b, 0.35)
 	else:
 		_body.color = _body_color
+
+
+## 소시오패스 상태 배지: 문구와 색(테두리 포함)만 그린다. 규칙 판정은 엔진.
+func set_solo_badge(text: String, color: Color) -> void:
+	_ensure_built()
+	_solo_label.text = text
+	_solo_label.add_theme_color_override("font_color", color)
+	_solo_label.visible = true
+	_bg_style.border_color = color
+	_bg_style.set_border_width_all(2)
+
+
+func clear_solo_badge() -> void:
+	_ensure_built()
+	_solo_label.text = ""
+	_solo_label.visible = false
+	_bg_style.border_color = Color("#2e3858")
+	_bg_style.set_border_width_all(1)
 
 
 ## 반응·피해 순간의 짧은 깜빡임
@@ -191,6 +211,7 @@ func _ensure_built() -> void:
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(8)
 	_bg.add_theme_stylebox_override("panel", sb)
+	_bg_style = sb
 	add_child(_bg)
 
 	# 몸체: Polygon2D 육각형 플레이스홀더
@@ -265,6 +286,16 @@ func _ensure_built() -> void:
 	_shield_label.visible = false
 	_shield_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_shield_label)
+
+	# 소시오패스 상태 배지(각성 / 광란 / 붙어 있음) — 엔진 상태를 읽어 battle_board 가 채운다
+	_solo_label = Label.new()
+	_solo_label.position = Vector2(66, 80)
+	_solo_label.size = Vector2(112, 16)
+	_solo_label.clip_text = true
+	_solo_label.add_theme_font_size_override("font_size", 10)
+	_solo_label.visible = false
+	_solo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_solo_label)
 
 	_hp_bar = ProgressBar.new()
 	_hp_bar.position = Vector2(8, 98)

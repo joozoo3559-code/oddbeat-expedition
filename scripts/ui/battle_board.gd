@@ -18,6 +18,12 @@ const TAG_COLORS := {
 	"P": Color("#6fe3a1"),
 	"W": Color("#a8c8ff")
 }
+# 소시오패스 상태 색: 각성 / 광란 / 붙어 있음 (색만이 아니라 아이콘+이름으로 병기)
+const SOLO_COLORS := {
+	"awakened": Color("#c9a8ff"),
+	"frenzy": Color("#ff6b9a"),
+	"crowded": Color("#9aa7bd")
+}
 const ENEMY_CELL_ORDER := ["B1", "B2", "B3", "F1", "F2", "F3"]
 const ALLY_CELL_ORDER := ["F1", "F2", "F3", "B1", "B2", "B3"]
 const WEAPON_ORDER := ["S", "B", "T"]
@@ -35,6 +41,8 @@ var _last_result: String = ""
 var _unit_views: Dictionary = {}     # unit_id -> UnitView
 var _slot_views: Dictionary = {}     # "ally:F2" -> UnitView / "enemy:F2" -> UnitView
 var _weapon_buttons: Dictionary = {} # "0:S" -> Button
+var _demo_mode: int = 0              # 0 기본 파티 / 1 소시오패스 혼자 / 2 소시오패스 + 동료 붙임 (labels.demo_modes)
+var _demo_button: Button
 
 # --- 노드 ---
 var _beam_layer: Control
@@ -183,6 +191,19 @@ func _build_ui() -> void:
 		tag_row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		left_box.add_child(tag_row)
 
+	var sep0 := HSeparator.new()
+	left_box.add_child(sep0)
+	left_box.add_child(_make_label("파티 시험", 14, Color("#f2f6ff")))
+	_demo_button = Button.new()
+	_demo_button.custom_minimum_size = Vector2(0, 28)
+	_demo_button.add_theme_font_size_override("font_size", 11)
+	_demo_button.pressed.connect(_on_demo_button)
+	left_box.add_child(_demo_button)
+	var demo_hint := _make_label("눌러서 바꿔요. 소시오패스는 위·아래·양옆에 동료가 없을 때만 각성해요.", 10, Color("#9fb3d9"))
+	demo_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left_box.add_child(demo_hint)
+	_update_demo_button()
+
 	var sep1 := HSeparator.new()
 	left_box.add_child(sep1)
 	left_box.add_child(_make_label("무기 바꾸기 (정석 ↔ 변칙)", 14, Color("#f2f6ff")))
@@ -308,6 +329,7 @@ func _make_label(text: String, font_size: int, color: Color) -> Label:
 
 func _start_stage(stage_idx: int) -> void:
 	_stage_idx = clampi(stage_idx, 1, maxi(1, _data.get("encounters", []).size()))
+	_sync_demo_ranks()
 	_acc = 0.0
 	_paused = false
 	_last_result = ""
@@ -440,6 +462,7 @@ func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
 		}
 	view.configure(info)
 	view.refresh(unit)
+	_apply_solo_badge(view, unit)
 	if bool(unit["is_enemy"]):
 		_unit_views[str(unit["id"])] = view
 		_slot_views[key] = view
@@ -485,6 +508,61 @@ func _rebuild_weapon_panel() -> void:
 		summary.clip_text = true
 		row_box.add_child(summary)
 		_weapon_rows.add_child(row_box)
+
+
+# ============================================================
+# 파티 시험 (소시오패스 솔로 / 동료 붙임) — 대원 구성만 바꾼다. 규칙은 엔진.
+# ============================================================
+
+func _on_demo_button() -> void:
+	_set_demo_mode(_demo_mode + 1)
+
+
+func _set_demo_mode(mode: int) -> void:
+	var names: Array = _data.get("labels", {}).get("demo_modes", [])
+	_demo_mode = posmod(mode, maxi(1, names.size()))
+	_init_demo_loadout()
+	if _demo_mode >= 1:
+		var cards: Dictionary = DataLoader.index_by_id(_data.get("cards", []))
+		var card: Dictionary = cards.get("R05", {})
+		var soc: Dictionary = {
+			"card_id": "R05", "id": "A", "name": str(card.get("name", "소시오패스")),
+			"class_id": str(card.get("class_id", "R")), "personality_id": str(card.get("personality_id", "sociopath")),
+			"weapon_id": str(_data.get("standard_weapon", {}).get(str(card.get("class_id", "R")), "B")),
+			"slot": "F2", "rank": 0
+		}
+		_hero_loadout = [soc]
+		if _demo_mode == 2:
+			_hero_loadout.append({
+				"card_id": "W01", "id": "B", "name": "브룬", "class_id": "W", "personality_id": "sensitive",
+				"weapon_id": str(_data.get("standard_weapon", {}).get("W", "S")), "slot": "F1", "rank": 0
+			})
+	_update_demo_button()
+	_start_stage(_stage_idx)
+
+
+func _update_demo_button() -> void:
+	if _demo_button == null:
+		return
+	var names: Array = _data.get("labels", {}).get("demo_modes", [])
+	if _demo_mode < names.size():
+		_demo_button.text = "파티: %s" % str(names[_demo_mode])
+
+
+## 솔로 단련 루트: 소시오패스 대원의 단련 단계는 qa_fixtures 의 S3 경로(전투 번호별)를 따른다.
+func _sync_demo_ranks() -> void:
+	if _demo_mode == 0:
+		return
+	var s3: Dictionary = _data.get("qa_fixtures", {}).get("paths", {}).get("S3", {})
+	var stages: Array = s3.get("stages", [])
+	if _stage_idx < 1 or _stage_idx > stages.size():
+		return
+	var heroes: Array = stages[_stage_idx - 1].get("heroes", [])
+	if heroes.is_empty():
+		return
+	for h in _hero_loadout:
+		if str(h["personality_id"]) == "sociopath":
+			h["rank"] = int(heroes[0].get("rank", 0))
 
 
 # ============================================================
@@ -662,6 +740,8 @@ func _consume_events(evs: Array) -> void:
 				_spawn_float("-%d" % nominal, _unit_center(tid), fcolor, fsize, jitter)
 				if absorb > 0:
 					_spawn_float("🛡️ 흡수 %d" % absorb, _unit_center(tid), Color("#7ad7ff"), 13, jitter + Vector2(0, 18))
+				if int(ev.get("reduced_by", 0)) > 0:
+					_spawn_float("%s -%d" % [str(_data.get("labels", {}).get("solo_states", {}).get("frenzy", {}).get("icon", "")), int(ev["reduced_by"])], _unit_center(tid), SOLO_COLORS["frenzy"], 13, jitter + Vector2(0, 34))
 				changed[tid] = true
 				if loss > 0:
 					_play_hit_motion(tid)
@@ -677,6 +757,8 @@ func _consume_events(evs: Array) -> void:
 				_spawn_float("⬆ +%d" % int(ev["amount"]), _unit_center(bid), Color("#ffe08a"), 18, Vector2(0, 14))
 				_append_log("%s · ⬆ 다음 기본 공격 +%d → %s" % [_time_text(int(ev["tick"])), int(ev["amount"]), _unit_name(bid)])
 				changed[bid] = true
+			"solo_state":
+				_consume_solo_state(ev, changed)
 			"warning":
 				_consume_warning(ev, changed)
 			"impact":
@@ -696,6 +778,27 @@ func _consume_events(evs: Array) -> void:
 	# 타일 갱신
 	for uid in changed.keys():
 		_refresh_unit_view(str(uid))
+
+
+## 소시오패스 상태가 바뀐 순간(각성 / 광란 / 붙어 있음 / 해제)을 아이콘+이름으로 알린다.
+func _consume_solo_state(ev: Dictionary, changed: Dictionary) -> void:
+	var uid: String = str(ev["unit_id"])
+	var key: String = ""
+	match str(ev["state"]):
+		"awakened":
+			key = "frenzy" if bool(ev.get("frenzy", false)) else "awakened"
+		"crowded":
+			key = "crowded"
+	changed[uid] = true
+	if key == "":
+		return
+	var info: Dictionary = _data.get("labels", {}).get("solo_states", {}).get(key, {})
+	var col: Color = SOLO_COLORS.get(key, Color.WHITE)
+	_spawn_float("%s %s!" % [str(info.get("icon", "")), str(info.get("name", key))], _unit_center(uid), col, 16, Vector2(0, -34))
+	_append_log("%s · %s %s — %s (공격 %d%%)" % [
+		_time_text(int(ev["tick"])), str(info.get("icon", "")), _unit_name(uid), str(info.get("desc", "")), int(ev.get("power_pct", 100))
+	])
+	_flash_unit(uid, col)
 
 
 func _consume_warning(ev: Dictionary, changed: Dictionary) -> void:
@@ -811,6 +914,24 @@ func _refresh_unit_view(uid: String) -> void:
 	var u: Dictionary = _engine.get_unit(uid)
 	if not u.is_empty():
 		view.refresh(u)
+		_apply_solo_badge(view, u)
+
+
+## 소시오패스 상태 배지: 상태·배율은 엔진 함수에서 읽고, 문구는 labels.solo_states 에서 가져온다.
+func _apply_solo_badge(view: UnitView, u: Dictionary) -> void:
+	if _engine == null or bool(u.get("is_enemy", false)) or _engine.passive_of(u).is_empty():
+		return
+	var st: String = _engine.solo_state_of(u)
+	var key: String = ""
+	if st == "awakened":
+		key = "frenzy" if _engine.solo_frenzy_of(u) else "awakened"
+	elif st == "crowded":
+		key = "crowded"
+	if key == "":
+		view.clear_solo_badge()
+		return
+	var info: Dictionary = _data.get("labels", {}).get("solo_states", {}).get(key, {})
+	view.set_solo_badge("%s %s · 공격 %d%%" % [str(info.get("icon", "")), str(info.get("name", key)), _engine.solo_power_pct_for(u)], SOLO_COLORS.get(key, Color.WHITE))
 
 
 func _refresh_all_views() -> void:

@@ -159,6 +159,7 @@ func _start_battle(stage_idx_: int, combat_seed_: int, hero_defs: Array, origin_
 		if i >= int(balance.get("max_party", 3)):
 			break
 		heroes.append(_make_hero(hero_defs[i], i))
+	refresh_solo_states(false)
 
 	enemies = []
 	var enemy_list: Array = encounter.get("enemies", [])
@@ -203,6 +204,8 @@ func _make_hero(def: Dictionary, index: int) -> Dictionary:
 		"next_basic_bonus": 0,
 		"bonus_expires_tick": 0,
 		"ko_tick": -1,
+		"solo_state": "none",     # 소시오패스 표시용: none / awakened / crowded (판정은 solo_state_of 가 현재 상태로 계산)
+		"solo_frenzy": false,
 		"name": str(def.get("name", str(def.get("id", "A"))))
 	}
 	if not cards_by_id.is_empty() and def.has("card_id"):
@@ -275,16 +278,17 @@ func skill_of(class_id: String, weapon_id: String) -> Dictionary:
 	return skills_by_id.get(class_id + "-" + weapon_id, {})
 
 
+## 기본 공격 피해. 소시오패스 보정(solo_power_pct_for, 일반 성격은 100)까지 합쳐 floor 한 번.
 func hero_base_damage(u: Dictionary) -> int:
 	if bool(u.get("is_enemy", false)):
 		return int(u.get("atk0", 0))
 	var pct: int = int(balance.get("rank_dmg_pct", 10))
-	return (int(u.get("atk0", 0)) * (100 + pct * int(u.get("rank", 0)))) / 100
+	return (int(u.get("atk0", 0)) * (100 + pct * int(u.get("rank", 0))) * solo_power_pct_for(u)) / 10000
 
 
 func hero_skill_damage(u: Dictionary, coeff_pct: int) -> int:
 	var pct: int = int(balance.get("rank_dmg_pct", 10))
-	return (int(u.get("atk0", 0)) * coeff_pct * (100 + pct * int(u.get("rank", 0)))) / 10000
+	return (int(u.get("atk0", 0)) * coeff_pct * (100 + pct * int(u.get("rank", 0))) * solo_power_pct_for(u)) / 1000000
 
 
 func hero_max_hp_for(class_id: String, rank: int) -> int:
@@ -300,6 +304,90 @@ func hero_skill_damage_preview(class_id: String, weapon_id: String, rank: int) -
 	if sk.is_empty():
 		return 0
 	return (int(cls.get("atk0", 10)) * int(sk.get("damage_coeff_pct", 100)) * (100 + pct * rank)) / 10000
+
+
+# ---- 소시오패스(솔로 특화 성격) — 판정은 엔진에서만 ----
+# 각성(awakened): 살아 있는 아군이 상하좌우(맨해튼 ≤1)에 한 명도 없을 때. 대각선·먼 칸은 인접이 아니다.
+# 붙어 있음(crowded): 인접한 살아 있는 아군이 있을 때 → 공격 배율 하락 + 성격 반응(solo_only)에 끼지 못함.
+# 광란(frenzy): 각성 중 HP가 awake_low_hp_pct% 이하 → 공격 배율 추가 · 받는 피해 비율 감소.
+# 모든 수치는 personalities[].passive(데이터)에서 읽는다. 일반 성격은 passive 가 없어 영향 없음.
+
+func passive_of(u: Dictionary) -> Dictionary:
+	if bool(u.get("is_enemy", false)):
+		return {}
+	var pers: Dictionary = personalities_by_id.get(str(u.get("personality_id", "")), {})
+	var p: Dictionary = pers.get("passive", {})
+	return p
+
+
+func solo_state_of(u: Dictionary) -> String:
+	if passive_of(u).is_empty() or int(u.get("hp", 0)) <= 0:
+		return "none"
+	for o in heroes:
+		if str(o["id"]) == str(u["id"]) or int(o["hp"]) <= 0:
+			continue
+		if slot_adjacent(str(o["slot"]), str(u["slot"])):
+			return "crowded"
+	return "awakened"
+
+
+func solo_frenzy_of(u: Dictionary) -> bool:
+	var p: Dictionary = passive_of(u)
+	if p.is_empty() or solo_state_of(u) != "awakened":
+		return false
+	return int(u["hp"]) * 100 <= int(u["max_hp"]) * int(p.get("awake_low_hp_pct", 0))
+
+
+## 공격 배율(%). 100 = 보정 없음.
+func solo_power_pct_for(u: Dictionary) -> int:
+	var p: Dictionary = passive_of(u)
+	if p.is_empty():
+		return 100
+	var st: String = solo_state_of(u)
+	if st == "crowded":
+		return int(p.get("crowded_power_pct", 100))
+	if st == "awakened":
+		var pw: int = int(p.get("awake_power_pct", 100))
+		if solo_frenzy_of(u):
+			pw += int(p.get("awake_low_hp_power_bonus_pct", 0))
+		return pw
+	return 100
+
+
+## 기본 공격 간격(틱). 각성 중이면 데이터의 단축 틱만큼 짧아진다.
+func basic_period_for(u: Dictionary) -> int:
+	var period: int = int(u.get("basic_period_ticks", 30))
+	var p: Dictionary = passive_of(u)
+	if not p.is_empty() and solo_state_of(u) == "awakened":
+		period = maxi(1, period - int(p.get("awake_basic_period_delta_ticks", 0)))
+	return period
+
+
+## 광란 중 받는 피해(정수, floor 한 번). 보호막 계산 앞에서 적용한다.
+func solo_taken_damage(u: Dictionary, dmg: int) -> int:
+	if solo_frenzy_of(u):
+		var p: Dictionary = passive_of(u)
+		return (dmg * int(p.get("awake_low_hp_taken_pct", 100))) / 100
+	return dmg
+
+
+## 상태가 바뀐 소시오패스만 표시용 키를 갱신하고 solo_state 이벤트를 낸다(연출 전용 · 판정 무관).
+func refresh_solo_states(emit_changes: bool = true) -> void:
+	for u in heroes:
+		if passive_of(u).is_empty():
+			continue
+		var st: String = solo_state_of(u)
+		var fr: bool = solo_frenzy_of(u)
+		if st == str(u.get("solo_state", "none")) and fr == bool(u.get("solo_frenzy", false)):
+			continue
+		u["solo_state"] = st
+		u["solo_frenzy"] = fr
+		if emit_changes:
+			emit_event({
+				"type": "solo_state", "tick": tick, "unit_id": str(u["id"]),
+				"state": st, "frenzy": fr,
+				"power_pct": solo_power_pct_for(u), "basic_period_ticks": basic_period_for(u)
+			})
 
 
 func slot_row(slot: String) -> int:
@@ -424,6 +512,9 @@ func add_log(msg: String) -> void:
 func apply_damage(source_id: String, target: Dictionary, dmg: int, category: String) -> void:
 	if target.is_empty() or int(target["hp"]) <= 0:
 		return
+	var dmg_in: int = dmg
+	if not bool(target.get("is_enemy", false)):
+		dmg = solo_taken_damage(target, dmg)
 	var hp_before: int = int(target["hp"])
 	var shield_before: int = int(target["shield"])
 	var absorb: int = mini(shield_before, dmg)
@@ -452,12 +543,15 @@ func apply_damage(source_id: String, target: Dictionary, dmg: int, category: Str
 		"hp_loss": loss,
 		"hp_before": hp_before,
 		"hp_after": int(target["hp"]),
-		"category": category
+		"category": category,
+		"reduced_by": dmg_in - dmg
 	})
 	if int(target["hp"]) <= 0:
 		target["ko_tick"] = tick
 		emit_event({"type": "ko", "tick": tick, "unit_id": str(target["id"]), "slot": str(target["slot"])})
 		add_log("%.2f KO %s" % [float(tick) / 20.0, str(target["id"])])
+	if not is_enemy_target:
+		refresh_solo_states()
 
 
 func apply_shield(target: Dictionary, amount: int, duration_ticks: int, source_id: String) -> void:
@@ -513,6 +607,7 @@ func step_tick() -> bool:
 		_expire_unit(u)
 	for e in enemies:
 		_expire_unit(e)
+	refresh_solo_states()
 
 	# 2) 환경(서리) 경고: 열을 시드로 결정, 생존 대상 고정, 20틱 뒤 충격 예약
 	if hazard_enabled and not hazard.is_empty():
@@ -552,7 +647,7 @@ func step_tick() -> bool:
 					"target_id": str(btarget["id"]), "bonus": dmg - hero_base_damage(u)
 				})
 				apply_damage(str(u["id"]), btarget, dmg, "basic")
-				u["basic_due_tick"] = tick + int(u["basic_period_ticks"])
+				u["basic_due_tick"] = tick + basic_period_for(u)
 			if _check_terminal():
 				return true
 		if tick >= int(u["skill_due_tick"]):

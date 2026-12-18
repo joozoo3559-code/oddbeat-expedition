@@ -122,6 +122,32 @@ func _run_checks() -> void:
 	_check(_board._engine.hazard_enabled, "스테이지2 서리 환경 활성")
 	_check(bool(_board._engine.hazard_enabled) and _board._banner_label.text.find("서리") >= 0, "서리 배너 표시")
 
+	# 소시오패스: '파티 시험' 버튼 — 혼자면 각성 배지(엔진 상태), 동료를 붙이면 '붙어 있음'
+	_board._set_demo_mode(1)
+	_check(_board._hero_loadout.size() == 1 and str(_board._hero_loadout[0]["personality_id"]) == "sociopath", "솔로 시험: 소시오패스 1인 파티")
+	var sa: Dictionary = _board._engine.get_unit("A")
+	_check(int(sa["rank"]) == 2 and _board._stage_idx == 2, "솔로 시험: 2전투는 단련 +2 (S3 경로)")
+	_check(_board._engine.solo_state_of(sa) == "awakened", "솔로 시험: 엔진 상태 = 각성")
+	var sv = _board._unit_views["A"]
+	_check(sv._solo_label.visible and sv._solo_label.text.find("각성") >= 0, "솔로 시험: 타일에 '각성' 배지 (%s)" % sv._solo_label.text)
+	var saw_frenzy: bool = false
+	guard = 0
+	while not _board._engine.finished and guard < 2000:
+		_board._advance_one_tick()
+		if bool(_board._engine.get_unit("A")["solo_frenzy"]):
+			saw_frenzy = true
+			_check(sv._solo_label.text.find("광란") >= 0 or _board._engine.finished, "광란 중 타일 배지 '광란'")
+		guard += 1
+	_check(_board._last_result == "WIN", "솔로 시험 2전투 승리 (got %s)" % _board._last_result)
+	_check(saw_frenzy, "솔로 시험: HP가 낮아지면 광란 상태가 보임")
+	_board._set_demo_mode(2)
+	_check(_board._hero_loadout.size() == 2, "동료 붙임: 대원 2명")
+	_check(_board._engine.solo_state_of(_board._engine.get_unit("A")) == "crowded", "동료 붙임: 엔진 상태 = 붙어 있음")
+	var cv = _board._unit_views["A"]
+	_check(cv._solo_label.visible and cv._solo_label.text.find("붙어 있음") >= 0, "동료 붙임: 타일에 '붙어 있음' 배지 (%s)" % cv._solo_label.text)
+	_board._set_demo_mode(0)
+	_check(_board._hero_loadout.size() == 3 and not _board._unit_views["A"]._solo_label.visible, "기본 파티로 복귀: 배지 없음")
+
 	print("")
 	if _fail == 0:
 		print("PASS: UI smoke %d checks, 0 failed" % _pass)

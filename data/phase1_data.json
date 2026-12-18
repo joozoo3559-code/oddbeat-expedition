@@ -102,7 +102,29 @@
       "CHAIN_CAP": "반응 3번(최대) 도달",
       "TARGET_KO": "대상 KO",
       "INVALID_TARGET": "기준점/대상 KO"
-    }
+    },
+    "solo_states": {
+      "awakened": {
+        "name": "각성",
+        "icon": "🌑",
+        "desc": "혼자라서 강해짐 (공격 +20% · 기본 공격 빨라짐)"
+      },
+      "frenzy": {
+        "name": "광란",
+        "icon": "💢",
+        "desc": "각성 중 HP 25% 이하 (공격 폭증 · 받는 피해 -70%)"
+      },
+      "crowded": {
+        "name": "붙어 있음",
+        "icon": "👥",
+        "desc": "동료가 붙어 있어 약해짐 (공격 -30% · 연쇄 불참)"
+      }
+    },
+    "demo_modes": [
+      "기본 파티",
+      "🌑 소시오패스 혼자",
+      "🌑 소시오패스 + 동료 붙임"
+    ]
   },
   "classes": [
     {
@@ -498,6 +520,35 @@
       "output_ko": "연쇄 끝",
       "effect_ko": "다음 기본 공격 +8",
       "desc": "🛡️ 보호가 오면 보호 대상의 다음 기본 공격 +8"
+    },
+    {
+      "id": "sociopath",
+      "name": "소시오패스",
+      "input": {
+        "tag": "N",
+        "team": "enemy",
+        "target_condition": "solo_only"
+      },
+      "cooldown_ticks": 80,
+      "effect": {
+        "type": "damage_fixed",
+        "amount": 16,
+        "target": "event_target"
+      },
+      "output": null,
+      "passive": {
+        "type": "solo_awaken",
+        "awake_power_pct": 120,
+        "awake_basic_period_delta_ticks": 4,
+        "awake_low_hp_pct": 25,
+        "awake_low_hp_power_bonus_pct": 1500,
+        "awake_low_hp_taken_pct": 30,
+        "crowded_power_pct": 70
+      },
+      "input_ko": "🎯 노출(적)",
+      "output_ko": "연쇄 끝",
+      "effect_ko": "고정 피해 16 · 혼자일 때만",
+      "desc": "위·아래·양옆에 동료가 없으면 각성: 공격 +20% · 기본 공격 더 빠름 · 🎯 노출(적)에 추가 피해 16. 동료가 붙으면 공격 -30%, 연쇄에 끼지 않음. 각성 중 HP 25% 이하면 광란(공격 폭증 · 받는 피해 -70%)"
     }
   ],
   "enemies": [
@@ -875,6 +926,19 @@
       "design_weapon_id": "B",
       "starter": false,
       "start_choice": false
+    },
+    {
+      "id": "R05",
+      "name": "녹",
+      "race_tag": "goblin",
+      "race_name": "고블린",
+      "class_id": "R",
+      "personality_id": "sociopath",
+      "origin_id": "frost_pass",
+      "weapon_id": "B",
+      "design_weapon_id": "B",
+      "starter": false,
+      "start_choice": false
     }
   ],
   "ui_rules_ko": [
@@ -885,7 +949,8 @@
     "보호막은 새로 받는 양이 남은 양보다 크거나 같을 때만 새것으로 바뀐다.",
     "침착함의 '다음 기본 공격 +8'은 기본 공격 1번에만 쓰인다.",
     "서리 충격을 맞고 살아남으면 다음 기본 공격이 늦어진다(서리 출신 1초, 다른 출신 2초).",
-    "정석 무기(전사=검, 마법사=지팡이, 정찰자=활)는 기본 장착이고, 전리품 무기로 바꾸면 변칙 스킬이 열린다."
+    "정석 무기(전사=검, 마법사=지팡이, 정찰자=활)는 기본 장착이고, 전리품 무기로 바꾸면 변칙 스킬이 열린다.",
+    "소시오패스는 위·아래·양옆에 살아 있는 동료가 없을 때만 각성해요. 동료가 붙으면 약해지고 연쇄에도 끼지 못해요."
   ],
   "qa_fixtures": {
     "qa_cases": [
@@ -1696,6 +1761,117 @@
             }
           }
         ]
+      },
+      "S3": {
+        "label": "소시오패스 솔로 각성",
+        "hp_pct_min": 5,
+        "hp_pct_max": 35,
+        "stages": [
+          {
+            "stage": 1,
+            "combat_seed": 42,
+            "heroes": [
+              {
+                "id": "A",
+                "slot": "F2",
+                "class_id": "R",
+                "weapon_id": "B",
+                "personality_id": "sociopath",
+                "rank": 1
+              }
+            ],
+            "expected": {
+              "result": "WIN",
+              "t": 27.2,
+              "nom": 415,
+              "actual": 410,
+              "in_actual": 70,
+              "absorbed": 0,
+              "react_dmg": 64,
+              "max_chain": 1,
+              "ko": "E1:27.20",
+              "hp": "A:30/100"
+            }
+          },
+          {
+            "stage": 2,
+            "combat_seed": 1051,
+            "heroes": [
+              {
+                "id": "A",
+                "slot": "F2",
+                "class_id": "R",
+                "weapon_id": "B",
+                "personality_id": "sociopath",
+                "rank": 2
+              }
+            ],
+            "expected": {
+              "result": "WIN",
+              "t": 13.2,
+              "nom": 1104,
+              "actual": 910,
+              "in_actual": 95,
+              "absorbed": 0,
+              "react_dmg": 32,
+              "max_chain": 1,
+              "ko": "E1:12.20,E2:13.20",
+              "hp": "A:16/111"
+            }
+          },
+          {
+            "stage": 3,
+            "combat_seed": 2060,
+            "heroes": [
+              {
+                "id": "A",
+                "slot": "F2",
+                "class_id": "R",
+                "weapon_id": "B",
+                "personality_id": "sociopath",
+                "rank": 3
+              }
+            ],
+            "expected": {
+              "result": "WIN",
+              "t": 11.2,
+              "nom": 1017,
+              "actual": 890,
+              "in_actual": 112,
+              "absorbed": 0,
+              "react_dmg": 32,
+              "max_chain": 1,
+              "ko": "E1:11.20,E2:11.00",
+              "hp": "A:10/122"
+            }
+          },
+          {
+            "stage": 4,
+            "combat_seed": 3069,
+            "heroes": [
+              {
+                "id": "A",
+                "slot": "F2",
+                "class_id": "R",
+                "weapon_id": "B",
+                "personality_id": "sociopath",
+                "rank": 4
+              }
+            ],
+            "expected": {
+              "result": "WIN",
+              "t": 16.5,
+              "nom": 1048,
+              "actual": 950,
+              "in_actual": 108,
+              "absorbed": 0,
+              "react_dmg": 32,
+              "max_chain": 1,
+              "ko": "E1:16.50",
+              "hp": "A:25/133"
+            }
+          }
+        ]
       }
     },
     "unit_cases": {
@@ -1764,6 +1940,64 @@
             "expected_buff_on_B": 8
           }
         ]
+      },
+      "u03_sociopath": {
+        "title": "소시오패스 — 혼자면 각성, 인접 동료가 있으면 약화·연쇄 불참, HP 25% 이하 광란",
+        "stage": 1,
+        "combat_seed": 42,
+        "hero": {
+          "id": "A",
+          "slot": "F2",
+          "class_id": "R",
+          "weapon_id": "B",
+          "personality_id": "sociopath",
+          "rank": 0
+        },
+        "ally": {
+          "id": "B",
+          "class_id": "W",
+          "weapon_id": "S",
+          "personality_id": "kind",
+          "rank": 0
+        },
+        "skill_coeff_pct": 300,
+        "solo": {
+          "state": "awakened",
+          "power_pct": 120,
+          "base_damage": 8,
+          "skill_damage": 25,
+          "basic_period_ticks": 20,
+          "reactions": 1,
+          "enemy_hp_after": 394
+        },
+        "crowded_slots": [
+          "F1",
+          "F3",
+          "B2"
+        ],
+        "crowded": {
+          "state": "crowded",
+          "power_pct": 70,
+          "base_damage": 4,
+          "skill_damage": 14,
+          "basic_period_ticks": 24,
+          "reactions": 0,
+          "enemy_hp_after": 410
+        },
+        "far_slots": [
+          "B1",
+          "B3"
+        ],
+        "frenzy": {
+          "hp": 22,
+          "power_pct": 1620,
+          "base_damage": 113,
+          "incoming_damage": 10,
+          "taken_damage": 3,
+          "hp_after": 19,
+          "edge_hp": 23,
+          "edge_power_pct": 120
+        }
       }
     },
     "difficulty_cases": [
