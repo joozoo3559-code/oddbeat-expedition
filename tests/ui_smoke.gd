@@ -58,6 +58,11 @@ func _run_checks() -> void:
 	_check(ProjectSettings.has_setting("input/speed_4"), "입력 맵 speed_4")
 	_check(ProjectSettings.has_setting("input/toggle_pause"), "입력 맵 toggle_pause")
 
+	_run_expedition_checks()
+	# ---- 여기부터는 기존 '빠른 데모' (예전 방식: 자동 전투 시작 · 다음 전투) 회귀 ----
+	_board._enter_quick_demo()
+	_check(_board._quick_demo and _board._phase == "BATTLE", "빠른 데모: 전투 상태로 바로 시작")
+
 	_check(_board._engine != null, "전투 엔진 생성")
 	_check(_board._unit_views.size() == 4, "스테이지1 타일 4개(대원 3 + 늑대 1) — 실제 %d" % _board._unit_views.size())
 	_check(_board._enemy_grid.get_child_count() == 6, "적 2×3 보드 칸 6개")
@@ -148,6 +153,11 @@ func _run_checks() -> void:
 	_board._set_demo_mode(0)
 	_check(_board._hero_loadout.size() == 3 and not _board._unit_views["A"]._solo_label.visible, "기본 파티로 복귀: 배지 없음")
 
+	# 빠른 데모 → 원정으로 돌아가기: 진행 중이던 원정(준비 단계)이 그대로 이어진다
+	_board._on_mode_button()
+	_check(not _board._quick_demo and _board._phase == "PREP", "원정으로 돌아가기 → 준비 단계")
+	_check(not _board._demo_box.visible and _board._start_button.visible, "원정에서는 파티 시험 숨김 · 전투 시작 버튼 표시")
+
 	print("")
 	if _fail == 0:
 		print("PASS: UI smoke %d checks, 0 failed" % _pass)
@@ -156,3 +166,184 @@ func _run_checks() -> void:
 		for m in _msgs:
 			print("  - " + m)
 	quit(1 if _fail > 0 else 0)
+
+
+# ============================================================
+# 원정 루프: 준비(PREP) → 전투 → 보상 → … → 결과
+# ============================================================
+
+func _run_to_end() -> void:
+	var guard: int = 0
+	while not _board._engine.finished and guard < 2400:
+		_board._advance_one_tick()
+		guard += 1
+
+
+func _press(node_name: String) -> bool:
+	var b = _board._overlay.find_child(node_name, true, false) if _board._overlay != null else null
+	if b == null or b.disabled:
+		return false
+	b.emit_signal("pressed")
+	return true
+
+
+func _run_expedition_checks() -> void:
+	# 1) 게임을 열면 자동 전투가 아니라 준비 단계로 대기
+	_check(not _board._quick_demo and _board._phase == "PREP", "기본 진입 = 준비 단계(PREP)")
+	_check(_board._exp.party.size() == 1 and str(_board._exp.party[0]["card_id"]) == "W01", "기본 원정: 브룬 1인 시작")
+	_check(_board._engine.tick == 0 and not _board._engine.finished, "준비 단계: 전투 틱 0")
+	_check(_board._unit_views.size() == 2, "준비 단계 타일 2개(대원 1 + 늑대 1) — 실제 %d" % _board._unit_views.size())
+	_check(_board._start_button.visible and _board._start_button.text.find("전투 시작") >= 0, "'전투 시작' 버튼 표시")
+	_check(not _board._demo_box.visible, "원정 모드에서는 파티 시험(데모) 숨김")
+	_check(_board._mode_button.text.find("빠른 데모") >= 0, "빠른 데모 전환 버튼 존재")
+	for i in range(60):
+		_board._process(0.5)
+	_check(_board._engine.tick == 0, "준비 단계는 시간이 지나도 전투가 시작되지 않음")
+	_check(_board._ally_cells.size() == 6, "아군 칸 6개 모두 눌러서 이동 가능(빈 칸 포함)")
+	_check(_board._ally_cells["F2"] is UnitViewScript and _board._ally_cells["F2"].custom_minimum_size.y >= 100.0, "터치하기 쉬운 큰 타일(높이 100 이상)")
+	_check(_board._ally_cells["F1"].mouse_filter == Control.MOUSE_FILTER_STOP, "빈 칸도 눌림(mouse_filter STOP)")
+
+	# 2) 선택 → 빈 칸으로 이동
+	_board._on_cell_pressed("F1")
+	_check(_board._selected_slot == "", "빈 칸을 먼저 누르면 선택 없음")
+	_board._on_cell_pressed("F2")
+	_check(_board._selected_slot == "F2" and _board._ally_cells["F2"].is_selected(), "대원 선택 → 선택 표시")
+	_check(_board._banner_label.text.find("선택됨") >= 0, "선택 안내 문구(쉬운 한글)")
+	_board._on_cell_pressed("F2")
+	_check(_board._selected_slot == "" and not _board._ally_cells["F2"].is_selected(), "같은 칸 다시 누르면 선택 취소")
+	_board._on_cell_pressed("F2")
+	_board._on_cell_pressed("B1")
+	_check(str(_board._exp.party[0]["slot"]) == "B1" and str(_board._engine.heroes[0]["slot"]) == "B1", "빈 칸으로 이동(앞2 → 뒤1)")
+	_check(_board._engine.tick == 0 and _board._phase == "PREP", "자리를 바꿔도 전투는 시작되지 않음")
+
+	# 3) 둘이 되면: 맞교환 · 연쇄 예상선 · 소시오패스 미리보기
+	_check(_board._exp.add_card_to_party("M01", "B2"), "동료(리아) 합류")
+	_board._refresh_prep()
+	var ids: Array = []
+	for h in _board._engine.heroes:
+		ids.append(str(h["id"]))
+	_check(ids == ["A", "B"], "엔진 대원 A,B")
+	var links_adj: Array = _board._engine.preview_links()
+	_check(links_adj.size() == 1 and str(links_adj[0]["from_id"]) == "A" and str(links_adj[0]["to_id"]) == "B" and str(links_adj[0]["tag"]) == "N", "브룬(뒤1)→리아(뒤2) 붙어 있으면 🎯 연결 1개 (got %d)" % links_adj.size())
+	_check(_board._preview_layer.get_child_count() == 2 * links_adj.size(), "예상선 Line2D + 아이콘 그려짐")
+	_check(_board._banner_label.text.find("연쇄 예상선 1개") >= 0, "예상선 요약 문구")
+	_board._on_cell_pressed("B1")
+	_board._on_cell_pressed("B2")     # 다른 아군 칸 → 맞교환
+	_check(str(_board._exp.party[0]["slot"]) == "B2" and str(_board._exp.party[1]["slot"]) == "B1", "다른 아군 칸을 누르면 맞교환")
+	_check(_board._engine.preview_links().size() == 1, "맞교환 뒤에도 바로 옆이라 연결 유지")
+	_board._on_cell_pressed("B1")
+	_board._on_cell_pressed("F3")     # 리아(뒤1) → 앞3 : 브룬(뒤2)과 대각선
+	_check(str(_board._exp.party[1]["slot"]) == "F3", "리아를 앞3으로 이동")
+	_check(_board._engine.preview_links().is_empty(), "대각선이면 연쇄 예상선이 사라짐 (즉시 갱신)")
+	_check(_board._preview_layer.get_child_count() == 0, "예상선 노드도 즉시 사라짐")
+	_check(_board._banner_label.text.find("이어지는 곳이 없어요") >= 0, "끊김 안내 문구")
+	_board._on_cell_pressed("F3")
+	_board._on_cell_pressed("F2")     # 리아 → 앞2 (브룬 뒤2와 상하 인접)
+	_check(_board._engine.preview_links().size() == 1, "다시 붙이면 연결 1개로 복구")
+
+	# 소시오패스 각성/붙어 있음 미리보기(엔진 상태를 타일 배지로)
+	var saved_party: Array = _board._exp.party.duplicate(true)
+	_board._exp.party = [
+		{"id": "A", "card_id": "R05", "name": "녹", "class_id": "R", "personality_id": "sociopath", "weapon_id": "B", "slot": "F2", "rank": 0, "trait_ids": []},
+		{"id": "B", "card_id": "W01", "name": "브룬", "class_id": "W", "personality_id": "sensitive", "weapon_id": "S", "slot": "B3", "rank": 0, "trait_ids": []}
+	]
+	_board._hero_loadout = _board._exp.party
+	_board._refresh_prep()
+	_check(_board._engine.solo_state_of(_board._engine.get_unit("A")) == "awakened" and _board._unit_views["A"]._solo_label.text.find("각성") >= 0, "소시오패스 멀리 있으면 미리보기 '각성'")
+	_board._on_cell_pressed("B3")
+	_board._on_cell_pressed("F1")     # 브룬 → 앞1 (녹 앞2와 좌우 인접)
+	_check(_board._engine.solo_state_of(_board._engine.get_unit("A")) == "crowded" and _board._unit_views["A"]._solo_label.text.find("붙어 있음") >= 0, "붙이면 미리보기 즉시 '붙어 있음'")
+	_board._exp.party = saved_party
+	_board._hero_loadout = _board._exp.party
+	_board._refresh_prep()
+
+	# 4) 준비 단계 무기 교체: 전투 시작 안 함 · 보관함에 없는 무기는 잠김
+	_check(not _board._exp.can_equip(0, "B") and not _board._exp.equip(0, "B"), "보관함에 없는 무기는 못 끼움")
+	_board._exp.stash.append("B")
+	_board._on_weapon_choice(0, "B")
+	_check(str(_board._exp.party[0]["weapon_id"]) == "B" and str(_board._engine.get_unit("A")["skill_id"]) == "W-B", "보관함 활 장착 → 변칙 스킬(활대 강타)")
+	_check(str(_board._engine.get_unit("A")["weapon_kind"]) == "variation", "변칙 표시")
+	_check(_board._engine.tick == 0 and _board._phase == "PREP" and _board._start_button.visible, "무기 교체해도 전투는 시작되지 않음")
+	_board._on_weapon_choice(0, "S")
+	_check(str(_board._engine.get_unit("A")["skill_id"]) == "W-S", "정석 검으로 되돌리기")
+	_board._exp.stash.clear()
+	_board._exp.party.remove_at(1)          # 리아 제거 → 브룬 1인으로 되돌려 아래 루프 확인
+	_board._exp.party[0]["slot"] = "F2"
+	_board._refresh_prep()
+
+	# 5) 전투 시작 → 승리 → 보상 선택 (전리품 + 영입)
+	_board._on_start_pressed()
+	_check(_board._phase == "BATTLE" and _board._exp.phase == "BATTLE" and not _board._start_button.visible, "'전투 시작' → 전투 진행 상태")
+	_board._on_weapon_choice(0, "T")
+	_check(str(_board._exp.party[0]["weapon_id"]) == "S", "전투 중 무기 교체 금지")
+	_run_to_end()
+	_check(_board._last_result == "WIN" and _board._phase == "REWARD", "1전투 승리 → 보상 단계 (got %s / %s)" % [_board._last_result, _board._phase])
+	_check(_board._next_button.visible and _board._next_button.text.find("보상") >= 0 and _board._overlay == null, "'보상 고르기' 버튼 (아직 자동으로 넘어가지 않음)")
+	_board._on_next_pressed()
+	_check(_board._overlay != null and _board._overlay.find_child("Advance", true, false) != null, "보상 선택 패널 표시")
+	var loot: Array = _board._exp.offers["loot"]
+	_check(loot.size() == 2 and str(loot[0]) == "S", "전리품 후보 2개(첫째는 이 전투 보상: 일반 검)")
+	_check(_board._exp.offers["recruits"].size() == 3 and _board._exp.offers["traits"].size() == 3, "영입 후보 3명 · 단련 후보 3개")
+	_check(_board._overlay.find_child("Advance", true, false).disabled, "고르기 전에는 '다음 준비 단계' 비활성")
+	var extra: String = str(loot[1])
+	_check(_press("Loot_" + extra) and _board._exp.stash == [extra], "전리품 1개 → 보관함에 추가")
+	_check(not _press("Loot_S"), "전리품은 1개만 고를 수 있음")
+	var recruit_id: String = str(_board._exp.offers["recruits"][0])
+	_check(_press("Recruit_" + recruit_id) and _board._exp.party.size() == 2, "동료 영입 → 파티 2명")
+	_check(str(_board._exp.party[1]["weapon_id"]) == _board._exp.standard_weapon_for(str(_board._exp.party[1]["class_id"])), "영입 동료는 정석 무기 착용")
+	_check(not _press("Train_" + str(_board._exp.offers["traits"][0])), "영입했으면 단련은 선택할 수 없음(둘 중 하나)")
+	_check(_press("Advance") and _board._phase == "PREP" and _board._exp.stage_idx == 2, "다음 준비 단계 → 전투 2 준비")
+	_check(_board._engine.tick == 0 and _board._stage_idx == 2 and _board._engine.encounter["id"] == "stage_2", "전투 2 준비 화면(적 편성 표시)")
+	_check(str(_board._exp.stash[0]) == extra, "보관함 무기는 다음 준비 단계에서도 유지")
+	var can_use: bool = _board._exp.can_equip(0, extra)
+	_board._on_weapon_choice(0, extra)
+	_check(can_use and str(_board._engine.get_unit("A")["weapon_id"]) == extra, "보관함 전리품을 전사에게 장착(체험)")
+
+	# 6) 새 원정 → 혼자 단련(특수 능력 선택)
+	_board._on_new_run_pressed()
+	_check(_board._run_no == 1 and _board._phase == "PREP" and _board._exp.stage_idx == 1 and _board._exp.party.size() == 1, "새 원정 시작 → 1전투 준비")
+	_board._on_start_pressed()
+	_run_to_end()
+	_check(_board._phase == "REWARD", "새 원정도 1전투 승리 → 보상")
+	_board._on_next_pressed()
+	_check(_press("LootSkip") and _board._exp.stash.is_empty(), "전리품 받지 않고 넘기기")
+	var trait_id: String = str(_board._exp.offers["traits"][1])
+	_check(_press("Train_" + trait_id), "혼자 단련 → 특수 능력 선택")
+	_check((_board._exp.party[0]["trait_ids"] as Array) == [trait_id] and int(_board._exp.party[0]["rank"]) == 1, "대장에게 특수 능력 + 단련 +1")
+	_check(not _press("Recruit_" + str(_board._exp.offers["recruits"][0])), "단련했으면 영입은 선택할 수 없음")
+	_check(_press("Advance") and _board._phase == "PREP", "단련 후 다음 준비 단계")
+	_check((_board._engine.get_unit("A")["trait_ids"] as Array) == [trait_id], "전투 엔진에 특수 능력 전달")
+	_check(_board._unit_views["A"]._name_label.text.find(str(_board._engine.traits_by_id[trait_id]["icon"])) >= 0, "타일에 특수 능력 아이콘 표시 (%s)" % _board._unit_views["A"]._name_label.text)
+
+	# 7) 전멸 패배 → 결과 요약 + 새 원정 시작
+	_board._exp.stage_idx = 3
+	_board._enter_prep()
+	_board._on_start_pressed()
+	_run_to_end()
+	_check(_board._last_result != "WIN" and _board._phase == "DEFEAT", "혼자서 3전투는 패배 → DEFEAT (got %s)" % _board._phase)
+	_check(_board._next_button.visible and _board._next_button.text.find("결과") >= 0, "패배도 '원정 결과 보기'")
+	_board._on_next_pressed()
+	_check(_board._overlay != null and _board._overlay.find_child("NewRun", true, false) != null, "결과 요약 + '새 원정 시작' 버튼")
+	_check(_press("NewRun") and _board._run_no == 2 and _board._phase == "PREP" and _board._exp.stage_idx == 1, "새 원정 시작 → 처음부터")
+
+	# 8) 보스(4전투) 승리 → 원정 성공 요약
+	var p1: Array = _board._data["qa_fixtures"]["paths"]["P1"]["stages"][3]["heroes"]
+	_board._exp.run_seed = 42
+	_board._exp.stage_idx = 4
+	_board._exp.party = []
+	for h in p1:
+		var hh: Dictionary = (h as Dictionary).duplicate(true)
+		hh["name"] = str(hh["id"])
+		hh["card_id"] = "W01"
+		hh["trait_ids"] = []
+		_board._exp.party.append(hh)
+	_board._enter_prep()
+	_check(_board._engine.encounter["id"] == "stage_4", "보스 전투 준비")
+	_board._on_start_pressed()
+	_run_to_end()
+	_check(_board._last_result == "WIN" and _board._phase == "VICTORY", "4전투 보스 승리 → VICTORY (got %s / %s)" % [_board._last_result, _board._phase])
+	_board._on_next_pressed()
+	_check(_board._overlay != null and _board._overlay.find_child("NewRun", true, false) != null, "원정 성공 요약 + 새 원정 시작")
+	_check(_press("NewRun") and _board._phase == "PREP" and _board._exp.stage_idx == 1, "성공 후 새 원정")
+
+const UnitViewScript = preload("res://scripts/ui/unit_view.gd")
