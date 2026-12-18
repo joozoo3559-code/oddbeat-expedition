@@ -9,6 +9,7 @@ extends SceneTree
 ##  2) ① 정석 무기 기본 장착 규칙 (전사=검 / 마법사=지팡이 / 정찰자=활, 변칙 스킬 열림)
 ##  3) QA-01 ~ QA-03 A/B (같은 파티, 배치만 바꿔 승리가 패배로 뒤집힘)
 ##  4) 대표 4경로 S1·S2·P1·P2 × 4전투 = 16전투 (PHASE1-VERIFY.py 기대값)
+##  4-b) 서리 고개 2~4전투 난이도: 연쇄 배치 승리(잔여 HP 15~45%) vs 대충 배치(연쇄 없음) 패배
 ##  5) U01 4연쇄 풀콤보, U02 후보 충돌, 소형 단위 검사(보호막 교체·기량 수치·재현성)
 
 const CombatEngine = preload("res://scripts/core/combat_engine.gd")
@@ -31,6 +32,7 @@ func _initialize() -> void:
 	_run_standard_weapon_rules()
 	_run_qa_cases()
 	_run_paths()
+	_run_difficulty_cases()
 	_run_u01_u02()
 	_run_small_units()
 
@@ -224,6 +226,57 @@ func _run_paths() -> void:
 			_check_int(r, exp, "actual", prefix)
 			_check_str(r, exp, "hp", prefix)
 	print("[PASS] 대표 4경로 × 4전투 = 16전투")
+
+
+# ---------------- 4-b. 난이도 회귀 (2~4전투) ----------------
+
+## "A:70/100,B:14/82" 형식의 hp 문자열 → 파티 잔여 HP 합계 / 최대 HP 합계 (정수 % 내림)
+func _hp_percent(hp_text: String) -> int:
+	var cur: int = 0
+	var mx: int = 0
+	for part in hp_text.split(","):
+		var nums: PackedStringArray = part.split(":")[1].split("/")
+		cur += int(nums[0])
+		mx += int(nums[1])
+	return (cur * 100) / maxi(1, mx)
+
+
+func _run_difficulty_cases() -> void:
+	var cases: Array = _data["qa_fixtures"]["difficulty_cases"]
+	check(cases.size() == 3, "난이도 회귀 케이스 3개 (2~4전투)")
+	for c in cases:
+		var prefix: String = str(c["id"])
+		var chain_eng := _new_engine(int(c["stage"]), int(c["combat_seed"]), c["heroes_chain"])
+		var rc: Dictionary = chain_eng.run_to_end()
+		var sloppy_eng := _new_engine(int(c["stage"]), int(c["combat_seed"]), c["heroes_sloppy"])
+		var rs: Dictionary = sloppy_eng.run_to_end()
+		for key in ["result", "ko", "hp"]:
+			_check_str(rc, c["expected_chain"], key, prefix + "[연쇄]")
+			_check_str(rs, c["expected_sloppy"], key, prefix + "[대충]")
+		_check_float(rc, c["expected_chain"], "t", prefix + "[연쇄]")
+		_check_int(rc, c["expected_chain"], "nom", prefix + "[연쇄]")
+		_check_int(rs, c["expected_sloppy"], "nom", prefix + "[대충]")
+		check(str(rc["result"]) == "WIN", "%s 성격 연쇄 배치는 승리" % prefix)
+		check(int(rc["max_chain"]) >= 2, "%s 연쇄 배치 최대 연쇄 2단 이상 (got %d)" % [prefix, int(rc["max_chain"])])
+		var pct: int = _hp_percent(str(rc["hp"]))
+		check(pct >= int(c["chain_hp_pct_min"]) and pct <= int(c["chain_hp_pct_max"]), "%s 연쇄 배치 잔여 HP %d%% (15~45%% 아슬아슬)" % [prefix, pct])
+		check(str(rs["result"]) != "WIN", "%s 대충 배치(연쇄 없음)는 패배" % prefix)
+		check(int(rs["reactions"]) == 0, "%s 대충 배치는 성격 반응 0회 (got %d)" % [prefix, int(rs["reactions"])])
+	# 대표 경로 P1·P2 의 2~4전투도 모두 승리 + 잔여 HP 15~45%
+	for path_id in ["P1", "P2"]:
+		for st in _data["qa_fixtures"]["paths"][path_id]["stages"]:
+			if int(st["stage"]) < 2:
+				continue
+			var pe := _new_engine(int(st["stage"]), int(st["combat_seed"]), st["heroes"])
+			var rp: Dictionary = pe.run_to_end()
+			var pp: int = _hp_percent(str(rp["hp"]))
+			check(str(rp["result"]) == "WIN" and pp >= 15 and pp <= 45, "%s %d전투 승리 · 잔여 HP %d%% (15~45%%)" % [path_id, int(st["stage"]), pp])
+	# 1전투는 튜토리얼: 서리 환경 없이 무난히 승리(정석 배치 · 잔여 HP 50% 이상)
+	var p1_first: Dictionary = _data["qa_fixtures"]["paths"]["P1"]["stages"][0]
+	var tut := _new_engine(1, int(p1_first["combat_seed"]), p1_first["heroes"])
+	var rt: Dictionary = tut.run_to_end()
+	check(str(rt["result"]) == "WIN" and _hp_percent(str(rt["hp"])) >= 50, "1전투 튜토리얼 무난히 승리 (HP %d%%)" % _hp_percent(str(rt["hp"])))
+	print("[PASS] 난이도 회귀 (연쇄 승리 vs 대충 패배)")
 
 
 # ---------------- 5. U01 · U02 ----------------

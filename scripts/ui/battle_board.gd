@@ -435,7 +435,8 @@ func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
 			"badge_text": "%s · %s · %s %s" % [kind_label, str(wpn.get("name", "")), str(sk.get("name", "")), str(_data["tags"].get(ev_tag, {}).get("icon", ""))],
 			"badge_color": "#ffb347" if is_variation else "#9fb3d9",
 			"body_color": str(cls.get("color", "#8fb4ff")),
-			"weapon_icon": str(wpn.get("icon", ""))
+			"weapon_icon": str(wpn.get("icon", "")),
+				"weapon_id": str(unit["weapon_id"])
 		}
 	view.configure(info)
 	view.refresh(unit)
@@ -621,16 +622,20 @@ func _consume_events(evs: Array) -> void:
 				])
 				changed[actor_id] = true
 				_flash_unit(actor_id, col2)
+				_play_reaction_motion(actor_id, col2)
 			"skill_cast":
 				var sk: Dictionary = _engine.skills_by_id.get(str(ev["skill_id"]), {})
 				var u: Dictionary = _engine.get_unit(str(ev["actor_id"]))
 				var kind: String = _engine.weapon_kind_label_for(str(u.get("class_id", "")), str(u.get("weapon_id", "")))
 				_append_log("%s · %s — %s [%s]" % [_time_text(int(ev["tick"])), _unit_name(str(ev["actor_id"])), str(sk.get("name", "")), kind])
 				_flash_unit(str(ev["actor_id"]), Color("#ffd166"))
+				_play_attack_motion(str(ev["actor_id"]), str(ev["target_id"]))
 			"basic_cast":
 				_flash_unit(str(ev["actor_id"]), Color("#dfe7ff"))
+				_play_attack_motion(str(ev["actor_id"]), str(ev["target_id"]))
 			"enemy_basic_cast":
 				_flash_unit(str(ev["actor_id"]), Color("#ffb3a1"))
+				_play_attack_motion(str(ev["actor_id"]), str(ev["target_id"]))
 			"damage":
 				var tid: String = str(ev["target_id"])
 				var is_enemy_target: bool = bool(ev.get("target_is_enemy", false))
@@ -658,6 +663,8 @@ func _consume_events(evs: Array) -> void:
 				if absorb > 0:
 					_spawn_float("🛡️ 흡수 %d" % absorb, _unit_center(tid), Color("#7ad7ff"), 13, jitter + Vector2(0, 18))
 				changed[tid] = true
+				if loss > 0:
+					_play_hit_motion(tid)
 			"shield":
 				var sid: String = str(ev["target_id"])
 				_spawn_float("🛡️ +%d" % int(ev["amount"]), _unit_center(sid), Color("#7ad7ff"), 18, Vector2(0, 12))
@@ -769,6 +776,30 @@ func _flash_unit(uid: String, color: Color) -> void:
 	var view: UnitView = _unit_views.get(uid)
 	if view != null and is_instance_valid(view):
 		view.flash(color)
+
+
+## 타격 모션: 공격자가 대상 방향으로 짧게 돌진 후 복귀 (엔진 이벤트의 actor/target 만 사용)
+func _play_attack_motion(actor_id: String, target_id: String) -> void:
+	var view: UnitView = _unit_views.get(actor_id)
+	var target_view: UnitView = _unit_views.get(target_id)
+	if view == null or target_view == null or not is_instance_valid(view) or not is_instance_valid(target_view):
+		return
+	var dir: Vector2 = target_view.get_global_rect().get_center() - view.get_global_rect().get_center()
+	view.play_attack(dir)
+
+
+## 피격 모션: 붉은 플래시 + 짧은 흔들림 (HP 가 실제로 깎인 피해에만)
+func _play_hit_motion(uid: String) -> void:
+	var view: UnitView = _unit_views.get(uid)
+	if view != null and is_instance_valid(view):
+		view.play_hit()
+
+
+## 성격 연쇄 발동 모션: 짧은 점프 + 반짝임
+func _play_reaction_motion(uid: String, color: Color) -> void:
+	var view: UnitView = _unit_views.get(uid)
+	if view != null and is_instance_valid(view):
+		view.play_reaction_jump(color)
 
 
 func _refresh_unit_view(uid: String) -> void:
