@@ -1,5 +1,5 @@
 extends Node
-## 오디오 관리자 (Main 씬의 `AudioManager` 노드) — BGM 루프 + SFX 8종 + 음소거.
+## 오디오 관리자 (Main 씬의 `AudioManager` 노드) — BGM 루프 + SFX 12종 + 음소거.
 ##
 ## · 규칙 판정과 무관한 연출 전용이다. battle_board.gd 가 엔진 이벤트를 보고 `play_sfx("sword")` 처럼 부른다.
 ## · 파일 이름·경로는 고정(주경님이 나중에 소리만 갈아끼울 수 있게): res://assets/audio/ 아래 아래 표 그대로.
@@ -21,17 +21,24 @@ const SFX_FILES := {
 	"shield": "sfx_shield.ogg",  # 보호막 / 방어
 	"win": "sfx_win.wav",        # 승리
 	"lose": "sfx_lose.wav",      # 패배
-	"click": "sfx_click.ogg"     # UI 클릭 · 무기/자리 스왑
+	"click": "sfx_click.ogg",    # UI 클릭 · 무기/자리 스왑
+	## PR4b 추가 4종(CC0) — 여관 상점·힐러 연출
+	"coin_sell": "sfx_coin_sell.ogg",            # 전리품 판매
+	"reroll_shuffle": "sfx_reroll_shuffle.ogg",  # 리롤(카드 섞기)
+	"jackpot_chime": "sfx_jackpot_chime.ogg",    # `잭팟!` 후보 등장
+	"heal_cast": "sfx_heal_cast.wav"             # 힐러 치유
 }
 ## 같은 소리의 최소 간격(ms). 한 틱(50ms)에 여러 번 겹쳐 울리지 않게 한다.
 const MIN_GAP_MS := {
 	"sword": 90, "bow": 90, "magic": 110, "chain": 130,
-	"shield": 140, "win": 600, "lose": 600, "click": 50
+	"shield": 140, "win": 600, "lose": 600, "click": 50,
+	"coin_sell": 60, "reroll_shuffle": 80, "jackpot_chime": 250, "heal_cast": 150
 }
 ## 볼륨(dB). BGM 은 SFX 보다 작게.
 const SFX_VOLUME_DB := {
 	"sword": -6.0, "bow": -6.0, "magic": -7.0, "chain": -5.0,
-	"shield": -8.0, "win": -3.0, "lose": -3.0, "click": -8.0
+	"shield": -8.0, "win": -3.0, "lose": -3.0, "click": -8.0,
+	"coin_sell": -4.0, "reroll_shuffle": -2.0, "jackpot_chime": -3.0, "heal_cast": -4.0
 }
 const BGM_VOLUME_DB := -18.0
 const SFX_VOICES := 6          # 동시에 울릴 수 있는 SFX 수 (넘치면 새 소리는 건너뜀)

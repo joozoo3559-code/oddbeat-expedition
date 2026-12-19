@@ -5,7 +5,7 @@ extends Control
 
 ## 스프라이트 매핑은 이 파일 한 곳에서만 정한다(battle_board 는 sprite_path_for 결과만 넘김).
 const SPRITE_DIR := "res://assets/sprites/"
-const CLASS_SPRITES := {"W": "warrior.png", "M": "mage.png", "R": "ranger.png"}
+const CLASS_SPRITES := {"W": "warrior.png", "M": "mage.png", "R": "ranger.png", "H": "healer.png"}
 const ENEMY_SPRITES := {"wolf": "enemy_wolf.png", "hunter": "enemy_hunter.png", "guard": "enemy_guard.png", "boss": "enemy_boss.png"}
 ## 원본이 오른쪽을 보는 적만 뒤집는다(적은 왼쪽을 봐야 함). 늑대·경비병·보스는 원본이 이미 왼쪽.
 const ENEMY_FLIP_H := {"hunter": true}
