@@ -43,6 +43,19 @@ const HEAL_PARTICLES := 5
 const FX_MINT := Color("#7dffc4")
 const FX_HEAL_GOLD := Color("#ffe9a0")
 const FX_CHAIN := Color("#5dff9a")
+## ── PR4b 게임 UI 테마(다크 판타지 + 금/청동). 기본 Button/Panel 회색 테마를 쓰지 않고 StyleBoxFlat 으로 통일한다.
+const TH_BG_DEEP := Color("#0c1222")        # 짙은 남청(바·카드 바탕)
+const TH_BTN := Color("#1c2438")
+const TH_BTN_HOVER := Color("#2b3858")
+const TH_BTN_PRESSED := Color("#0e1424")
+const TH_BTN_OFF := Color("#232b3b")
+const TH_BRONZE := Color("#a9783a")
+const TH_GOLD_EDGE := Color("#e0b252")
+const TH_GOLD_BRIGHT := Color("#ffe08a")
+const TH_TEXT := Color("#f6ead0")           # 밝은 크림
+const TH_TEXT_OFF := Color("#7d89a3")
+const PANEL_FILL := Color(0.055, 0.075, 0.14, 0.94)
+const PANEL_BORDER := Color("#a9783a")      # 청동(카드 기본 테두리)
 const RACE_COLOR := {"human": "#8fb4ff", "dwarf": "#d9a066", "goblin": "#8fd36a", "elf": "#c79cff"}
 
 var d: Dictionary = {}
@@ -203,30 +216,99 @@ func _label(parent: Node, text: String, size: int, color: Color, pos: Vector2 = 
 	return l
 
 
+func _box(fill: Color, border: Color, bw: int, radius: int, shadow: bool = false) -> StyleBoxFlat:
+	var st := StyleBoxFlat.new()
+	st.bg_color = fill
+	st.border_color = border
+	st.set_border_width_all(bw)
+	st.set_corner_radius_all(radius)
+	if shadow:
+		st.shadow_color = Color(0, 0, 0, 0.38)
+		st.shadow_size = 4
+		st.shadow_offset = Vector2(0, 2)
+	return st
+
+
+## 모든 버튼은 여기서 만든다: 남청 바탕 + 금/청동 테두리 2px + 둥근 모서리, 호버(밝아짐)·눌림(어둡게+안쪽으로 내려감)·비활성(탁하지만 읽힘)·포커스(금 테두리).
+## 호버/눌림은 StyleBoxFlat 만(셰이더 없음). 토글 버튼의 눌림(선택) 상태도 같은 스타일을 쓴다. 문구는 호출자가 정한다(장식 문자 없음).
 func _button(parent: Node, text: String, pos: Vector2, sz: Vector2, font: int, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.position = pos
 	b.size = sz
 	b.add_theme_font_size_override("font_size", font)
+	_style_button(b)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
 
 
-func _panel(parent: Node, pos: Vector2, sz: Vector2, fill: Color, border: Color, bw: int = 1) -> Panel:
+func _style_button(b: Button) -> void:
+	var normal := _box(TH_BTN, TH_BRONZE, 2, 9, true)
+	var hover := _box(TH_BTN_HOVER, TH_GOLD_BRIGHT, 2, 9, true)
+	var pressed := _box(TH_BTN_PRESSED, TH_GOLD_EDGE, 2, 9)
+	var off := _box(TH_BTN_OFF, Color("#454f66"), 1, 9)
+	var focus := _box(Color(0, 0, 0, 0), TH_GOLD_EDGE, 2, 9)
+	focus.draw_center = false
+	# 안쪽 여백은 기본 테마보다 작게(버튼 크기가 글자 때문에 커지지 않게) — 눌림은 1~2px 아래로
+	for st in [normal, hover, off, focus]:
+		(st as StyleBoxFlat).content_margin_left = 4
+		(st as StyleBoxFlat).content_margin_right = 4
+		(st as StyleBoxFlat).content_margin_top = 2
+		(st as StyleBoxFlat).content_margin_bottom = 3
+	pressed.content_margin_left = 4
+	pressed.content_margin_right = 4
+	pressed.content_margin_top = 4
+	pressed.content_margin_bottom = 1
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", pressed)
+	b.add_theme_stylebox_override("hover_pressed", pressed)
+	b.add_theme_stylebox_override("disabled", off)
+	b.add_theme_stylebox_override("focus", focus)
+	b.add_theme_color_override("font_color", TH_TEXT)
+	b.add_theme_color_override("font_hover_color", Color("#fff7dc"))
+	b.add_theme_color_override("font_pressed_color", TH_GOLD_BRIGHT)
+	b.add_theme_color_override("font_hover_pressed_color", TH_GOLD_BRIGHT)
+	b.add_theme_color_override("font_focus_color", TH_TEXT)
+	b.add_theme_color_override("font_disabled_color", TH_TEXT_OFF)
+
+
+## 카드/패널: 짙은 남청 바탕 + 금/청동 테두리 + 모서리 10px + 은은한 그림자. 상태 색(노드 카드·경고)은 호출자가 border 로 넘긴다.
+func _panel(parent: Node, pos: Vector2, sz: Vector2, fill: Color = PANEL_FILL, border: Color = PANEL_BORDER, bw: int = 2) -> Panel:
 	var p := Panel.new()
 	p.position = pos
 	p.size = sz
-	var st := StyleBoxFlat.new()
-	st.bg_color = fill
-	st.border_color = border
-	st.set_border_width_all(bw)
-	st.set_corner_radius_all(8)
+	p.add_theme_stylebox_override("panel", _box(fill, border, bw, 10, true))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(p)
+	return p
+
+
+## 상단/하단 바: 짙은 판 + 안쪽 가장자리에 금 라인(상단 바=아래, 하단 바=위).
+func _bar(parent: Node, pos: Vector2, sz: Vector2, edge_bottom: bool) -> Panel:
+	var p := Panel.new()
+	p.position = pos
+	p.size = sz
+	var st := _box(Color(TH_BG_DEEP.r, TH_BG_DEEP.g, TH_BG_DEEP.b, 0.95), TH_GOLD_EDGE, 0, 0)
+	if edge_bottom:
+		st.border_width_bottom = 2
+	else:
+		st.border_width_top = 2
 	p.add_theme_stylebox_override("panel", st)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(p)
 	return p
+
+
+## 카드 전체를 덮는 투명 선택 버튼: 평소엔 아무것도 안 그리고 호버 때만 은은한 금빛(기본 회색 호버 금지).
+func _style_card_button(b: Button) -> void:
+	var empty := StyleBoxEmpty.new()
+	var hover := _box(Color(1.0, 0.85, 0.4, 0.08), Color(0, 0, 0, 0), 0, 10)
+	for k in ["normal", "pressed", "disabled", "focus"]:
+		b.add_theme_stylebox_override(k, empty)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("hover_pressed", hover)
 
 
 func _set_panel_border(p: Panel, border: Color, bw: int) -> void:
@@ -258,13 +340,9 @@ func _build_frame() -> void:
 	_content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_content)
-	var bar := ColorRect.new()
-	bar.color = Color(0.04, 0.06, 0.12, 0.94)
-	bar.size = Vector2(1280, 48)
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bar: Panel = _bar(self, Vector2.ZERO, Vector2(1280, 48), true)
 	bar.z_index = 5
-	add_child(bar)
-	_title_lbl = _label(bar, T("run_title"), 20, Color("#f2f6ff"), Vector2(14, 8))
+	_title_lbl = _label(bar, T("run_title"), 20, TH_GOLD_BRIGHT, Vector2(14, 8))
 	_progress_lbl = _label(bar, "", 20, GOLD, Vector2(250, 8), 340)
 	_shard_lbl = _label(bar, "", 18, Color("#bfe6ff"), Vector2(640, 10), 220)
 	var x: float = 870.0
@@ -462,7 +540,7 @@ func _build_node_card(nd: Dictionary) -> void:
 	var mx: int = int(nd["max_rank"])
 	var st: String = rr.node_state(profile, id)
 	var col: Color = NODE_STATE_COLOR[st]
-	var p := _panel(_content, _node_pos(id), Vector2(NODE_W, NODE_H), Color(0.07, 0.1, 0.18, 0.92), col, 3 if st == "buyable" else 2)
+	var p := _panel(_content, _node_pos(id), Vector2(NODE_W, NODE_H), PANEL_FILL, col, 3 if st == "buyable" else 2)
 	_label(p, T("meta_label_" + id), 17, Color("#f2f6ff"), Vector2(10, 4), 250)
 	var rank_txt: String = T("run_rank", {"a": rank, "b": mx})
 	if st == "done":
@@ -474,13 +552,7 @@ func _build_node_card(nd: Dictionary) -> void:
 	_label(p, cost_text, 14, Color("#bfe6ff"), Vector2(10, 74), 130)
 	var reason := _label(p, "", 12, YELLOW, Vector2(10, 60), 270, 16)
 	var c: Dictionary = rr.can_buy_node(profile, id, false)
-	var b := Button.new()
-	b.text = T("run_btn_buy")
-	b.position = Vector2(286, 58)
-	b.size = Vector2(86, 34)
-	b.add_theme_font_size_override("font_size", 15)
-	b.pressed.connect(buy.bind(id))
-	p.add_child(b)
+	var b := _button(p, T("run_btn_buy"), Vector2(286, 58), Vector2(86, 34), 15, buy.bind(id))
 	b.disabled = not c["ok"]
 	if not c["ok"]:
 		if cost < 0:
@@ -571,7 +643,7 @@ func ask_abandon() -> void:
 	if _abandon_panel != null or not rr.has_active_run(run):
 		return
 	_sfx("click")
-	_abandon_panel = _panel(_content, Vector2(340, 250), Vector2(600, 200), Color(0.05, 0.07, 0.14, 0.98), RED, 2)
+	_abandon_panel = _panel(_content, Vector2(340, 250), Vector2(600, 200), Color(0.07, 0.06, 0.1, 0.98), RED, 2)
 	_abandon_panel.z_index = 20
 	_label(_abandon_panel, T("run_abandon_confirm"), 18, Color("#fff0f0"), Vector2(24, 28), 552, 70)
 	abandon_yes_button = _button(_abandon_panel, T("run_abandon_yes"), Vector2(60, 120), Vector2(220, 56), 20, confirm_abandon)
@@ -605,7 +677,7 @@ func show_draft() -> void:
 	var cands: Array = run["pending_candidates"]
 	var picks: int = rr.start_pick_count(run)
 	var title: String = T("run_draft_title") if picks <= 1 else T("run_draft_title_multi", {"n": picks, "a": run["roster"].size() + 1})
-	_label(_content, title, 28, Color("#f2f6ff"), Vector2(40, 70), 1200)
+	_label(_content, title, 28, TH_GOLD_BRIGHT, Vector2(40, 70), 1200)
 	var n: int = cands.size()
 	var cw: float = 300.0 if n <= 3 else 262.0
 	var gap: float = 36.0 if n <= 3 else 24.0
@@ -627,7 +699,7 @@ func _gear_name_line(u: Dictionary) -> String:
 
 func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) -> Panel:
 	var cid: String = str(u["entity_id"])
-	var p := _panel(_content, pos, Vector2(w, 330), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
+	var p := _panel(_content, pos, Vector2(w, 330), PANEL_FILL, PANEL_BORDER)
 	var cls: String = str(u["class_id"])
 	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
 	var tr := TextureRect.new()
@@ -647,6 +719,7 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 	if clickable:
 		var b := Button.new()
 		b.flat = true
+		_style_card_button(b)
 		b.position = Vector2.ZERO
 		b.size = p.size
 		b.text = ""
@@ -679,7 +752,7 @@ func select_starter_weapon(w: String) -> void:
 
 func _refresh_draft() -> void:
 	for cid in cand_buttons.keys():
-		_set_panel_border(cand_buttons[cid]["panel"], GOLD if cid == cand_selected else Color(0.5, 0.7, 1.0, 0.4), 4 if cid == cand_selected else 1)
+		_set_panel_border(cand_buttons[cid]["panel"], GOLD if cid == cand_selected else PANEL_BORDER, 4 if cid == cand_selected else 2)
 	for c in starter_buttons.values():
 		_free_node(c)
 	starter_buttons.clear()
@@ -760,12 +833,7 @@ func show_prep() -> void:
 	_fx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx_layer.z_index = 50
 	_content.add_child(_fx_layer)
-	var bot := ColorRect.new()
-	bot.color = Color(0.04, 0.06, 0.12, 0.9)
-	bot.position = Vector2(0, 638)
-	bot.size = Vector2(1280, 82)
-	bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_content.add_child(bot)
+	_bar(_content, Vector2(0, 638), Vector2(1280, 82), false)
 	_badge_box = HBoxContainer.new()
 	_badge_box.position = Vector2(12, 646)
 	_badge_box.size = Vector2(420, 60)
@@ -1640,7 +1708,7 @@ func show_reward() -> void:
 
 ## 여관 상점 — 한 화면. 왼쪽: 전리품(교체/흡수/판매) 또는 혼자 단련 · 오른쪽: 동료 후보(영입/리롤).
 func _build_tavern() -> void:
-	_label(_content, T("tavern_title"), 26, Color("#f2f6ff"), Vector2(40, 70), 300)
+	_label(_content, T("tavern_title"), 26, TH_GOLD_BRIGHT, Vector2(40, 70), 300)
 	coins_label = _label(_content, T("tavern_coins", {"n": rr.coins_of(run)}), 22, GOLD, Vector2(900, 72), 340)
 	_label(_content, T("tavern_win_coins", {"n": int(rr.tavern["win_coins"])}), 14, DIM_INK, Vector2(400, 80), 400)
 	if str(run["reward_step"]) == "LOOT":
@@ -1686,7 +1754,7 @@ func _preview_text(u: Dictionary, lp: Dictionary, verb: String) -> String:
 func _build_loot() -> void:
 	var drop: Dictionary = run["pending_loot"]
 	_label(_content, T("run_loot_title"), 20, Color("#f2f6ff"), Vector2(40, 100), 700)
-	var card := _panel(_content, Vector2(40, 126), Vector2(700, 42), Color(0.1, 0.14, 0.24, 0.94), GOLD, 2)
+	var card := _panel(_content, Vector2(40, 126), Vector2(700, 42), Color(0.12, 0.15, 0.25, 0.96), GOLD, 2)
 	var dgrade: int = rr.rules.grade_of(int(drop["xp"]))
 	_label(card, T("run_drop_line", {"w": _label_of("weapons", str(drop["weapon_id"])), "d": dgrade, "xp": int(drop["xp"]),
 		"o": int(drop["options"][str(drop["weapon_id"])])}), 19, GOLD, Vector2(14, 7), 500)
@@ -1699,7 +1767,7 @@ func _build_loot() -> void:
 	var y: float = 194.0
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
-		var row := _panel(_content, Vector2(40, y), Vector2(700, step - 4.0), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.35))
+		var row := _panel(_content, Vector2(40, y), Vector2(700, step - 4.0), PANEL_FILL, PANEL_BORDER)
 		var sid: String = rr.slot_of(run, eid)
 		_label(row, "%s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(8, 4), 130)
 		_label(row, _label_of("personalities", str(u["personality_id"])) + " · " + _slot_display(sid), 12, INK, Vector2(8, 26), 130, 16)
@@ -1788,7 +1856,7 @@ func _build_pick() -> void:
 	var pts: int = rr.train_points(run)
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
-		var p2 := _panel(_content, Vector2(40, y2), Vector2(700, rstep - 4.0), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
+		var p2 := _panel(_content, Vector2(40, y2), Vector2(700, rstep - 4.0), PANEL_FILL, PANEL_BORDER)
 		_label(p2, "%s · %s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])), _label_of("personalities", str(u["personality_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(10, 4), 520)
 		var tp: Dictionary = rr.train_preview(u, pts)
 		var bt: Button
@@ -1816,13 +1884,13 @@ func _build_pick() -> void:
 		var cid: String = str(c["entity_id"])
 		var jp: Dictionary = rr.jackpot_info(run, c)
 		jackpot_cards[cid] = jp
-		var border: Color = Color(0.5, 0.7, 1.0, 0.4)
+		var border: Color = PANEL_BORDER
 		var bw: int = 1
 		if bool(jp["jackpot"]):
 			border = GOLD
 			bw = 3
 			any_jackpot = true
-		var pc := _panel(_content, Vector2(770, cy), Vector2(470, cstep - 4.0), Color(0.07, 0.1, 0.18, 0.9), border, bw)
+		var pc := _panel(_content, Vector2(770, cy), Vector2(470, cstep - 4.0), PANEL_FILL, border, bw)
 		_cand_mini_small(pc, c, cstep - 4.0)
 		if bool(jp["jackpot"]):
 			_add_pulse(pc, cid, Vector2(470, cstep - 4.0))
@@ -1960,7 +2028,7 @@ func show_settle() -> void:
 	_clear_content()
 	_topbar("SETTLE")
 	var out: String = str(run["outcome"])
-	var panel := _panel(_content, Vector2(300, 90), Vector2(680, 500), Color(0.06, 0.09, 0.17, 0.95), GOLD, 2)
+	var panel := _panel(_content, Vector2(300, 90), Vector2(680, 500), PANEL_FILL, GOLD, 2)
 	_label(panel, T("run_settle_title"), 20, DIM_INK, Vector2(30, 22), 620)
 	var head := _label(panel, str(ui["result_" + out]) if ui.has("result_" + out) else out, 40, GOLD, Vector2(30, 60), 620, 60)
 	settle_lines.append(head)
