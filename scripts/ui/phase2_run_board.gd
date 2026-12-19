@@ -28,6 +28,21 @@ const INK := Color("#e6eeff")
 const DIM_INK := Color("#9fb3d9")
 const GOLD := Color("#ffd166")
 const ENEMY_SPRITE := {"frost_wolf": "wolf", "frost_hunter": "hunter", "pass_guard": "guard", "ice_king": "boss"}
+## 적 중 원거리 공격(연출 전용 매핑 — 판정·데이터와 무관). 나머지 적은 근접.
+const ENEMY_RANGED := {"frost_hunter": "bow", "ice_king": "staff"}
+## PR4b 0원 코드 이펙트 상한/길이(Tween · Line2D · Polygon2D 만, 셰이더·고밀도 파티클 없음)
+const HITSTOP_SEC := 0.05          # 근접 타격 순간 재생 정지(실시간 누적 _acc 에만 적용)
+const HITSTOP_GAP_SEC := 0.25      # 연속 히트스톱 최소 간격(실시간)
+const HITSTOP_FAST_SPEED := 4.0    # 이 배속 이상이면 히트스톱을 절반으로
+const PROJECTILE_SEC := 0.16
+const RANGED_RECOIL := 14.0         # 원거리 시전 반동(px)
+const RANGED_TILT_DEG := 3.0
+const FX_NODE_CAP := 48            # _fx_layer 동시 노드 상한(넘으면 장식 이펙트는 건너뜀)
+const PARTICLE_CAP := 8            # 화면 동시 파티클(작은 점) 상한
+const HEAL_PARTICLES := 5
+const FX_MINT := Color("#7dffc4")
+const FX_HEAL_GOLD := Color("#ffe9a0")
+const FX_CHAIN := Color("#5dff9a")
 const RACE_COLOR := {"human": "#8fb4ff", "dwarf": "#d9a066", "goblin": "#8fd36a", "elf": "#c79cff"}
 
 var d: Dictionary = {}
@@ -124,6 +139,10 @@ var _badge_box: HBoxContainer
 var _speed_buttons: Dictionary = {}
 var _sound_button: Button
 var _slot_of_entity: Dictionary = {}
+var hitstop_left: float = 0.0            # 남은 히트스톱(초, 실시간). 테스트 훅
+var _hitstop_cd: float = 0.0
+var _melee_pending: bool = false         # 방금 근접 공격 시전 → 다음 damage 에서 베기 선·히트스톱
+var _particles_live: int = 0
 
 
 # ───────────────────────── 시작 ─────────────────────────
@@ -830,6 +849,7 @@ func _clear_views() -> void:
 
 
 func _clear_overlays() -> void:
+	_clear_fx()
 	for n in edge_nodes + warn_nodes:
 		_free_node(n)
 	edge_nodes.clear()
@@ -1179,6 +1199,11 @@ func _apply_bubble(u: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if screen != "BATTLE" or runner == null:
 		return
+	if _hitstop_cd > 0.0:
+		_hitstop_cd -= delta
+	if hitstop_left > 0.0:
+		hitstop_left -= delta     # 히트스톱: 재생(_acc 누적)만 멈춘다. advance_ticks(n) 는 영향받지 않는다.
+		return
 	_acc += delta * speed
 	var guard := 0
 	while _acc >= _tick_len and screen == "BATTLE" and guard < 8:
@@ -1216,25 +1241,41 @@ func _consume(evs: Array) -> void:
 			"skill_cast", "basic_cast", "enemy_basic_cast":
 				if actor != null and target != null and views.has(actor) and views.has(target):
 					var av: UnitView = views[actor]
-					av.play_attack(UnitView.attack_direction(av.is_enemy, _tile_center(str(actor)), _tile_center(str(target))))
+					var style: String = _attack_style(str(actor))
+					var adir: Vector2 = UnitView.attack_direction(av.is_enemy, _tile_center(str(actor)), _tile_center(str(target)))
+					var heal_only: bool = t == "skill_cast" and int(e["raw_coeff_or_fixed"]) <= 0 and int(e["payload"].get("heal_coeff", 0)) > 0
+					if style == "melee":
+						av.play_attack(adir)
+						_melee_pending = true
+					elif not heal_only:
+						av.play_attack(adir, RANGED_RECOIL, RANGED_TILT_DEG)   # 원거리: 짧은 반동 + 투사체
+						_fire_projectile(str(actor), str(target), style)
 					if t != "enemy_basic_cast":
 						_sfx(_skill_sfx(str(actor)))
 			"damage":
 				if target != null and views.has(target):
 					views[target].play_hit()
+					if _melee_pending and actor != null and views.has(actor):
+						_fx_slash(str(actor), str(target))
+						_request_hitstop()
+					_melee_pending = false
 					var txt := "-%d" % int(e["damage"]) if int(e["damage"]) > 0 else "막음"
 					_float(txt, _tile_center(str(target)) + Vector2(0, -40), Color("#ff8a7a") if not views[target].is_enemy else Color("#ffffff"), 20)
 			"heal":
-				if target != null:
-					_float("+%d" % int(e["damage"] if int(e["damage"]) > 0 else e["raw_coeff_or_fixed"]), _tile_center(str(target)) + Vector2(0, -40), Color("#7dffb0"), 18)
+				if target != null and views.has(target):
+					# 실제 회복량은 payload.healed(없으면 amount). 0 이면 팝업만 생략.
+					var healed: int = int(e["payload"].get("healed", e["payload"].get("amount", 0)))
+					_fx_heal(str(target), healed)
+					_sfx("heal_cast")
 			"shield", "shield_kept":
 				if target != null and views.has(target):
 					_float("막 %d" % int(e["raw_coeff_or_fixed"]), _tile_center(str(target)) + Vector2(0, -60), Color("#7fd0ff"), 18)
 					_sfx("shield")
 			"reaction":
 				if actor != null and target != null and views.has(actor) and views.has(target):
-					_beam(str(actor), str(target), Color("#ffe08a"))
+					_chain_light(str(actor), str(target))
 					views[actor].play_reaction_jump()
+					views[actor].play_punch()
 					_sfx("chain")
 					_float("연쇄!", _tile_center(str(actor)) + Vector2(0, -70), Color("#ffe08a"), 18)
 			"status":
@@ -1255,6 +1296,23 @@ func _consume(evs: Array) -> void:
 					views[target].refresh({"hp": 0, "max_hp": 1, "shield": 0})
 			"result":
 				_finish_battle(str(e["outcome"]))
+
+
+## 공격 연출 종류: "melee" / "bow" / "staff". 아군은 무기, 적은 ENEMY_RANGED 로 정한다(연출 전용).
+func _attack_style(actor_id: String) -> String:
+	if runner == null:
+		return "melee"
+	var u: Dictionary = runner.get_unit(actor_id)
+	if u.is_empty():
+		return "melee"
+	if u.has("enemy_id"):
+		return str(ENEMY_RANGED.get(str(u["enemy_id"]), "melee"))
+	match str(u.get("weapon_id", "")):
+		"bow":
+			return "bow"
+		"staff":
+			return "staff"
+	return "melee"
 
 
 func _skill_sfx(actor_id: String) -> String:
@@ -1285,6 +1343,7 @@ func _finish_battle(res: String) -> void:
 func apply_result() -> void:
 	if screen != "RESULT" or runner == null:
 		return
+	_clear_fx()
 	var f: Dictionary = rr.finish_battle(profile, run, outcome, runner.events)
 	if not f["ok"]:
 		_set_message(str(f["errors"][0]["message"]))
@@ -1322,6 +1381,238 @@ func _beam(from_id: String, to_id: String, color: Color) -> void:
 	var tw := l.create_tween()
 	tw.tween_property(l, "modulate:a", 0.0, 0.45)
 	tw.tween_callback(l.queue_free)
+
+
+# ───────────────────────── 0원 코드 이펙트(PR4b) ─────────────────────────
+## 전부 `_fx_layer` 자식이고 0.1~0.8초 안에 queue_free 된다. 판정·틱·이벤트 순서와 무관한 연출이다.
+
+func fx_count() -> int:
+	return 0 if _fx_layer == null else _fx_layer.get_child_count()
+
+
+func _fx_ok() -> bool:
+	return _fx_layer != null and _fx_layer.get_child_count() < FX_NODE_CAP
+
+
+## 이펙트 노드의 수명: delay 뒤에 alpha 1→0 으로 fade_sec 동안 사라지고 해제된다.
+func _fx_life(n: CanvasItem, fade_sec: float, delay: float = 0.0) -> Tween:
+	var tw: Tween = n.create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+	tw.tween_property(n, "modulate:a", 0.0, fade_sec)
+	tw.tween_callback(n.queue_free)
+	return tw
+
+
+func _clear_fx() -> void:
+	if _fx_layer != null:
+		for c in _fx_layer.get_children():
+			_free_node(c)
+	_particles_live = 0
+	hitstop_left = 0.0
+	_melee_pending = false
+
+
+func _request_hitstop() -> void:
+	if hitstop_left > 0.0 or _hitstop_cd > 0.0:
+		return
+	hitstop_left = HITSTOP_SEC * (0.5 if speed >= HITSTOP_FAST_SPEED else 1.0)
+	_hitstop_cd = HITSTOP_GAP_SEC
+
+
+func _star_points(r: float) -> PackedVector2Array:
+	return PackedVector2Array([Vector2(0, -r), Vector2(r * 0.22, -r * 0.3), Vector2(r, 0), Vector2(r * 0.22, r * 0.3),
+		Vector2(0, r), Vector2(-r * 0.22, r * 0.3), Vector2(-r, 0), Vector2(-r * 0.22, -r * 0.3)])
+
+
+func _circle_points(r: float, n: int = 20) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in range(n):
+		var a: float = TAU * float(i) / float(n)
+		pts.append(Vector2(cos(a), sin(a)) * r)
+	return pts
+
+
+## 작은 별 섬광(0.1초): 투사체 도착·연쇄 도착용.
+func _fx_star(pos: Vector2, color: Color, r: float = 18.0, sec: float = 0.1) -> void:
+	if not _fx_ok():
+		return
+	var st := Polygon2D.new()
+	st.polygon = _star_points(r)
+	st.color = color
+	st.position = pos
+	st.scale = Vector2(0.4, 0.4)
+	_fx_layer.add_child(st)
+	var tw: Tween = st.create_tween()
+	tw.tween_property(st, "scale", Vector2(1.2, 1.2), sec)
+	tw.parallel().tween_property(st, "modulate:a", 0.0, sec)
+	tw.tween_callback(st.queue_free)
+
+
+## 퍼지며 사라지는 링(Line2D 닫힌 원).
+func _fx_ring(pos: Vector2, color: Color, r: float, grow: float, sec: float, delay: float = 0.0, width: float = 3.0) -> void:
+	if not _fx_ok():
+		return
+	var ln := Line2D.new()
+	ln.points = _circle_points(r)
+	ln.closed = true
+	ln.width = width
+	ln.default_color = color
+	ln.position = pos
+	ln.scale = Vector2(0.5, 0.5)
+	ln.modulate.a = 0.0 if delay > 0.0 else 1.0
+	_fx_layer.add_child(ln)
+	var tw: Tween = ln.create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+		tw.tween_callback(func(): ln.modulate.a = 1.0)
+	tw.tween_property(ln, "scale", Vector2(grow, grow), sec).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.parallel().tween_property(ln, "modulate:a", 0.0, sec)
+	tw.tween_callback(ln.queue_free)
+
+
+## 근접 타격: 대상 쪽에 흰/금색 짧은 호(베기 선) 0.12초 페이드. 공격자 돌진이 닿는 타이밍에 맞춰 살짝 늦게 켜진다.
+func _fx_slash(actor_id: String, target_id: String) -> void:
+	if not _fx_ok():
+		return
+	var c: Vector2 = _tile_center(target_id)
+	var dir: Vector2 = UnitView.attack_direction(views[actor_id].is_enemy, _tile_center(actor_id), c)
+	var sx: float = 1.0 if dir.x >= 0.0 else -1.0
+	var ln := Line2D.new()
+	for i in range(5):
+		var t: float = -1.0 + 0.5 * float(i)          # -1 … 1
+		ln.add_point(c + Vector2(-sx * (1.0 - t * t) * 12.0 + sx * t * 4.0, t * 34.0))
+	ln.width = 6.0
+	ln.default_color = Color("#fff3c4")
+	ln.modulate.a = 0.0
+	_fx_layer.add_child(ln)
+	var tw: Tween = ln.create_tween()
+	tw.tween_interval(0.05)
+	tw.tween_callback(func(): ln.modulate.a = 1.0)
+	tw.tween_property(ln, "modulate:a", 0.0, 0.12)
+	tw.tween_callback(ln.queue_free)
+
+
+## 원거리 투사체: 활=가는 화살, 지팡이=작은 구슬+꼬리. 0.16초에 날아가 도착하면 작은 임팩트 별.
+## 연출 전용 — 도착 전에 다음 이벤트가 와도 판정과 무관하다.
+func _fire_projectile(actor_id: String, target_id: String, style: String) -> void:
+	if not _fx_ok():
+		return
+	var a: Vector2 = _tile_center(actor_id)
+	var b: Vector2 = _tile_center(target_id)
+	var node := Node2D.new()
+	node.position = a
+	node.rotation = (b - a).angle()
+	var col: Color
+	if style == "bow":
+		col = Color("#d8ffd0")
+		var shaft := Line2D.new()
+		shaft.points = PackedVector2Array([Vector2(-18, 0), Vector2(12, 0)])
+		shaft.width = 3.0
+		shaft.default_color = Color("#9cf08a")
+		node.add_child(shaft)
+		var head := Polygon2D.new()
+		head.polygon = PackedVector2Array([Vector2(12, -5), Vector2(22, 0), Vector2(12, 5)])
+		head.color = col
+		node.add_child(head)
+	else:
+		col = Color("#b9a8ff")
+		var tail := Line2D.new()
+		tail.points = PackedVector2Array([Vector2(-26, 0), Vector2(-4, 0)])
+		tail.width = 6.0
+		tail.default_color = Color(0.6, 0.78, 1.0, 0.55)
+		node.add_child(tail)
+		var orb := Polygon2D.new()
+		orb.polygon = _circle_points(8.0, 12)
+		orb.color = col
+		node.add_child(orb)
+	_fx_layer.add_child(node)
+	var tw: Tween = node.create_tween()
+	tw.tween_property(node, "position", b, PROJECTILE_SEC)
+	tw.tween_callback(func():
+		_fx_star(b, col, 16.0, 0.1)
+		node.queue_free()
+	)
+
+
+## 힐러 치유: 민트/금 링 2개 + 떠오르는 점 4~6개 + 큼직한 `+N` 팝업. 대상 타일은 민트로 반짝.
+func _fx_heal(target_id: String, healed: int) -> void:
+	if _fx_layer == null:
+		return
+	var c: Vector2 = _tile_center(target_id)
+	var foot: Vector2 = c + Vector2(0, 40)
+	_fx_ring(foot, FX_MINT, 34.0, 1.7, 0.45)
+	_fx_ring(foot, FX_HEAL_GOLD, 34.0, 2.1, 0.5, 0.1)
+	if views.has(target_id):
+		views[target_id].flash(FX_MINT)
+	var offs: Array = [-52.0, -26.0, 0.0, 26.0, 52.0]
+	var n: int = mini(HEAL_PARTICLES, PARTICLE_CAP - _particles_live)
+	for i in range(maxi(n, 0)):
+		if not _fx_ok():
+			break
+		var dot := Polygon2D.new()
+		var r: float = 3.0 + float(i % 2)
+		dot.polygon = PackedVector2Array([Vector2(-r, -r), Vector2(r, -r), Vector2(r, r), Vector2(-r, r)])
+		dot.color = FX_MINT if i % 2 == 0 else FX_HEAL_GOLD
+		dot.position = c + Vector2(float(offs[i % offs.size()]), 30.0 + float(i % 3) * 8.0)
+		_fx_layer.add_child(dot)
+		_particles_live += 1
+		var tw: Tween = dot.create_tween()
+		var rise: float = 44.0 + float(i % 3) * 12.0
+		tw.tween_property(dot, "position:y", dot.position.y - rise, 0.55 + float(i % 3) * 0.05)
+		tw.parallel().tween_property(dot, "modulate:a", 0.0, 0.6)
+		tw.tween_callback(func():
+			_particles_live = maxi(_particles_live - 1, 0)
+			dot.queue_free()
+		)
+	if healed > 0:
+		var l := _label(_fx_layer, "+%d" % healed, 26, Color("#9dffc8"), c + Vector2(-60, -52), 120)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_color_override("font_outline_color", Color(0.02, 0.2, 0.12, 0.95))
+		l.add_theme_constant_override("outline_size", 6)
+		var tl: Tween = l.create_tween()
+		tl.tween_property(l, "position:y", l.position.y - 34.0, 0.8)
+		tl.parallel().tween_property(l, "modulate:a", 0.0, 0.8).set_delay(0.35)
+		tl.tween_callback(l.queue_free)
+
+
+## 시너지/연쇄 빛: 굵은 반투명 초록 + 가는 밝은 금/초록 선이 actor→target 으로 0.12초 흘러 가고 0.3초 안에 사라진다.
+## 끝에 작은 화살촉이 따라가고, 도착점에 초록 링과 별이 번쩍인다.
+func _chain_light(from_id: String, to_id: String) -> void:
+	if not _fx_ok():
+		return
+	var a: Vector2 = _tile_center(from_id)
+	var b: Vector2 = _tile_center(to_id)
+	var wide := Line2D.new()
+	wide.points = PackedVector2Array([a, a])
+	wide.width = 12.0
+	wide.default_color = Color(FX_CHAIN.r, FX_CHAIN.g, FX_CHAIN.b, 0.35)
+	var thin := Line2D.new()
+	thin.points = PackedVector2Array([a, a])
+	thin.width = 4.0
+	thin.default_color = Color("#eaffd0")
+	var head := Polygon2D.new()
+	head.polygon = PackedVector2Array([Vector2(0, -9), Vector2(16, 0), Vector2(0, 9)])
+	head.color = FX_CHAIN
+	head.position = a
+	head.rotation = (b - a).angle()
+	var holder := Node2D.new()
+	holder.add_child(wide)
+	holder.add_child(thin)
+	holder.add_child(head)
+	_fx_layer.add_child(holder)
+	var tw: Tween = holder.create_tween()
+	tw.tween_method(func(t: float):
+		var p: Vector2 = a.lerp(b, t)
+		wide.set_point_position(1, p)
+		thin.set_point_position(1, p)
+		head.position = p, 0.0, 1.0, 0.12)
+	tw.tween_callback(func():
+		_fx_ring(b, FX_CHAIN, 26.0, 1.5, 0.25)
+		_fx_star(b, Color("#d8ffb0"), 16.0, 0.12)
+	)
+	tw.tween_property(holder, "modulate:a", 0.0, 0.2)
+	tw.tween_callback(holder.queue_free)
 
 
 func _on_speed(s: float) -> void:
@@ -1444,7 +1735,7 @@ func sell_loot() -> bool:
 		_set_message(str(r["errors"][0]["message"]))
 		return false
 	last_claim = r
-	_sfx("click")
+	_sfx("coin_sell")
 	_save()
 	show_reward()
 	return true
@@ -1455,7 +1746,7 @@ func reroll_loot() -> bool:
 	if not r["ok"]:
 		_set_message(str(r["errors"][0]["message"]))
 		return false
-	_sfx("click")
+	_sfx("reroll_shuffle")
 	_save()
 	show_reward()
 	return true
@@ -1545,7 +1836,9 @@ func _build_pick() -> void:
 	# 후보 한 벌(목록)당 한 번만: 첫 표시(판매/교체/흡수 직후)와 리롤 모두 이 경로
 	var key: String = ",".join(cands.map(func(c): return str(c["entity_id"]) + str(c["race_id"]) + str(c["class_id"]) + str(c["gear"]["weapon_id"])))
 	if any_jackpot and key != _jackpot_sfx_key:
-		_sfx("chain")
+		_sfx("jackpot_chime")
+		for jcid in jackpot_pulses.keys():
+			_punch_node(jackpot_pulses[jcid]["glow"].get_parent())
 	_jackpot_sfx_key = key if any_jackpot else ""
 	var ry: float = 490.0
 	recruit_reroll_button = _button(_content, T("tavern_btn_reroll"), Vector2(770, ry), Vector2(110, 38), 17, reroll_candidates)
@@ -1557,6 +1850,17 @@ func _build_pick() -> void:
 
 
 ## 잭팟 카드 위에 금색 테두리 오버레이를 얹고 알파만 천천히 오르내린다(Tween · CPU · 셰이더/흔들림 없음).
+## 카드(Control) 짧은 펀치 스케일 1.0→1.08→1.0(0.12초). 위치·판정과 무관.
+func _punch_node(c: Control) -> void:
+	if c == null or not is_instance_valid(c):
+		return
+	c.pivot_offset = c.size * 0.5
+	var tw: Tween = c.create_tween()
+	tw.tween_property(c, "scale", Vector2(UnitView.PUNCH_SCALE, UnitView.PUNCH_SCALE), 0.05)
+	tw.tween_property(c, "scale", Vector2.ONE, 0.07)
+	tw.tween_callback(func(): c.scale = Vector2.ONE)
+
+
 func _add_pulse(card: Control, cid: String, sz: Vector2) -> void:
 	var glow := _panel(card, Vector2.ZERO, sz, Color(1, 0.82, 0.3, 0.0), GOLD, 3)
 	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1576,7 +1880,7 @@ func reroll_candidates() -> bool:
 		_set_message(str(r["errors"][0]["message"]))
 		return false
 	last_claim = {} if last_claim.is_empty() else last_claim
-	_sfx("click")
+	_sfx("reroll_shuffle")
 	message = ""
 	_save()
 	show_reward()   # 잭팟 효과음·펄스는 후보를 그리는 _build_pick 이 한 번만 처리한다

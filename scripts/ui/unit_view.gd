@@ -15,6 +15,11 @@ const SOCIO_RANGER_SPRITE := "sociopath_ranger.png"
 const NAME_H := 18.0
 const SPRITE_AREA := Rect2(4, NAME_H, 184, 160)
 
+## PR4b 공격 모션: 돌진 거리(px)·기울기(도)·펀치 스케일 (연출 전용 — 판정과 무관)
+const ATTACK_DISTANCE := 44.0
+const ATTACK_TILT_DEG := 7.0
+const PUNCH_SCALE := 1.08
+
 const TILE_W := 192.0
 const TILE_H := 178.0
 
@@ -61,6 +66,7 @@ var _ko_label: Label
 var _bg: Panel
 var _bg_style: StyleBoxFlat
 var _motion_tween: Tween = null
+var _punch_tween: Tween = null
 var _home: Vector2 = Vector2.ZERO
 var _spark: Polygon2D
 var _hit_overlay: ColorRect
@@ -115,6 +121,7 @@ static func attack_direction(from_is_enemy: bool, from_center: Vector2, to_cente
 func _init() -> void:
 	custom_minimum_size = Vector2(TILE_W, TILE_H)
 	size = Vector2(TILE_W, TILE_H)
+	pivot_offset = Vector2(TILE_W * 0.5, TILE_H * 0.5)   # 공격 기울기·펀치 스케일의 중심
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = false
 
@@ -322,9 +329,9 @@ func sprite_path() -> String:
 	return _sprite_path
 
 
-## 타격 모션: 대상 방향(전역 방향 벡터)으로 짧게 돌진했다가 제자리로 돌아온다. 연출 전용.
-## 방향 벡터가 없으면 아군은 오른쪽(+x), 적은 왼쪽(-x).
-func play_attack(direction: Vector2, distance: float = 36.0) -> void:
+## 공격 모션(PR4b): 앞으로 돌진(기본 44px) + 진행 방향으로 살짝 기울기(±7°) → 제자리·0° 복귀. 연출 전용.
+## 방향 벡터가 없으면 아군은 오른쪽(+x), 적은 왼쪽(-x). 기울기는 돌진 방향의 x 부호를 따른다(오른쪽이면 시계 방향).
+func play_attack(direction: Vector2, distance: float = ATTACK_DISTANCE, tilt_deg: float = ATTACK_TILT_DEG) -> void:
 	_reset_motion()
 	_home = position
 	var dir: Vector2 = Vector2.LEFT if is_enemy else Vector2.RIGHT
@@ -332,10 +339,27 @@ func play_attack(direction: Vector2, distance: float = 36.0) -> void:
 		dir = direction.normalized()
 	_last_attack_dir = dir
 	var home: Vector2 = _home
+	var tilt: float = deg_to_rad(tilt_deg) * (1.0 if dir.x >= 0.0 else -1.0)
 	_motion_tween = create_tween()
 	_motion_tween.tween_property(self, "position", home + dir * distance, 0.07).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.parallel().tween_property(self, "rotation", tilt, 0.07).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	_motion_tween.tween_property(self, "position", home, 0.13).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	_motion_tween.tween_callback(func(): position = home)
+	_motion_tween.parallel().tween_property(self, "rotation", 0.0, 0.13).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.tween_callback(func():
+		position = home
+		rotation = 0.0
+	)
+
+
+## 짧은 펀치 스케일(1.0→1.08→1.0, 0.12초): 연쇄·잭팟 같은 순간용. 위치·판정과 무관.
+func play_punch() -> void:
+	if _punch_tween != null and _punch_tween.is_valid():
+		_punch_tween.kill()
+	scale = Vector2.ONE
+	_punch_tween = create_tween()
+	_punch_tween.tween_property(self, "scale", Vector2(PUNCH_SCALE, PUNCH_SCALE), 0.05)
+	_punch_tween.tween_property(self, "scale", Vector2.ONE, 0.07)
+	_punch_tween.tween_callback(func(): scale = Vector2.ONE)
 
 
 ## 피격 모션: 붉은 플래시 + 작은 좌우 흔들림(화면 전체 흔들림 아님).
@@ -383,6 +407,11 @@ func _reset_motion() -> void:
 		_motion_tween.kill()
 		position = _home
 	_motion_tween = null
+	rotation = 0.0   # 끊긴 공격 기울기가 남지 않게 정확히 복원
+	if _punch_tween != null and _punch_tween.is_valid():
+		_punch_tween.kill()
+	_punch_tween = null
+	scale = Vector2.ONE
 	if _flash_tween != null and _flash_tween.is_valid():
 		_flash_tween.kill()
 	_flash_tween = null
