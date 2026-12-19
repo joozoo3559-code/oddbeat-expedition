@@ -1,0 +1,1475 @@
+extends Control
+## 《오프클래스》 Phase 2 원정 화면 — 로비(영구 성장) → 시작 후보 → 준비 → 전투 재생 → 보상(교체/흡수 · 영입/단련) → 정산.
+##
+## 규칙은 전부 core(phase2_run / phase2_preview / phase2_synergy / phase2_combat_runner)에서 읽고, 여기서는 그리기만 한다.
+## 문구·수치는 phase2_data.json(ui_text · meta · labels)에서 읽는다. 1280×720, gl_compatibility, 흔들림·번쩍임 없음.
+## 번들 폰트에 없는 기호는 쓰지 않는다(빨간 X 는 글자 `X`, 아이콘은 ★ ◆ ▲ ♪ ❖ ☀ ✓ ▶ 정도).
+##
+## 테스트 훅: screen · profile · run · selected_id · cells · views · *_buttons · find_button(text) · all_texts()
+
+const UnitView = preload("res://scripts/ui/unit_view.gd")
+const RunRules = preload("res://scripts/core/phase2_run.gd")
+
+signal classic_requested      # `1막 클래식` — 오버레이를 닫고 기존 1막 화면으로
+signal preview_requested      # `2막 체험` — 샘플 6인 미리보기 오버레이 열기
+
+const DEFAULT_PROFILE_PATH := "user://oddbeat_p2_profile.json"
+const DEFAULT_RUN_PATH := "user://oddbeat_p2_run.json"
+const TILE := Vector2(192, 178)
+const ROW_STEP := 180.0
+const ALLY_X0 := 123.0
+const FRONT_DX := 200.0
+const ENEMY_X0 := 765.0
+const FIELD_Y0 := 94.0
+const GREEN := Color("#4be38a")
+const RED := Color("#ff5a5a")
+const YELLOW := Color("#ffd24a")
+const INK := Color("#e6eeff")
+const DIM_INK := Color("#9fb3d9")
+const GOLD := Color("#ffd166")
+const ENEMY_SPRITE := {"frost_wolf": "wolf", "frost_hunter": "hunter", "pass_guard": "guard", "ice_king": "boss"}
+const RACE_COLOR := {"human": "#8fb4ff", "dwarf": "#d9a066", "goblin": "#8fd36a", "elf": "#c79cff"}
+
+var d: Dictionary = {}
+var rr                                   # RunRules
+var pv                                   # Preview (rr.pv)
+var ui: Dictionary = {}                  # ui_text
+var profile: Dictionary = {}
+var run = null                           # Dictionary | null
+var profile_path: String = DEFAULT_PROFILE_PATH
+var run_path: String = DEFAULT_RUN_PATH
+var screen: String = ""                  # LOBBY / DRAFT / PREP / BATTLE / RESULT / REWARD / SETTLE
+var speed: float = 1.0
+var message: String = ""                 # 화면 아래쪽 한 줄 안내(오류·확인)
+var load_error: String = ""
+
+# 시작 후보
+var cand_selected: String = ""
+var starter_weapon: String = ""
+var cand_buttons: Dictionary = {}
+var starter_buttons: Dictionary = {}
+var confirm_button: Button
+# 로비
+var upgrade_cards: Dictionary = {}       # upgrade id -> {panel, buy:Button, reason:Label}
+var buy_buttons: Dictionary = {}
+var new_button: Button
+var continue_button: Button
+var abandon_button: Button
+var abandon_yes_button: Button
+var abandon_no_button: Button
+var _abandon_panel: Control
+var classic_button: Button
+var preview_button: Button
+# 준비·전투
+var selected_id: String = ""
+var runner = null
+var preview: Dictionary = {}
+var cells: Dictionary = {}
+var views: Dictionary = {}
+var roster_buttons: Dictionary = {}
+var edge_nodes: Array = []
+var warn_nodes: Array = []
+var badge_labels: Array = []
+var bubble_labels: Dictionary = {}
+var auto_button: Button
+var start_button: Button
+var result_button: Button
+var played_events: int = 0
+var seen_types: Dictionary = {}
+var outcome: String = ""
+var result_text: String = ""
+# 보상
+var loot_buttons: Dictionary = {}        # entity_id -> {replace: Button, absorb: Button}
+var loot_texts: Dictionary = {}          # entity_id -> {replace: String, absorb: String}
+var reroll_button: Button
+var recruit_buttons: Dictionary = {}     # cand id -> Button
+var train_buttons: Dictionary = {}       # entity id -> Button
+var last_claim: Dictionary = {}
+var greedy_hint: Label
+var snatch_label: Label
+var empath_pill: Label
+var party_full_label: Label
+# 정산
+var lobby_button: Button
+var settle_lines: Array = []
+
+var _audio: Node = null
+var _acc: float = 0.0
+var _tick_len: float = 0.05
+var _bg: TextureRect
+var _content: Control
+var _field: Control
+var _line_layer: Control
+var _fx_layer: Control
+var _banner: Label
+var _title_lbl: Label
+var _progress_lbl: Label
+var _shard_lbl: Label
+var _threat: Label
+var _info: Label
+var _result_label: Label
+var _badge_box: HBoxContainer
+var _speed_buttons: Dictionary = {}
+var _sound_button: Button
+var _slot_of_entity: Dictionary = {}
+
+
+# ───────────────────────── 시작 ─────────────────────────
+
+## 저장 경로(테스트는 임시 경로). setup() 전에 호출한다.
+func configure_paths(p_profile: String, p_run: String) -> void:
+	if p_profile != "":
+		profile_path = p_profile
+	if p_run != "":
+		run_path = p_run
+
+
+func setup(data: Dictionary, audio: Node = null) -> void:
+	d = data
+	_audio = audio
+	rr = RunRules.new(d)
+	pv = rr.pv
+	ui = d["ui_text"]
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	z_index = 90
+	_build_frame()
+	var ld: Dictionary = rr.load_state(profile_path, run_path)
+	profile = ld["profile"]
+	run = ld["run"]
+	if not ld["ok"]:
+		load_error = T("run_load_failed", {"c": str(ld["errors"][0]["code"])})
+	show_lobby()
+
+
+func T(key: String, r: Dictionary = {}) -> String:
+	var s: String = str(ui.get(key, key))
+	for k in r.keys():
+		s = s.replace("{" + str(k) + "}", str(r[k]))
+	return s
+
+
+func _label_of(list_key: String, id: String) -> String:
+	for e in d[list_key]:
+		if e["id"] == id:
+			return str(e["label"])
+	return id
+
+
+# ───────────────────────── 공통 위젯 ─────────────────────────
+
+func _label(parent: Node, text: String, size: int, color: Color, pos: Vector2 = Vector2.ZERO, w: float = 0.0, h: float = 0.0) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.position = pos
+	if w > 0.0:
+		l.size = Vector2(w, h if h > 0.0 else size + 10)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+
+func _button(parent: Node, text: String, pos: Vector2, sz: Vector2, font: int, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.position = pos
+	b.size = sz
+	b.add_theme_font_size_override("font_size", font)
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	return b
+
+
+func _panel(parent: Node, pos: Vector2, sz: Vector2, fill: Color, border: Color, bw: int = 1) -> Panel:
+	var p := Panel.new()
+	p.position = pos
+	p.size = sz
+	var st := StyleBoxFlat.new()
+	st.bg_color = fill
+	st.border_color = border
+	st.set_border_width_all(bw)
+	st.set_corner_radius_all(8)
+	p.add_theme_stylebox_override("panel", st)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(p)
+	return p
+
+
+func _set_panel_border(p: Panel, border: Color, bw: int) -> void:
+	var st: StyleBoxFlat = p.get_theme_stylebox("panel").duplicate()
+	st.border_color = border
+	st.set_border_width_all(bw)
+	p.add_theme_stylebox_override("panel", st)
+
+
+func _sfx(n: String) -> void:
+	if _audio != null and _audio.has_method("play_sfx"):
+		_audio.play_sfx(n)
+
+
+func _build_frame() -> void:
+	_bg = TextureRect.new()
+	_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bg.texture = UnitView.load_sprite("res://assets/bg/frost_pass_bg.png")
+	_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bg.stretch_mode = TextureRect.STRETCH_SCALE
+	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_bg)
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.03, 0.05, 0.1, 0.62)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dim)
+	_content = Control.new()
+	_content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_content)
+	var bar := ColorRect.new()
+	bar.color = Color(0.04, 0.06, 0.12, 0.94)
+	bar.size = Vector2(1280, 48)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.z_index = 5
+	add_child(bar)
+	_title_lbl = _label(bar, T("run_title"), 20, Color("#f2f6ff"), Vector2(14, 8))
+	_progress_lbl = _label(bar, "", 20, GOLD, Vector2(250, 8), 340)
+	_shard_lbl = _label(bar, "", 18, Color("#bfe6ff"), Vector2(640, 10), 220)
+	var x: float = 870.0
+	for sp in [1.0, 2.0, 4.0]:
+		var sb := _button(bar, "%d×" % int(sp), Vector2(x, 6), Vector2(44, 36), 15, _on_speed.bind(sp))
+		sb.toggle_mode = true
+		sb.button_pressed = sp == speed
+		_speed_buttons[sp] = sb
+		x += 48.0
+	_sound_button = _button(bar, T("run_sound_on"), Vector2(x + 4, 6), Vector2(90, 36), 14, _on_sound)
+	classic_button = _button(bar, T("run_btn_classic"), Vector2(1010, 6), Vector2(120, 36), 14, func(): classic_requested.emit())
+	preview_button = _button(bar, T("run_btn_preview"), Vector2(1140, 6), Vector2(120, 36), 14, func(): preview_requested.emit())
+	_banner = _label(self, "", 15, Color("#dfe8ff"), Vector2(14, 52), 1250)
+	_banner.z_index = 6
+
+
+func _clear_content() -> void:
+	for c in _content.get_children():
+		_content.remove_child(c)
+		c.queue_free()
+	cells.clear()
+	views.clear()
+	roster_buttons.clear()
+	cand_buttons.clear()
+	starter_buttons.clear()
+	upgrade_cards.clear()
+	buy_buttons.clear()
+	loot_buttons.clear()
+	loot_texts.clear()
+	recruit_buttons.clear()
+	train_buttons.clear()
+	edge_nodes.clear()
+	warn_nodes.clear()
+	badge_labels.clear()
+	bubble_labels.clear()
+	settle_lines.clear()
+	confirm_button = null
+	new_button = null
+	continue_button = null
+	abandon_button = null
+	abandon_yes_button = null
+	abandon_no_button = null
+	_abandon_panel = null
+	auto_button = null
+	start_button = null
+	result_button = null
+	reroll_button = null
+	lobby_button = null
+	greedy_hint = null
+	snatch_label = null
+	empath_pill = null
+	party_full_label = null
+	_threat = null
+	_info = null
+	_result_label = null
+	_badge_box = null
+	_field = null
+	_line_layer = null
+	_fx_layer = null
+
+
+func _topbar(mode: String) -> void:
+	var in_battle: bool = mode == "BATTLE"
+	for k in _speed_buttons.keys():
+		_speed_buttons[k].visible = in_battle
+	_sound_button.visible = in_battle
+	classic_button.visible = mode == "LOBBY"
+	preview_button.visible = mode == "LOBBY"
+	_progress_lbl.text = ""
+	if run != null and (mode == "PREP" or mode == "BATTLE" or mode == "RESULT" or mode == "REWARD"):
+		_progress_lbl.text = T("run_progress", {"region": rr.region_label_for(run), "e": int(run["e"]), "n": rr.final_battle_no(run)})
+	_shard_lbl.text = T("run_shard", {"n": int(profile["shard"])})
+	_banner.text = message
+
+
+func _save() -> bool:
+	var s: Dictionary = rr.save_state(profile, run, profile_path, run_path)
+	if not s["ok"]:
+		message = "저장 실패: %s" % str(s["errors"][0]["message"])
+		return false
+	return true
+
+
+func _set_message(m: String) -> void:
+	message = m
+	if _banner != null:
+		_banner.text = m
+
+
+## 보이는 모든 버튼에서 정확히 같은 글자의 버튼을 찾는다(테스트·키보드 보조).
+func find_button(text: String, node: Node = null) -> Button:
+	var n: Node = self if node == null else node
+	if n is Button and (n as Button).text == text and (n as Button).is_visible_in_tree():
+		return n as Button
+	for c in n.get_children():
+		var r: Button = find_button(text, c)
+		if r != null:
+			return r
+	return null
+
+
+## 화면에 보이는 모든 글자(라벨·버튼) — 금지 용어 검사용.
+func all_texts(node: Node = null) -> Array:
+	var n: Node = self if node == null else node
+	var out: Array = []
+	if n is Label and (n as Label).is_visible_in_tree():
+		out.append((n as Label).text)
+	elif n is Button and (n as Button).is_visible_in_tree():
+		out.append((n as Button).text)
+	for c in n.get_children():
+		out.append_array(all_texts(c))
+	return out
+
+
+# ───────────────────────── 로비 ─────────────────────────
+
+func show_lobby() -> void:
+	screen = "LOBBY"
+	_clear_content()
+	_topbar("LOBBY")
+	_label(_content, T("run_lobby_hint"), 15, Color("#dfe8ff"), Vector2(40, 76), 1200)
+	_label(_content, T("run_shard", {"n": int(profile["shard"])}), 30, Color("#bfe6ff"), Vector2(40, 104), 500)
+	var x0: float = 40.0
+	var y0: float = 156.0
+	for i in range(rr.upgrades.size()):
+		var u: Dictionary = rr.upgrades[i]
+		_build_upgrade_card(u, Vector2(x0 + float(i % 3) * 415.0, y0 + float(i / 3) * 180.0))
+	var active: bool = rr.has_active_run(run)
+	if active:
+		var info: String = T("run_active_run")
+		_label(_content, info, 14, YELLOW, Vector2(40, 528), 1200)
+	if load_error != "":
+		_label(_content, load_error, 14, RED, Vector2(40, 552), 1200)
+	new_button = _button(_content, T("run_btn_new"), Vector2(40, 592), Vector2(300, 68), 24, start_new_run)
+	new_button.disabled = active
+	continue_button = _button(_content, T("run_btn_continue"), Vector2(360, 592), Vector2(260, 68), 22, continue_run)
+	continue_button.visible = active
+	abandon_button = _button(_content, T("run_btn_abandon"), Vector2(640, 592), Vector2(140, 68), 20, ask_abandon)
+	abandon_button.visible = active
+	if run != null and bool(run.get("settled", false)) and str(run.get("outcome", "")) == "ABANDON":
+		_label(_content, T("run_gain_zero"), 15, DIM_INK, Vector2(820, 614), 420)
+	_banner.text = message
+
+
+func _build_upgrade_card(u: Dictionary, pos: Vector2) -> void:
+	var id: String = str(u["id"])
+	var rank: int = rr.upgrade_rank(profile, id)
+	var mx: int = int(u["max_rank"])
+	var p := _panel(_content, pos, Vector2(390, 164), Color(0.07, 0.1, 0.18, 0.88), Color(0.5, 0.7, 1.0, 0.45))
+	_label(p, T("meta_label_" + id), 19, Color("#f2f6ff"), Vector2(12, 8), 250)
+	_label(p, T("run_rank", {"a": rank, "b": mx}), 15, GOLD, Vector2(268, 10), 112)
+	_label(p, _upgrade_desc(u), 14, INK, Vector2(12, 44), 366, 40)
+	var cost: int = rr.next_cost(profile, id)
+	var cost_text: String = T("run_max_rank") if cost < 0 else T("run_next_cost", {"n": cost})
+	_label(p, cost_text, 15, Color("#bfe6ff"), Vector2(12, 92), 250)
+	var reason := _label(p, "", 13, YELLOW, Vector2(12, 122), 260, 36)
+	var b := Button.new()
+	b.text = T("run_btn_buy")
+	b.position = Vector2(284, 112)
+	b.size = Vector2(94, 40)
+	b.add_theme_font_size_override("font_size", 16)
+	b.pressed.connect(buy.bind(id))
+	p.add_child(b)
+	var c: Dictionary = rr.can_buy(profile, id, false)
+	b.disabled = not c["ok"]
+	if not c["ok"]:
+		if cost < 0:
+			reason.text = T("run_max_rank")
+		else:
+			reason.text = T("run_short", {"n": cost})
+	buy_buttons[id] = b
+	upgrade_cards[id] = {"panel": p, "buy": b, "reason": reason}
+
+
+func _upgrade_desc(u: Dictionary) -> String:
+	var id: String = str(u["id"])
+	var def: int = int(d["constants"]["default_candidates"])
+	return T("meta_desc_" + id, {"n": int(u["hp_pct_per_rank"]) + int(u["atk_pct_per_rank"]),
+		"a": def, "b": def + int(u["start_candidate_add"]) + int(u["recruit_candidate_add"])})
+
+
+func buy(id: String) -> bool:
+	var r: Dictionary = rr.buy_upgrade(profile, id, false)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	_sfx("click")
+	message = T("run_saved")
+	_save()
+	show_lobby()
+	return true
+
+
+func start_new_run(seed_in: int = 0) -> bool:
+	if rr.has_active_run(run):
+		_set_message(T("run_active_run"))
+		return false
+	var s: int = seed_in if seed_in != 0 else _fresh_seed()
+	var r: Dictionary = rr.start_run(profile, s)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	run = r["run"]
+	message = ""
+	load_error = ""
+	cand_selected = ""
+	starter_weapon = ""
+	_save()
+	_sfx("click")
+	show_draft()
+	return true
+
+
+## 새 원정 씨앗(UI 쪽 시간 기반) — 엔진이 아니라 호출자가 정한다. 같은 씨앗이면 후보·전리품이 똑같이 재현된다.
+func _fresh_seed() -> int:
+	var t: int = int(Time.get_unix_time_from_system()) * 1103515245 + int(Time.get_ticks_usec()) + int(profile["next_run_serial"]) * 7919
+	return RunRules.norm_seed(t)
+
+
+func continue_run() -> void:
+	if not rr.has_active_run(run):
+		return
+	_sfx("click")
+	message = ""
+	match str(run["phase"]):
+		"START_DRAFT":
+			show_draft()
+		"REWARD":
+			show_reward()
+		_:
+			show_prep()
+
+
+func ask_abandon() -> void:
+	if _abandon_panel != null or not rr.has_active_run(run):
+		return
+	_sfx("click")
+	_abandon_panel = _panel(_content, Vector2(340, 250), Vector2(600, 200), Color(0.05, 0.07, 0.14, 0.98), RED, 2)
+	_abandon_panel.z_index = 20
+	_label(_abandon_panel, T("run_abandon_confirm"), 18, Color("#fff0f0"), Vector2(24, 28), 552, 70)
+	abandon_yes_button = _button(_abandon_panel, T("run_abandon_yes"), Vector2(60, 120), Vector2(220, 56), 20, confirm_abandon)
+	abandon_no_button = _button(_abandon_panel, T("run_abandon_no"), Vector2(320, 120), Vector2(220, 56), 20, cancel_abandon)
+
+
+func cancel_abandon() -> void:
+	if _abandon_panel != null:
+		_content.remove_child(_abandon_panel)
+		_abandon_panel.queue_free()
+		_abandon_panel = null
+		abandon_yes_button = null
+		abandon_no_button = null
+
+
+func confirm_abandon() -> void:
+	if not rr.has_active_run(run):
+		return
+	rr.abandon(profile, run)
+	message = T("run_gain_zero")
+	_save()
+	show_lobby()
+
+
+# ───────────────────────── 시작 후보 ─────────────────────────
+
+func show_draft() -> void:
+	screen = "DRAFT"
+	_clear_content()
+	_topbar("DRAFT")
+	var cands: Array = run["pending_candidates"]
+	_label(_content, T("run_draft_title"), 28, Color("#f2f6ff"), Vector2(40, 70), 1200)
+	var n: int = cands.size()
+	var cw: float = 300.0 if n <= 3 else 262.0
+	var gap: float = 36.0 if n <= 3 else 24.0
+	var x0: float = (1280.0 - (cw * n + gap * (n - 1))) * 0.5
+	for i in range(n):
+		_build_cand_card(cands[i], Vector2(x0 + float(i) * (cw + gap), 126), cw, true)
+	if rr.starter_choice_unlocked(run["meta_snapshot"]):
+		_label(_content, T("run_starter_title"), 17, Color("#dfe8ff"), Vector2(40, 480), 700)
+	confirm_button = _button(_content, T("run_draft_confirm"), Vector2(490, 600), Vector2(300, 64), 24, confirm_start)
+	confirm_button.disabled = cand_selected == ""
+	_refresh_draft()
+
+
+func _gear_name_line(u: Dictionary) -> String:
+	var g: Dictionary = u["gear"]
+	var sk: Dictionary = rr.rules.skill_for(str(u["class_id"]), str(g["weapon_id"]))
+	return "%s · %s" % [_label_of("weapons", str(g["weapon_id"])), str(sk.get("label", ""))]
+
+
+func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) -> Panel:
+	var cid: String = str(u["entity_id"])
+	var p := _panel(_content, pos, Vector2(w, 330), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
+	var cls: String = str(u["class_id"])
+	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
+	var tr := TextureRect.new()
+	tr.texture = UnitView.load_sprite(UnitView.sprite_path_for(false, sprite_cls, str(u["personality_id"]), ""))
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.position = Vector2(w * 0.5 - 70, 10)
+	tr.size = Vector2(140, 140)
+	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(tr)
+	_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}), 21, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(14, 158), w - 28)
+	_label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 17, INK, Vector2(14, 194), w - 28)
+	_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 15, INK, Vector2(14, 226), w - 28)
+	var gs: Dictionary = rr.gear_summary(cls, u["gear"])
+	_label(p, T("run_unit_grade", {"k": int(u["k"]), "g": int(gs["g"])}), 15, DIM_INK, Vector2(14, 262), w - 28)
+	if clickable:
+		var b := Button.new()
+		b.flat = true
+		b.position = Vector2.ZERO
+		b.size = p.size
+		b.text = ""
+		b.name = "Cand_" + cid
+		b.pressed.connect(select_candidate.bind(cid))
+		p.add_child(b)
+		cand_buttons[cid] = {"panel": p, "button": b}
+	return p
+
+
+func select_candidate(cid: String) -> void:
+	if screen != "DRAFT":
+		return
+	cand_selected = cid
+	starter_weapon = ""
+	for c in run["pending_candidates"]:
+		if str(c["entity_id"]) == cid:
+			starter_weapon = str(c["gear"]["weapon_id"])
+	_sfx("click")
+	_refresh_draft()
+
+
+func select_starter_weapon(w: String) -> void:
+	if screen != "DRAFT" or cand_selected == "" or not rr.starter_choice_unlocked(run["meta_snapshot"]):
+		return
+	starter_weapon = w
+	_sfx("click")
+	_refresh_draft()
+
+
+func _refresh_draft() -> void:
+	for cid in cand_buttons.keys():
+		_set_panel_border(cand_buttons[cid]["panel"], GOLD if cid == cand_selected else Color(0.5, 0.7, 1.0, 0.4), 4 if cid == cand_selected else 1)
+	for c in starter_buttons.values():
+		_free_node(c)
+	starter_buttons.clear()
+	if rr.starter_choice_unlocked(run["meta_snapshot"]) and cand_selected != "":
+		var x: float = 40.0
+		for w in rr.weapon_ids:
+			var b := _button(_content, _label_of("weapons", w), Vector2(x, 512), Vector2(120, 48), 18, select_starter_weapon.bind(w))
+			b.toggle_mode = true
+			b.button_pressed = w == starter_weapon
+			starter_buttons[w] = b
+			x += 130.0
+	if confirm_button != null:
+		confirm_button.disabled = cand_selected == ""
+
+
+func confirm_start() -> bool:
+	if screen != "DRAFT" or cand_selected == "":
+		return false
+	var weapon: String = starter_weapon if rr.starter_choice_unlocked(run["meta_snapshot"]) else ""
+	var r: Dictionary = rr.choose_start(run, cand_selected, weapon)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	message = ""
+	selected_id = ""
+	_save()
+	_sfx("click")
+	show_prep()
+	return true
+
+
+# ───────────────────────── 준비 ─────────────────────────
+
+func _ally_pos(sid: String) -> Vector2:
+	var row: int = int(sid.substr(1, 1)) - 1
+	var col_x: float = ALLY_X0 + (FRONT_DX if sid.begins_with("F") else 0.0)
+	return Vector2(col_x, FIELD_Y0 + ROW_STEP * row)
+
+
+func _enemy_pos(sid: String) -> Vector2:
+	var row: int = int(sid.substr(1, 1)) - 1
+	var col_x: float = ENEMY_X0 + (0.0 if sid.begins_with("F") else FRONT_DX)
+	return Vector2(col_x, FIELD_Y0 + ROW_STEP * row)
+
+
+func _tile_center(uid: String) -> Vector2:
+	if views.has(uid):
+		var v: Control = views[uid]
+		return v.position + v.size * 0.5
+	return Vector2(640, 360)
+
+
+func _slot_display(sid: String) -> String:
+	if sid == "":
+		return T("run_unplaced")
+	return (T("run_row_front") if sid.begins_with("F") else T("run_row_back")) + sid.substr(1, 1)
+
+
+func show_prep() -> void:
+	screen = "PREP"
+	runner = null
+	outcome = ""
+	_clear_content()
+	_topbar("PREP")
+	_field = Control.new()
+	_field.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_child(_field)
+	_line_layer = Control.new()
+	_line_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_line_layer.z_index = 40
+	_content.add_child(_line_layer)
+	_fx_layer = Control.new()
+	_fx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fx_layer.z_index = 50
+	_content.add_child(_fx_layer)
+	var bot := ColorRect.new()
+	bot.color = Color(0.04, 0.06, 0.12, 0.9)
+	bot.position = Vector2(0, 638)
+	bot.size = Vector2(1280, 82)
+	bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_child(bot)
+	_badge_box = HBoxContainer.new()
+	_badge_box.position = Vector2(12, 646)
+	_badge_box.size = Vector2(420, 60)
+	_badge_box.add_theme_constant_override("separation", 6)
+	_content.add_child(_badge_box)
+	auto_button = _button(_content, T("run_auto"), Vector2(440, 650), Vector2(190, 56), 17, auto_place)
+	start_button = _button(_content, T("run_start"), Vector2(640, 646), Vector2(340, 56), 22, start_battle)
+	result_button = _button(_content, "", Vector2(640, 646), Vector2(340, 56), 22, apply_result)
+	result_button.visible = false
+	_threat = _label(_content, "", 13, Color("#b8c8e8"), Vector2(990, 646), 285, 66)
+	_info = _label(_content, "", 14, INK, Vector2(520, 340), 240, 290)
+	_result_label = _label(_content, "", 30, GOLD, Vector2(515, 300), 250, 120)
+	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_label.z_index = 60
+	for sid in rr.slot_ids:
+		var c := Control.new()
+		c.position = _ally_pos(sid)
+		c.size = TILE
+		c.mouse_filter = Control.MOUSE_FILTER_STOP
+		c.gui_input.connect(_on_cell_input.bind(sid))
+		var frame := Panel.new()
+		frame.size = TILE
+		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color(0.45, 0.70, 1.0, 0.08)
+		st.border_color = Color(0.62, 0.82, 1.0, 0.35)
+		st.set_border_width_all(1)
+		frame.add_theme_stylebox_override("panel", st)
+		c.add_child(frame)
+		_field.add_child(c)
+		cells[sid] = c
+	_refresh_prep()
+
+
+func _r_of(eid: String) -> Dictionary:
+	return rr.unit_of(run, eid)
+
+
+func _make_ally_view(eid: String, sid: String) -> UnitView:
+	var r: Dictionary = _r_of(eid)
+	var v := UnitView.new()
+	_field.add_child(v)
+	v.position = _ally_pos(sid)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var cls: String = str(r["class_id"])
+	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
+	v.configure({"id": eid, "is_enemy": false, "slot": sid,
+		"body_color": RACE_COLOR.get(str(r["race_id"]), "#8fb4ff"),
+		"sprite": UnitView.sprite_path_for(false, sprite_cls, str(r["personality_id"]), ""),
+		"name": "%s %s" % [_label_of("races", str(r["race_id"])), _label_of("classes", cls)],
+		"weapon_icon": _label_of("weapons", str(r["gear"]["weapon_id"])).substr(0, 1)})
+	views[eid] = v
+	return v
+
+
+func _make_enemy_view(uid: String, sid: String, enemy_id: String, label: String) -> UnitView:
+	var v := UnitView.new()
+	_field.add_child(v)
+	v.position = _enemy_pos(sid)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sprite_key: String = str(ENEMY_SPRITE.get(enemy_id, "wolf"))
+	v.configure({"id": uid, "is_enemy": true, "slot": sid, "body_color": "#ff8a7a",
+		"sprite": UnitView.sprite_path_for(true, "", "", sprite_key),
+		"sprite_flip_h": UnitView.sprite_flip_h_for(true, sprite_key), "name": label, "weapon_icon": ""})
+	views[uid] = v
+	return v
+
+
+func _free_node(n: Node) -> void:
+	if is_instance_valid(n):
+		if n.get_parent() != null:
+			n.get_parent().remove_child(n)
+		n.queue_free()
+
+
+func _clear_views() -> void:
+	for k in views.keys():
+		_free_node(views[k])
+	views.clear()
+	bubble_labels.clear()
+
+
+func _clear_overlays() -> void:
+	for n in edge_nodes + warn_nodes:
+		_free_node(n)
+	edge_nodes.clear()
+	warn_nodes.clear()
+
+
+## 준비 화면 전체 갱신. 미배치 대원이 있으면 배치된 대원만으로 미리보기를 만들고 위협은 전체 인원 기준으로 표시한다.
+func _refresh_prep() -> void:
+	_clear_views()
+	_clear_overlays()
+	_slot_of_entity.clear()
+	var placed_roster: Array = []
+	for sid in rr.slot_ids:
+		var eid = run["slots"].get(sid, null)
+		if eid != null:
+			_slot_of_entity[str(eid)] = sid
+	for u in run["roster"]:
+		if _slot_of_entity.has(str(u["entity_id"])):
+			placed_roster.append(u)
+	var slots_clean: Dictionary = {}
+	for eid in _slot_of_entity.keys():
+		slots_clean[_slot_of_entity[eid]] = eid
+	var enc_id: String = rr.encounter_id_for(run)
+	preview = pv.build_preview(placed_roster, slots_clean, rr.meta_args(run), enc_id) if not placed_roster.is_empty() else {"ok": true, "units": [], "edges": [], "badges": [], "yellow_slots": [], "red_count": 0, "green_directed": 0}
+	if not preview["ok"]:
+		_set_message("미리보기 오류: %s" % str(preview["errors"]))
+		return
+	if placed_roster.size() != run["roster"].size():
+		preview["threat"] = pv.threat(enc_id, run["roster"].size())
+	for sid in rr.slot_ids:
+		if slots_clean.has(sid):
+			_make_ally_view(str(slots_clean[sid]), sid)
+	for u in preview["units"]:
+		var v: UnitView = views[u["id"]]
+		v.refresh({"hp": u["max_hp"], "max_hp": u["max_hp"], "shield": 0})
+		var b: Dictionary = u["bubble"]
+		if str(b["text"]) != "":
+			v.set_solo_badge(str(b["text"]), _bubble_color(str(b["kind"])))
+			bubble_labels[u["id"]] = str(b["text"])
+		else:
+			v.clear_solo_badge()
+		v.set_selected(selected_id == str(u["id"]))
+	_spawn_enemies_preview(enc_id)
+	_draw_edges()
+	_draw_warnings()
+	_draw_badges()
+	_update_roster_panel()
+	_update_threat()
+	_update_prep_buttons()
+	if not rr.unplaced_ids(run).is_empty():
+		_banner.text = T("run_place_hint") + "  " + T("run_need_place")
+	elif message != "":
+		_banner.text = message
+	else:
+		_banner.text = T("run_prep_hint")
+
+
+func _spawn_enemies_preview(enc_id: String) -> void:
+	var enc: Dictionary = {}
+	for e in d["encounters"]:
+		if e["id"] == enc_id:
+			enc = e
+	if enc.is_empty():
+		return
+	var thr_hp: Dictionary = {}
+	for te in preview.get("threat", {}).get("enemies", []):
+		thr_hp[str(te["slot_id"])] = int(te["hp"])
+	for i in range(enc["enemies"].size()):
+		var en: Dictionary = enc["enemies"][i]
+		var v := _make_enemy_view("pe_%d" % i, str(en["slot_id"]), str(en["enemy_id"]), _label_of("enemies", str(en["enemy_id"])))
+		var hp: int = int(thr_hp.get(str(en["slot_id"]), 1))
+		v.refresh({"hp": hp, "max_hp": hp, "shield": 0})
+
+
+func _bubble_color(kind: String) -> Color:
+	if kind == "impulsive_rage" or kind == "sociopath_crowded":
+		return RED
+	if kind == "sociopath_frenzy":
+		return Color("#ff9a4a")
+	if kind == "empath_lonely":
+		return Color("#8fa3c8")
+	return Color("#ffe08a")
+
+
+func _edge_point(e: Dictionary) -> Vector2:
+	var pa: Vector2 = _ally_pos(str(e["a"]))
+	var pb: Vector2 = _ally_pos(str(e["b"]))
+	if str(e["a"]).substr(1, 1) == str(e["b"]).substr(1, 1):
+		return Vector2((pa.x + pb.x) * 0.5 + TILE.x * 0.5, pa.y + 92.0)
+	var lower: Vector2 = pa if pa.y > pb.y else pb
+	return Vector2(lower.x + 124.0, lower.y)
+
+
+func _line(a: Vector2, b: Vector2, color: Color, w: float, kind: String) -> void:
+	var l := Line2D.new()
+	l.add_point(a)
+	l.add_point(b)
+	l.width = w
+	l.default_color = color
+	l.set_meta("kind", kind)
+	_line_layer.add_child(l)
+	edge_nodes.append(l)
+
+
+func _draw_edges() -> void:
+	for e in preview["edges"]:
+		if not bool(e["occupied"]):
+			continue
+		var c: Vector2 = _edge_point(e)
+		var horizontal: bool = str(e["a"]).substr(1, 1) == str(e["b"]).substr(1, 1)
+		var axis: Vector2 = Vector2(1, 0) if horizontal else Vector2(0, 1)
+		var perp: Vector2 = Vector2(0, 1) if horizontal else Vector2(1, 0)
+		if e["kind"] == "red":
+			_line(c - axis * 24, c + axis * 24, RED, 4.0, "red")
+			_line(c + Vector2(-12, -12), c + Vector2(12, 12), RED, 5.0, "red_x")
+			_line(c + Vector2(-12, 12), c + Vector2(12, -12), RED, 5.0, "red_x")
+		elif e["kind"] == "green":
+			var dirs: Array = e["dirs"]
+			for i in range(dirs.size()):
+				var dr: Dictionary = dirs[i]
+				var from_slot: String = str(_slot_of_entity.get(str(dr["from_id"]), ""))
+				var sgn: float = 1.0 if from_slot == str(e["a"]) else -1.0
+				var off: Vector2 = perp * (7.0 if dirs.size() > 1 and i == 1 else (-7.0 if dirs.size() > 1 else 0.0))
+				var p0: Vector2 = c + off - axis * 26 * sgn
+				var p1: Vector2 = c + off + axis * 26 * sgn
+				_line(p0, p1, GREEN, 4.0, "green")
+				_line(p1, p1 - axis * 11 * sgn + perp * 8, GREEN, 4.0, "green_head")
+				_line(p1, p1 - axis * 11 * sgn - perp * 8, GREEN, 4.0, "green_head")
+
+
+func _draw_warnings() -> void:
+	for sid in preview["yellow_slots"]:
+		var pill := PanelContainer.new()
+		var st := StyleBoxFlat.new()
+		st.bg_color = YELLOW
+		st.set_corner_radius_all(8)
+		st.content_margin_left = 6
+		st.content_margin_right = 6
+		pill.add_theme_stylebox_override("panel", st)
+		pill.position = _ally_pos(str(sid)) + Vector2(4, 22)
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var l := _label(pill, "▲ " + str(ui["warn_row"]), 13, Color("#2b2200"))
+		l.position = Vector2.ZERO
+		pill.set_meta("kind", "warn")
+		_line_layer.add_child(pill)
+		warn_nodes.append(pill)
+
+
+func _draw_badges() -> void:
+	for n in badge_labels:
+		_free_node(n)
+	badge_labels.clear()
+	if _badge_box == null:
+		return
+	for b in preview["badges"]:
+		var pill := PanelContainer.new()
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color(0.2, 0.3, 0.5, 0.9)
+		st.border_color = Color(0.62, 0.82, 1.0, 0.8)
+		st.set_border_width_all(1)
+		st.set_corner_radius_all(8)
+		st.content_margin_left = 6
+		st.content_margin_right = 6
+		pill.add_theme_stylebox_override("panel", st)
+		_label(pill, "★ " + str(b["label"]), 13, Color("#eaf2ff"))
+		_badge_box.add_child(pill)
+		badge_labels.append(pill)
+
+
+## 가운데 패널: 보유자 카드(눌러서 선택) + 선택한 대원 상세.
+func _update_roster_panel() -> void:
+	for c in roster_buttons.values():
+		_free_node(c)
+	roster_buttons.clear()
+	var y: float = 100.0
+	for u in run["roster"]:
+		var eid: String = str(u["entity_id"])
+		var sid: String = str(_slot_of_entity.get(eid, ""))
+		var gs: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
+		var txt: String = "%s · %s\n%s · %s · k%d g%d" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])),
+			_slot_display(sid), _label_of("personalities", str(u["personality_id"])), int(u["k"]), int(gs["g"])]
+		var b := _button(_content, txt, Vector2(520, y), Vector2(240, 54), 13, select_entity.bind(eid))
+		b.toggle_mode = true
+		b.button_pressed = eid == selected_id
+		b.name = "Roster_" + eid
+		roster_buttons[eid] = b
+		y += 58.0
+	_info.text = _detail_text()
+	_info.position = Vector2(520, y + 6)
+	_info.size = Vector2(240, 630 - (y + 6))
+
+
+func _detail_text() -> String:
+	if selected_id == "" or _r_of(selected_id).is_empty():
+		return T("run_detail_hint")
+	var u: Dictionary = _r_of(selected_id)
+	var gs: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
+	var opts: Array = []
+	for w in rr.weapon_ids:
+		if int(u["gear"]["options"].get(w, 0)) > 0:
+			opts.append("%s +%d" % [_label_of("weapons", w), int(u["gear"]["options"][w])])
+	var line: String = "%s · %s\n%s\n%s\n경험 %d · 등급 %d\n옵션 %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])),
+		T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), T("run_unit_weapon", {"w": _gear_name_line(u)}),
+		int(gs["xp"]), int(gs["g"]), "없음" if opts.is_empty() else ", ".join(opts)]
+	for pu in preview.get("units", []):
+		if str(pu["id"]) == selected_id:
+			line += "\n최대 HP %d · 공격 %d%%\n기본 %d · 스킬 %d" % [int(pu["max_hp"]), int(pu["atk_pct"]), int(pu["pred_basic"]), int(pu["pred_skill"])]
+	return line
+
+
+func _update_threat() -> void:
+	var t: Dictionary = preview.get("threat", {})
+	_threat.text = ""
+	if t.is_empty():
+		return
+	var hps: Array = []
+	var basics: Array = []
+	var specials: Array = []
+	for te in t["enemies"]:
+		hps.append(str(te["hp"]))
+		basics.append(str(te["basic_shown"]))
+		specials.append(str(te["special_shown"]))
+	_threat.text = "적 HP ×%d%% · 피해 ×%d%%\n총 HP %d (%s)\n기본 %s · 특수 %s" % [
+		int(t["enemy_hp_pct"]) * int(t["region_hp_pct"]) / 100, int(t["enemy_damage_pct"]) * int(t["region_damage_pct"]) / 100,
+		int(t["total_hp"]), "·".join(hps), "·".join(basics), "·".join(specials)]
+
+
+func _update_prep_buttons() -> void:
+	var ready: bool = rr.all_placed(run)
+	auto_button.disabled = false
+	start_button.disabled = not ready
+	start_button.text = T("run_start")
+
+
+func _on_cell_input(event: InputEvent, sid: String) -> void:
+	if screen != "PREP":
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		press_cell(sid)
+
+
+func select_entity(eid: String) -> void:
+	if screen != "PREP":
+		return
+	selected_id = "" if selected_id == eid else eid
+	_sfx("click")
+	message = ""
+	_refresh_prep()
+
+
+## 칸 클릭: 아무도 고르지 않았으면 그 칸의 대원을 고르고, 골랐으면 그 칸으로 이동(빈 칸)·맞교환(점유 칸).
+func press_cell(sid: String) -> void:
+	if screen != "PREP":
+		return
+	_sfx("click")
+	var occupant = run["slots"].get(sid, null)
+	if selected_id == "":
+		if occupant != null:
+			selected_id = str(occupant)
+		_refresh_prep()
+		return
+	if occupant != null and str(occupant) == selected_id:
+		selected_id = ""
+		_refresh_prep()
+		return
+	var r: Dictionary = rr.place(run, selected_id, sid)
+	if not r["ok"]:
+		message = str(r["errors"][0]["message"])
+		_refresh_prep()
+		_banner.text = message
+		return
+	message = ""
+	selected_id = ""
+	_refresh_prep()
+
+
+func auto_place() -> void:
+	if screen != "PREP":
+		return
+	rr.auto_place(run)
+	selected_id = ""
+	message = ""
+	_sfx("click")
+	_refresh_prep()
+
+
+# ───────────────────────── 전투 ─────────────────────────
+
+func start_battle() -> void:
+	if screen != "PREP":
+		return
+	if not rr.all_placed(run):
+		_set_message(T("run_need_place"))
+		return
+	var b: Dictionary = rr.begin_battle(run)
+	if not b["ok"]:
+		_set_message("전투를 시작할 수 없어요: %s" % str(b["errors"][0]["message"]))
+		return
+	runner = b["runner"]
+	screen = "BATTLE"
+	_topbar("BATTLE")
+	played_events = 0
+	seen_types.clear()
+	_acc = 0.0
+	selected_id = ""
+	message = ""
+	_clear_views()
+	_clear_overlays()
+	for u in runner.allies:
+		var v: UnitView = _make_ally_view(str(u["id"]), str(u["slot_id"]))
+		v.refresh(u)
+		_apply_bubble(u)
+	for u in runner.enemies:
+		var ev: UnitView = _make_enemy_view(str(u["id"]), str(u["slot_id"]), str(u["enemy_id"]), _label_of("enemies", str(u["enemy_id"])))
+		ev.refresh(u)
+	preview = pv.build_preview(run["roster"], rr.placed_slots(run), rr.meta_args(run), rr.encounter_id_for(run))
+	_slot_of_entity.clear()
+	for sid in rr.slot_ids:
+		var eid = run["slots"].get(sid, null)
+		if eid != null:
+			_slot_of_entity[str(eid)] = sid
+	_draw_edges()
+	_draw_warnings()
+	for c in roster_buttons.values():
+		_free_node(c)
+	roster_buttons.clear()
+	start_button.visible = false
+	auto_button.visible = false
+	_info.text = ""
+	_banner.text = T("run_battling")
+	_sfx("click")
+
+
+func _apply_bubble(u: Dictionary) -> void:
+	if not views.has(u["id"]):
+		return
+	var b: Dictionary = pv.bubble_for(u, runner.tick if runner != null else -1)
+	var v: UnitView = views[u["id"]]
+	if int(u["hp"]) > 0 and str(b["text"]) != "":
+		v.set_solo_badge(str(b["text"]), _bubble_color(str(b["kind"])))
+		bubble_labels[u["id"]] = str(b["text"])
+	else:
+		v.clear_solo_badge()
+		bubble_labels.erase(u["id"])
+
+
+func _process(delta: float) -> void:
+	if screen != "BATTLE" or runner == null:
+		return
+	_acc += delta * speed
+	var guard := 0
+	while _acc >= _tick_len and screen == "BATTLE" and guard < 8:
+		_acc -= _tick_len
+		guard += 1
+		advance_ticks(1)
+
+
+## 테스트·재생 공용: n 틱 진행하고 그 틱의 이벤트를 화면에 반영한다(배속과 무관한 정수 틱).
+func advance_ticks(n: int) -> void:
+	for _i in range(n):
+		if runner == null or runner.finished:
+			break
+		runner.step_tick()
+		_consume(runner.events.slice(played_events))
+		played_events = runner.events.size()
+		if screen != "BATTLE":
+			break
+		for u in runner.allies:
+			if views.has(u["id"]):
+				views[u["id"]].refresh(u)
+				_apply_bubble(u)
+		for u in runner.enemies:
+			if views.has(u["id"]):
+				views[u["id"]].refresh(u)
+
+
+func _consume(evs: Array) -> void:
+	for e in evs:
+		var t: String = str(e["event_type"])
+		seen_types[t] = int(seen_types.get(t, 0)) + 1
+		var actor = e["actor_id"]
+		var target = e["target_id"]
+		match t:
+			"skill_cast", "basic_cast", "enemy_basic_cast":
+				if actor != null and target != null and views.has(actor) and views.has(target):
+					var av: UnitView = views[actor]
+					av.play_attack(UnitView.attack_direction(av.is_enemy, _tile_center(str(actor)), _tile_center(str(target))))
+					if t != "enemy_basic_cast":
+						_sfx(_skill_sfx(str(actor)))
+			"damage":
+				if target != null and views.has(target):
+					views[target].play_hit()
+					var txt := "-%d" % int(e["damage"]) if int(e["damage"]) > 0 else "막음"
+					_float(txt, _tile_center(str(target)) + Vector2(0, -40), Color("#ff8a7a") if not views[target].is_enemy else Color("#ffffff"), 20)
+			"heal":
+				if target != null:
+					_float("+%d" % int(e["damage"] if int(e["damage"]) > 0 else e["raw_coeff_or_fixed"]), _tile_center(str(target)) + Vector2(0, -40), Color("#7dffb0"), 18)
+			"shield", "shield_kept":
+				if target != null and views.has(target):
+					_float("막 %d" % int(e["raw_coeff_or_fixed"]), _tile_center(str(target)) + Vector2(0, -60), Color("#7fd0ff"), 18)
+					_sfx("shield")
+			"reaction":
+				if actor != null and target != null and views.has(actor) and views.has(target):
+					_beam(str(actor), str(target), Color("#ffe08a"))
+					views[actor].play_reaction_jump()
+					_sfx("chain")
+					_float("연쇄!", _tile_center(str(actor)) + Vector2(0, -70), Color("#ffe08a"), 18)
+			"status":
+				if actor != null and e["outcome"] == "on":
+					_float(str(e["payload"].get("text", "")), _tile_center(str(actor)) + Vector2(0, -80), Color("#ffe08a"), 18)
+			"rage":
+				if actor != null:
+					_float(str(ui["impulsive_rage"]), _tile_center(str(actor)) + Vector2(0, -80), RED, 24)
+			"cautious_guard":
+				if actor != null:
+					_float(str(ui["cautious_guard"]), _tile_center(str(actor)) + Vector2(0, -80), Color("#7fd0ff"), 20)
+					_sfx("shield")
+			"tactical_escape":
+				if actor != null:
+					_float(str(ui["tactical_escape"]), _tile_center(str(actor)) + Vector2(0, -80), GOLD, 24)
+			"ko":
+				if target != null and views.has(target):
+					views[target].refresh({"hp": 0, "max_hp": 1, "shield": 0})
+			"result":
+				_finish_battle(str(e["outcome"]))
+
+
+func _skill_sfx(actor_id: String) -> String:
+	var u: Dictionary = runner.get_unit(actor_id)
+	match str(u.get("weapon_id", "")):
+		"bow":
+			return "bow"
+		"staff":
+			return "magic"
+		"shield":
+			return "shield"
+	return "sword"
+
+
+func _finish_battle(res: String) -> void:
+	screen = "RESULT"
+	outcome = res
+	result_text = str(ui["result_" + res])
+	_result_label.text = result_text
+	_sfx("win" if res == "WIN" or res == "ESCAPE" else "lose")
+	var to_reward: bool = res == "WIN" and int(run["e"]) < rr.final_battle_no(run)
+	result_button.text = T("run_btn_reward") if to_reward else T("run_btn_settle")
+	result_button.visible = true
+	_banner.text = T("run_result_hint")
+
+
+## `보상 받기` / `정산 보기`: 전투 결과를 런에 반영(전리품 추첨 또는 정산)하고 저장한다.
+func apply_result() -> void:
+	if screen != "RESULT" or runner == null:
+		return
+	var f: Dictionary = rr.finish_battle(profile, run, outcome, runner.events)
+	if not f["ok"]:
+		_set_message(str(f["errors"][0]["message"]))
+		return
+	runner = null
+	last_claim = {}
+	_save()
+	_sfx("click")
+	if f["next"] == "REWARD":
+		show_reward()
+	else:
+		show_settle()
+
+
+func _float(text: String, pos: Vector2, color: Color, size: int) -> void:
+	if _fx_layer == null:
+		return
+	var l := _label(_fx_layer, text, size, color, pos - Vector2(40, 0), 120)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var tw := l.create_tween()
+	tw.tween_property(l, "position:y", pos.y - 30, 0.8)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.8)
+	tw.tween_callback(l.queue_free)
+
+
+func _beam(from_id: String, to_id: String, color: Color) -> void:
+	if _fx_layer == null:
+		return
+	var l := Line2D.new()
+	l.add_point(_tile_center(from_id))
+	l.add_point(_tile_center(to_id))
+	l.width = 5.0
+	l.default_color = color
+	_fx_layer.add_child(l)
+	var tw := l.create_tween()
+	tw.tween_property(l, "modulate:a", 0.0, 0.45)
+	tw.tween_callback(l.queue_free)
+
+
+func _on_speed(s: float) -> void:
+	speed = s
+	for k in _speed_buttons.keys():
+		_speed_buttons[k].button_pressed = k == s
+
+
+func _on_sound() -> void:
+	if _audio == null:
+		return
+	_audio.toggle_muted()
+	_sound_button.text = T("run_sound_off") if _audio.is_muted() else T("run_sound_on")
+
+
+# ───────────────────────── 보상 ─────────────────────────
+
+func show_reward() -> void:
+	screen = "REWARD"
+	_clear_content()
+	_topbar("REWARD")
+	if str(run["reward_step"]) == "LOOT":
+		_build_loot()
+	else:
+		_build_pick()
+	_banner.text = message
+
+
+func _gear_line(class_id: String, gear: Dictionary) -> String:
+	var gs: Dictionary = rr.gear_summary(class_id, gear)
+	return T("run_gear_line", {"w": _label_of("weapons", str(gs["weapon_id"])), "g": int(gs["g"]), "xp": int(gs["xp"]), "o": int(gs["opt_total"])})
+
+
+func _preview_text(u: Dictionary, lp: Dictionary, verb: String) -> String:
+	var a: Dictionary = lp["after"]
+	var lines: Array = [verb + " → " + T("run_gear_line", {"w": _label_of("weapons", str(a["weapon_id"])), "g": int(a["g"]), "xp": int(a["xp"]), "o": int(a["opt_total"])})]
+	if bool(lp["skill_changed"]):
+		lines.append(T("run_skill_change", {"a": str(lp["before"]["skill_label"]), "b": str(a["skill_label"])}))
+	else:
+		lines.append(T("run_skill_same", {"s": str(a["skill_label"])}))
+	var tail: Array = []
+	if bool(lp["loss"]):
+		tail.append(T("run_loss"))
+	elif bool(lp["no_change"]):
+		tail.append(T("run_no_change"))
+	if bool(lp["row_warn_before"]) and not bool(lp["row_warn_after"]):
+		tail.append(T("run_row_warn_gone"))
+	elif bool(lp["row_warn_before"]) and bool(lp["row_warn_after"]):
+		tail.append(T("run_row_warn_keep"))
+	elif not bool(lp["row_warn_before"]) and bool(lp["row_warn_after"]):
+		tail.append(T("run_row_warn_new"))
+	if not tail.is_empty():
+		lines.append(" · ".join(tail))
+	return "\n".join(lines)
+
+
+func _build_loot() -> void:
+	var drop: Dictionary = run["pending_loot"]
+	_label(_content, T("run_loot_title"), 26, Color("#f2f6ff"), Vector2(40, 66), 900)
+	var card := _panel(_content, Vector2(40, 108), Vector2(560, 100), Color(0.1, 0.14, 0.24, 0.94), GOLD, 2)
+	var dgrade: int = rr.rules.grade_of(int(drop["xp"]))
+	_label(card, T("run_drop_line", {"w": _label_of("weapons", str(drop["weapon_id"])), "d": dgrade, "xp": int(drop["xp"]),
+		"o": int(drop["options"][str(drop["weapon_id"])])}), 22, GOLD, Vector2(18, 14), 520)
+	if int(run["loot_reroll_remaining"]) > 0:
+		reroll_button = _button(_content, T("run_reroll"), Vector2(630, 112), Vector2(260, 52), 18, reroll_loot)
+	if rr.has_greedy(run):
+		greedy_hint = _label(_content, T("greedy_snatch_hint"), 16, YELLOW, Vector2(630, 176), 560)
+	var y: float = 226.0
+	for u in run["roster"]:
+		var eid: String = str(u["entity_id"])
+		var row := _panel(_content, Vector2(40, y), Vector2(1200, 96), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.35))
+		var sid: String = rr.slot_of(run, eid)
+		_label(row, "%s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))], 17, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(12, 6), 270)
+		_label(row, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}) + " · " + _slot_display(sid), 13, INK, Vector2(12, 34), 270)
+		_label(row, _gear_line(str(u["class_id"]), u["gear"]), 13, DIM_INK, Vector2(12, 60), 280, 30)
+		var rep: Dictionary = rr.loot_preview(run, eid, "replace")
+		var abs_: Dictionary = rr.loot_preview(run, eid, "absorb")
+		var rt: String = _preview_text(u, rep, T("run_btn_replace"))
+		var at: String = _preview_text(u, abs_, T("run_btn_absorb"))
+		_label(row, rt, 13, RED if bool(rep["loss"]) else INK, Vector2(300, 6), 350, 84)
+		_label(row, at, 13, INK, Vector2(690, 6), 350, 84)
+		var br := _button(row, T("run_btn_replace"), Vector2(604, 54), Vector2(80, 34), 16, claim.bind(eid, "replace"))
+		var ba := _button(row, T("run_btn_absorb"), Vector2(1096, 54), Vector2(80, 34), 16, claim.bind(eid, "absorb"))
+		loot_buttons[eid] = {"replace": br, "absorb": ba}
+		loot_texts[eid] = {"replace": rt, "absorb": at}
+		y += 102.0
+
+
+func reroll_loot() -> bool:
+	var r: Dictionary = rr.reroll_loot(run)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	_sfx("click")
+	_save()
+	show_reward()
+	return true
+
+
+## 전리품 확정(교체/흡수). 욕심쟁이가 있으면 낼름 뺏길 수 있다.
+func claim(eid: String, mode: String) -> bool:
+	if screen != "REWARD" or str(run["reward_step"]) != "LOOT":
+		return false
+	var r: Dictionary = rr.claim_loot(run, eid, mode)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	last_claim = r
+	_sfx("shield" if bool(r["snatched"]) else "click")
+	_save()
+	show_reward()
+	return true
+
+
+func _build_pick() -> void:
+	if not last_claim.is_empty():
+		var msg: String
+		if bool(last_claim["snatched"]):
+			msg = "%s  (%s)" % [str(last_claim["text"]), T("run_snatch_detail")]
+			snatch_label = _label(_content, msg, 20, Color("#ff9a4a"), Vector2(40, 58), 1200)
+		else:
+			var who: Dictionary = rr.unit_of(run, str(last_claim["recipient_id"]))
+			msg = T("run_claimed", {"n": "%s %s" % [_label_of("races", str(who["race_id"])), _label_of("classes", str(who["class_id"]))]})
+			_label(_content, msg, 16, DIM_INK, Vector2(40, 60), 1200)
+	# 왼쪽: 영입
+	_label(_content, T("run_recruit_title"), 24, Color("#f2f6ff"), Vector2(40, 92), 300)
+	var cands: Array = run["pending_candidates"]
+	if rr.roster_recruit_add(run) > 0:
+		empath_pill = _label(_content, T("run_empath_plus", {"n": rr.roster_recruit_add(run)}), 16, GOLD, Vector2(250, 98), 200)
+	if run["roster"].size() >= rr.party_cap(run):
+		party_full_label = _label(_content, T("run_party_full"), 16, YELLOW, Vector2(40, 140), 580, 60)
+	else:
+		_label(_content, T("run_cand_count", {"n": cands.size()}) + " · " + T("run_recruit_info"), 13, DIM_INK, Vector2(40, 128), 590, 40)
+		var y: float = 168.0
+		for c in cands:
+			var cid: String = str(c["entity_id"])
+			var p := _panel(_content, Vector2(40, y), Vector2(590, 84), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
+			_cand_mini(p, c)
+			recruit_buttons[cid] = _button(p, T("run_btn_recruit"), Vector2(486, 22), Vector2(90, 40), 17, pick_recruit.bind(cid))
+			y += 90.0
+	# 오른쪽: 단련
+	_label(_content, T("run_train_title"), 24, Color("#f2f6ff"), Vector2(670, 92), 400)
+	var y2: float = 168.0
+	for u in run["roster"]:
+		var eid: String = str(u["entity_id"])
+		var p2 := _panel(_content, Vector2(670, y2), Vector2(570, 84), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
+		_label(p2, "%s · %s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])), _label_of("personalities", str(u["personality_id"]))], 16, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(12, 6), 440)
+		var tp: Dictionary = rr.train_preview(u)
+		if int(u["k"]) >= int(d["training"]["max_k"]):
+			_label(p2, T("run_k_max"), 14, DIM_INK, Vector2(12, 40), 440)
+			var bm := _button(p2, T("run_btn_train"), Vector2(466, 22), Vector2(90, 40), 16, train.bind(eid))
+			bm.disabled = true
+			train_buttons[eid] = bm
+		else:
+			_label(p2, T("run_train_line", {"a": int(tp["k0"]), "b": int(tp["k1"]), "h0": int(tp["hp0"]), "h1": int(tp["hp1"]), "p0": int(tp["atk0"]), "p1": int(tp["atk1"])}), 13, INK, Vector2(12, 40), 444, 40)
+			train_buttons[eid] = _button(p2, T("run_btn_train"), Vector2(466, 22), Vector2(90, 40), 16, train.bind(eid))
+		y2 += 90.0
+
+
+func _cand_mini(p: Control, u: Dictionary) -> void:
+	var cls: String = str(u["class_id"])
+	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
+	var tr := TextureRect.new()
+	tr.texture = UnitView.load_sprite(UnitView.sprite_path_for(false, sprite_cls, str(u["personality_id"]), ""))
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.position = Vector2(8, 8)
+	tr.size = Vector2(68, 68)
+	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(tr)
+	_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}) + " · " + T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}),
+		16, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(86, 8), 390)
+	_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 14, INK, Vector2(86, 42), 390)
+
+
+func pick_recruit(cid: String) -> bool:
+	if screen != "REWARD" or str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
+		return false
+	var r: Dictionary = rr.recruit(run, cid)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	_after_pick()
+	return true
+
+
+func train(eid: String) -> bool:
+	if screen != "REWARD" or str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
+		return false
+	var r: Dictionary = rr.train(run, eid)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	_after_pick()
+	return true
+
+
+func _after_pick() -> void:
+	selected_id = ""
+	last_claim = {}
+	message = ""
+	_save()
+	_sfx("click")
+	show_prep()
+
+
+# ───────────────────────── 정산 ─────────────────────────
+
+func show_settle() -> void:
+	screen = "SETTLE"
+	_clear_content()
+	_topbar("SETTLE")
+	var out: String = str(run["outcome"])
+	var panel := _panel(_content, Vector2(300, 90), Vector2(680, 500), Color(0.06, 0.09, 0.17, 0.95), GOLD, 2)
+	_label(panel, T("run_settle_title"), 20, DIM_INK, Vector2(30, 22), 620)
+	var head := _label(panel, str(ui["result_" + out]) if ui.has("result_" + out) else out, 40, GOLD, Vector2(30, 60), 620, 60)
+	settle_lines.append(head)
+	var cleared: int = int(run["cleared_count"])
+	var gained: int = int(run["shard_gained"])
+	var plain: Dictionary = rr.settlement_amount(out, cleared, 0)
+	var bonus: int = gained - int(plain["total"])
+	var formula: String = T("run_gain_base", {"b": int(plain["base"]), "n": cleared, "p": int(plain["per_clear"]), "t": int(plain["total"])})
+	if bonus > 0:
+		formula += T("run_gain_escape", {"x": bonus, "t": gained})
+	settle_lines.append(_label(panel, T("run_cleared", {"n": cleared}), 24, INK, Vector2(30, 150), 620))
+	settle_lines.append(_label(panel, T("run_gain", {"f": formula}), 22, Color("#bfe6ff"), Vector2(30, 200), 620, 70))
+	settle_lines.append(_label(panel, T("run_total", {"n": int(profile["shard"])}), 26, GOLD, Vector2(30, 290), 620))
+	if out == "ESCAPE":
+		settle_lines.append(_label(panel, str(ui["result_ESCAPE"]), 18, DIM_INK, Vector2(30, 340), 620))
+	lobby_button = _button(panel, T("run_btn_lobby"), Vector2(190, 400), Vector2(300, 64), 24, back_to_lobby)
+	message = ""
+	_banner.text = ""
+
+
+func back_to_lobby() -> void:
+	_sfx("click")
+	message = ""
+	show_lobby()
