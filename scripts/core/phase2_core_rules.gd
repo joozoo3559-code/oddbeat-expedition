@@ -10,7 +10,7 @@ extends RefCounted
 ##   race_hp race_atk race_period  weapon_hp weapon_atk weapon_period weapon_skill_cd weapon_reduction
 ##   g(등급)  opt_sword opt_bow opt_staff opt_shield(옵션 점수)  badge_hp badge_atk badge_skill badge_reduction
 ##   badge_period badge_skill_cd badge_heal  meta_hp meta_atk(랭크)  greedy_bonus isolated_atk isolated_period
-##   frenzy_atk frenzy_reduction temp_atk collision_atk collision_period  row_in row_period
+##   frenzy_atk frenzy_reduction temp_atk collision_atk collision_period  row_in row_period  row_skill(PR4a 줄·장비 스킬 보너스)
 ##   PR2 성향 상태: mood_atk(인싸 시무룩 -/반짝 +, 부호 포함)  rage_atk rage_incoming(다혈질 폭주)
 
 const SHIELD_ID: String = "shield"  # 방패 착용 시 줄 불리 보정 해제 판정 대상 장비 ID
@@ -156,7 +156,16 @@ func atk_pct(k: int, t: Dictionary = {}) -> int:
 
 ## 스킬 피해 전용 추가 보정(%p). 회복에는 적용하지 않는다.
 func skill_extra(t: Dictionary = {}) -> int:
-	return tm(t, "badge_skill") + option_per_point("staff") * tm(t, "opt_staff")
+	return tm(t, "badge_skill") + option_per_point("staff") * tm(t, "opt_staff") + tm(t, "row_skill")
+
+
+## PR4a: 직업 데이터 weapon_row_bonus — 특정 줄·장비 조합의 스킬 피해 보너스(%p). 마법사 뒷줄 지팡이만 데이터에 있다.
+## row_mods 의 반환 형태(줄 불리 미리보기 표)는 건드리지 않으려고 별도 함수로 둔다.
+func row_weapon_skill_bonus(class_id: String, row_kind: String, weapon_id: String) -> int:
+	for b in classes[class_id].get("weapon_row_bonus", []):
+		if str(b["row"]) == row_kind and str(b["weapon_id"]) == weapon_id:
+			return int(b["skill_atk_pct_add"])
+	return 0
 
 
 func crowd_factor(sociopath_crowded: bool) -> int:
