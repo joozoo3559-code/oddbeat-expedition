@@ -206,5 +206,24 @@ Phase 1 규칙(위 전부)은 그대로다. Phase 2 는 `data/phase2_data.json` 
 - **초보 자동 배치** `Preview.auto_place_beginner`(`RunRules.auto_place`): 전수 탐색 아님. PR2 `auto_place`(순열 최적)와 `phase2_board.gd` 는 그대로.
 - **테스트**: `godot --headless --path . --script tests/phase2_pr4a_test.gd` → `PASS: 169 checks, 0 failed`. 기존 5종(858 / 364 / 764 / 396 / 493)과 함께 모두 0 failed.
 - **시작 2명(후속)**: `start_pick_count(run)` = 1 + (스냅샷 `party_cap_add` > 0 ? 1 : 0). `choose_start` 는 한 번에 1명, 남은 선택이 있으면 START_DRAFT 유지(고른 후보 제외). 미해금은 1회 → PREPARE. 해금이면 E4 에 5명 풀파티. 문구 `run_draft_title_multi`.
-- **잭팟 연출**: 후보 한 벌당 `chain` 효과음 1회(첫 표시·리롤 공통, `_build_pick`), 잭팟 카드 금색 오버레이 알파 Tween(0.55↔1.0, 1초). 셰이더·흔들림·섬광 금지.
+- **잭팟 연출**: 후보 한 벌당 효과음 1회(PR4b 부터 `jackpot_chime`, 그전엔 `chain`)(첫 표시·리롤 공통, `_build_pick`), 잭팟 카드 금색 오버레이 알파 Tween(0.55↔1.0, 1초). 셰이더·흔들림·섬광 금지.
 - **알려진 한계**: 힐러 점·모션·이펙트는 PR4b.
+
+## 10. Phase 2 PR4b — 힐러 도트 · 모션/이펙트 · 게임 UI 테마 · 효과음 4종
+
+위 규칙은 모두 그대로다. 이번 절은 **연출·UI·에셋 매핑만** 다룬다. 규칙·수치·RNG·코인 경제·잭팟 판정·`qa_fixtures` 는 건드리지 않는다. 새 ui_text 키는 `run_party_cap` 하나뿐(검증기 `UI_TEXT_KEYS` 등록).
+
+- **힐러(H) 도트**: 스프라이트 매핑은 `unit_view.gd` 의 `CLASS_SPRITES`(`H → healer.png`) 한 곳. `sprite_path_for(false,"H",…)` 는 성향과 무관하게 healer.png(소시오패스 힐러도 동일). board 의 `cls if CLASS_SPRITES.has(cls) else "M"` 폴백은 H 에서 더 이상 마법사로 떨어지지 않는다.
+- **0원 코드 이펙트(phase2_run_board.gd)**: Tween·Line2D·Polygon2D 만. 셰이더·고밀도 파티클·화면 흔들림·`Engine.time_scale` 금지. 이펙트 노드는 `_fx_layer` 에만 붙이고 0.1~0.8초 안에 `queue_free`(상한 `FX_NODE_CAP` 48 / 절대 `FX_HARD_CAP` 64 / 파티클 `PARTICLE_CAP` 8). `_clear_overlays`·`apply_result`·화면 전환 때 `_clear_fx()` 로 정리. 판정·틱·이벤트 순서는 읽기만 한다.
+  - 근접: `UnitView.play_attack(dir, distance=44, tilt_deg=7)` 돌진 + 진행 방향 기울기, `_reset_motion()` 이 rotation 0·scale 1 을 정확히 복원. 타격(`damage`)에서 베기 선(`_fx_slash`)과 히트스톱.
+  - 원거리: 무기 bow/staff(힐러 포함), 적은 `ENEMY_RANGED`(사냥꾼=활, 얼음왕=구슬) → `_fire_projectile`(0.16초) + 도착 별. 치유만 하는 힐러 시전에는 투사체 없음.
+  - 힐러 치유: `heal` 이벤트의 `payload.healed`(없으면 `amount`)로 `+N` 팝업(0이면 생략), 링 2개·점 5개, `heal_cast`.
+  - 연쇄: `_chain_light`(굵은 반투명 + 가는 밝은 선 + 화살촉, 도착 링/별) + 기존 점프·`연쇄!`·`chain` 유지, 타일 펀치 스케일 1.08.
+- **히트스톱**: `hitstop_left`(실시간 0.05초, 4× 배속은 절반, 최소 간격 0.25초)는 `_process` 의 `_acc` 누적만 멈춘다. `advance_ticks(n)`(테스트·논리 틱)은 영향받지 않는다 — 결정론 보존.
+- **게임 UI 테마**: 버튼은 `_button`(→`_style_button`), 카드는 `_panel`(기본 `PANEL_FILL`/`PANEL_BORDER` 청동, 모서리 10, 그림자), 바는 `_bar`. 기본 Button/Panel 회색 테마를 쓰지 않는다. 버튼을 직접 `Button.new()` 하지 말 것(예외: 카드 전체 투명 선택 버튼 `_style_card_button`). 노드 카드 상태색은 border 로 넘겨 유지. 버튼 문구에 장식 문자 금지, 크기는 기존 계약 유지.
+- **레이아웃 계약**: 전리품 부제 y=104, 카드 y=138, 행 높이 80(보유 1~5명 동일). 미리보기 텍스트(3줄)와 `교체`/`흡수` 버튼은 **가로로** 나란히(텍스트 190px + 버튼 80px) — 줄이 늘어도 겹칠 수 없다. `_label` 은 요청 크기를 `want_size` 메타로 남긴다: 헤드리스는 폰트 줄 높이가 약 3배로 부풀려 측정되므로(실제 렌더는 정상) 레이아웃 테스트는 `want_size` 를 쓴다.
+- **준비 화면 `최대 인원 N명`**: `b.party_cap_label`(x 1164, y 98), 전투가 시작되면 숨김.
+- **효과음 12종**: 기존 8종 + `coin_sell`(판매) · `reroll_shuffle`(동료 리롤·전리품 다시 뽑기) · `jackpot_chime`(`잭팟!` 후보 한 벌당 1회, `솔로 잭팟`만 있으면 무음) · `heal_cast`(치유 1회당 요청). 간격/볼륨은 `audio_manager.gd` 표.
+- **소리 토글**: `_sound_button` 은 모든 화면에서 보인다(전투는 배속 버튼 오른쪽 x 1018, 그 밖은 x 870 — 로비 `1막 클래식`과 겹치지 않음).
+- **검증**: 시각 확인은 `xvfb-run -a godot --path . --rendering-driver opengl3 --script …` 로 스크린샷(`get_viewport().get_texture().get_image().save_png`)을 찍는다.
+- **테스트**: `godot --headless --path . --script tests/phase2_pr4b_test.gd` → `PASS: 614 checks, 0 failed`. 기존 6종은 858 / 364 / 764 / 396 / **495** / 169(pr3 의 +1 은 `UI_TEXT_KEYS` 순회 검사가 새 키를 하나 더 보기 때문).

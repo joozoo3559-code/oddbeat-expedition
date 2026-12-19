@@ -28,6 +28,37 @@ const INK := Color("#e6eeff")
 const DIM_INK := Color("#9fb3d9")
 const GOLD := Color("#ffd166")
 const ENEMY_SPRITE := {"frost_wolf": "wolf", "frost_hunter": "hunter", "pass_guard": "guard", "ice_king": "boss"}
+## 적 중 원거리 공격(연출 전용 매핑 — 판정·데이터와 무관). 나머지 적은 근접.
+const ENEMY_RANGED := {"frost_hunter": "bow", "ice_king": "staff"}
+## PR4b 0원 코드 이펙트 상한/길이(Tween · Line2D · Polygon2D 만, 셰이더·고밀도 파티클 없음)
+const HITSTOP_SEC := 0.05          # 근접 타격 순간 재생 정지(실시간 누적 _acc 에만 적용)
+const HITSTOP_GAP_SEC := 0.25      # 연속 히트스톱 최소 간격(실시간)
+const HITSTOP_FAST_SPEED := 4.0    # 이 배속 이상이면 히트스톱을 절반으로
+const PROJECTILE_SEC := 0.16
+const RANGED_RECOIL := 14.0         # 원거리 시전 반동(px)
+const RANGED_TILT_DEG := 3.0
+const FX_NODE_CAP := 48            # _fx_layer 동시 노드 상한(넘으면 장식 이펙트는 건너뜀)
+const FX_HARD_CAP := 64            # 절대 상한(떠오르는 글자 포함) — 넘으면 가장 오래된 노드부터 정리
+const PARTICLE_CAP := 8            # 화면 동시 파티클(작은 점) 상한
+const HEAL_PARTICLES := 5
+const FX_MINT := Color("#7dffc4")
+const FX_HEAL_GOLD := Color("#ffe9a0")
+const FX_CHAIN := Color("#5dff9a")
+## ── PR4b 게임 UI 테마(다크 판타지 + 금/청동). 기본 Button/Panel 회색 테마를 쓰지 않고 StyleBoxFlat 으로 통일한다.
+const TH_BG_DEEP := Color("#0c1222")        # 짙은 남청(바·카드 바탕)
+const TH_BTN := Color("#1c2438")
+const TH_BTN_HOVER := Color("#2b3858")
+const TH_BTN_PRESSED := Color("#0e1424")
+const TH_BTN_OFF := Color("#232b3b")
+const TH_BRONZE := Color("#a9783a")
+const TH_GOLD_EDGE := Color("#e0b252")
+const TH_GOLD_BRIGHT := Color("#ffe08a")
+const TH_TEXT := Color("#f6ead0")           # 밝은 크림
+const TH_TEXT_OFF := Color("#7d89a3")
+const PANEL_FILL := Color(0.055, 0.075, 0.14, 0.94)
+const PANEL_BORDER := Color("#a9783a")      # 청동(카드 기본 테두리)
+const SOUND_X_BATTLE := 1018.0
+const SOUND_X_OTHER := 870.0
 const RACE_COLOR := {"human": "#8fb4ff", "dwarf": "#d9a066", "goblin": "#8fd36a", "elf": "#c79cff"}
 
 var d: Dictionary = {}
@@ -98,6 +129,10 @@ var recruit_buttons: Dictionary = {}     # cand id -> Button
 var train_buttons: Dictionary = {}       # entity id -> Button
 var last_claim: Dictionary = {}
 var greedy_hint: Label
+var loot_title_label: Label              # 전리품 부제(`전리품 — 누구에게 줄까요?`)
+var loot_card: Panel                     # 전리품 카드(부제와 겹치지 않게 아래로)
+var loot_preview_labels: Dictionary = {} # entity_id -> {replace: Label, absorb: Label} (겹침 검사용)
+var party_cap_label: Label               # 준비 화면 `최대 인원 N명`
 var snatch_label: Label
 var empath_pill: Label
 var party_full_label: Label
@@ -124,6 +159,10 @@ var _badge_box: HBoxContainer
 var _speed_buttons: Dictionary = {}
 var _sound_button: Button
 var _slot_of_entity: Dictionary = {}
+var hitstop_left: float = 0.0            # 남은 히트스톱(초, 실시간). 테스트 훅
+var _hitstop_cd: float = 0.0
+var _melee_pending: bool = false         # 방금 근접 공격 시전 → 다음 damage 에서 베기 선·히트스톱
+var _particles_live: int = 0
 
 
 # ───────────────────────── 시작 ─────────────────────────
@@ -178,36 +217,106 @@ func _label(parent: Node, text: String, size: int, color: Color, pos: Vector2 = 
 	l.position = pos
 	if w > 0.0:
 		l.size = Vector2(w, h if h > 0.0 else size + 10)
+		l.set_meta("want_size", Vector2(w, h if h > 0.0 else size + 10))   # 요청한 크기(헤드리스는 폰트 높이가 부풀려 측정되므로 레이아웃 검사는 이 값을 쓴다)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
 
 
+func _box(fill: Color, border: Color, bw: int, radius: int, shadow: bool = false) -> StyleBoxFlat:
+	var st := StyleBoxFlat.new()
+	st.bg_color = fill
+	st.border_color = border
+	st.set_border_width_all(bw)
+	st.set_corner_radius_all(radius)
+	if shadow:
+		st.shadow_color = Color(0, 0, 0, 0.38)
+		st.shadow_size = 4
+		st.shadow_offset = Vector2(0, 2)
+	return st
+
+
+## 모든 버튼은 여기서 만든다: 남청 바탕 + 금/청동 테두리 2px + 둥근 모서리, 호버(밝아짐)·눌림(어둡게+안쪽으로 내려감)·비활성(탁하지만 읽힘)·포커스(금 테두리).
+## 호버/눌림은 StyleBoxFlat 만(셰이더 없음). 토글 버튼의 눌림(선택) 상태도 같은 스타일을 쓴다. 문구는 호출자가 정한다(장식 문자 없음).
 func _button(parent: Node, text: String, pos: Vector2, sz: Vector2, font: int, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.position = pos
 	b.size = sz
 	b.add_theme_font_size_override("font_size", font)
+	_style_button(b)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
 
 
-func _panel(parent: Node, pos: Vector2, sz: Vector2, fill: Color, border: Color, bw: int = 1) -> Panel:
+func _style_button(b: Button) -> void:
+	var normal := _box(TH_BTN, TH_BRONZE, 2, 9, true)
+	var hover := _box(TH_BTN_HOVER, TH_GOLD_BRIGHT, 2, 9, true)
+	var pressed := _box(TH_BTN_PRESSED, TH_GOLD_EDGE, 2, 9)
+	var off := _box(TH_BTN_OFF, Color("#454f66"), 1, 9)
+	var focus := _box(Color(0, 0, 0, 0), TH_GOLD_EDGE, 2, 9)
+	focus.draw_center = false
+	# 안쪽 여백은 기본 테마보다 작게(버튼 크기가 글자 때문에 커지지 않게) — 눌림은 1~2px 아래로
+	for st in [normal, hover, off, focus]:
+		(st as StyleBoxFlat).content_margin_left = 4
+		(st as StyleBoxFlat).content_margin_right = 4
+		(st as StyleBoxFlat).content_margin_top = 2
+		(st as StyleBoxFlat).content_margin_bottom = 3
+	pressed.content_margin_left = 4
+	pressed.content_margin_right = 4
+	pressed.content_margin_top = 4
+	pressed.content_margin_bottom = 1
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", pressed)
+	b.add_theme_stylebox_override("hover_pressed", pressed)
+	b.add_theme_stylebox_override("disabled", off)
+	b.add_theme_stylebox_override("focus", focus)
+	b.add_theme_color_override("font_color", TH_TEXT)
+	b.add_theme_color_override("font_hover_color", Color("#fff7dc"))
+	b.add_theme_color_override("font_pressed_color", TH_GOLD_BRIGHT)
+	b.add_theme_color_override("font_hover_pressed_color", TH_GOLD_BRIGHT)
+	b.add_theme_color_override("font_focus_color", TH_TEXT)
+	b.add_theme_color_override("font_disabled_color", TH_TEXT_OFF)
+
+
+## 카드/패널: 짙은 남청 바탕 + 금/청동 테두리 + 모서리 10px + 은은한 그림자. 상태 색(노드 카드·경고)은 호출자가 border 로 넘긴다.
+func _panel(parent: Node, pos: Vector2, sz: Vector2, fill: Color = PANEL_FILL, border: Color = PANEL_BORDER, bw: int = 2) -> Panel:
 	var p := Panel.new()
 	p.position = pos
 	p.size = sz
-	var st := StyleBoxFlat.new()
-	st.bg_color = fill
-	st.border_color = border
-	st.set_border_width_all(bw)
-	st.set_corner_radius_all(8)
+	p.add_theme_stylebox_override("panel", _box(fill, border, bw, 10, true))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(p)
+	return p
+
+
+## 상단/하단 바: 짙은 판 + 안쪽 가장자리에 금 라인(상단 바=아래, 하단 바=위).
+func _bar(parent: Node, pos: Vector2, sz: Vector2, edge_bottom: bool) -> Panel:
+	var p := Panel.new()
+	p.position = pos
+	p.size = sz
+	var st := _box(Color(TH_BG_DEEP.r, TH_BG_DEEP.g, TH_BG_DEEP.b, 0.95), TH_GOLD_EDGE, 0, 0)
+	if edge_bottom:
+		st.border_width_bottom = 2
+	else:
+		st.border_width_top = 2
 	p.add_theme_stylebox_override("panel", st)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(p)
 	return p
+
+
+## 카드 전체를 덮는 투명 선택 버튼: 평소엔 아무것도 안 그리고 호버 때만 은은한 금빛(기본 회색 호버 금지).
+func _style_card_button(b: Button) -> void:
+	var empty := StyleBoxEmpty.new()
+	var hover := _box(Color(1.0, 0.85, 0.4, 0.08), Color(0, 0, 0, 0), 0, 10)
+	for k in ["normal", "pressed", "disabled", "focus"]:
+		b.add_theme_stylebox_override(k, empty)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("hover_pressed", hover)
 
 
 func _set_panel_border(p: Panel, border: Color, bw: int) -> void:
@@ -239,13 +348,9 @@ func _build_frame() -> void:
 	_content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_content)
-	var bar := ColorRect.new()
-	bar.color = Color(0.04, 0.06, 0.12, 0.94)
-	bar.size = Vector2(1280, 48)
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bar: Panel = _bar(self, Vector2.ZERO, Vector2(1280, 48), true)
 	bar.z_index = 5
-	add_child(bar)
-	_title_lbl = _label(bar, T("run_title"), 20, Color("#f2f6ff"), Vector2(14, 8))
+	_title_lbl = _label(bar, T("run_title"), 20, TH_GOLD_BRIGHT, Vector2(14, 8))
 	_progress_lbl = _label(bar, "", 20, GOLD, Vector2(250, 8), 340)
 	_shard_lbl = _label(bar, "", 18, Color("#bfe6ff"), Vector2(640, 10), 220)
 	var x: float = 870.0
@@ -306,6 +411,10 @@ func _clear_content() -> void:
 	train_cost_labels.clear()
 	lobby_button = null
 	greedy_hint = null
+	loot_title_label = null
+	loot_card = null
+	loot_preview_labels.clear()
+	party_cap_label = null
 	snatch_label = null
 	empath_pill = null
 	party_full_label = null
@@ -322,7 +431,11 @@ func _topbar(mode: String) -> void:
 	var in_battle: bool = mode == "BATTLE"
 	for k in _speed_buttons.keys():
 		_speed_buttons[k].visible = in_battle
-	_sound_button.visible = in_battle
+	# 소리 토글은 모든 화면에서 보인다. 전투에선 배속 버튼(x 870~1010) 오른쪽, 그 밖에선 배속 자리(x 870)에 놓는다
+	# (LOBBY 의 `1막 클래식`(x 1010~)·`2막 미리보기` 와 겹치지 않음).
+	_sound_button.visible = true
+	_sound_button.position = Vector2(SOUND_X_BATTLE if in_battle else SOUND_X_OTHER, 6)
+	_sound_button.text = T("run_sound_off") if _audio != null and _audio.has_method("is_muted") and _audio.is_muted() else T("run_sound_on")
 	classic_button.visible = mode == "LOBBY"
 	preview_button.visible = mode == "LOBBY"
 	_progress_lbl.text = ""
@@ -443,7 +556,7 @@ func _build_node_card(nd: Dictionary) -> void:
 	var mx: int = int(nd["max_rank"])
 	var st: String = rr.node_state(profile, id)
 	var col: Color = NODE_STATE_COLOR[st]
-	var p := _panel(_content, _node_pos(id), Vector2(NODE_W, NODE_H), Color(0.07, 0.1, 0.18, 0.92), col, 3 if st == "buyable" else 2)
+	var p := _panel(_content, _node_pos(id), Vector2(NODE_W, NODE_H), PANEL_FILL, col, 3 if st == "buyable" else 2)
 	_label(p, T("meta_label_" + id), 17, Color("#f2f6ff"), Vector2(10, 4), 250)
 	var rank_txt: String = T("run_rank", {"a": rank, "b": mx})
 	if st == "done":
@@ -455,13 +568,7 @@ func _build_node_card(nd: Dictionary) -> void:
 	_label(p, cost_text, 14, Color("#bfe6ff"), Vector2(10, 74), 130)
 	var reason := _label(p, "", 12, YELLOW, Vector2(10, 60), 270, 16)
 	var c: Dictionary = rr.can_buy_node(profile, id, false)
-	var b := Button.new()
-	b.text = T("run_btn_buy")
-	b.position = Vector2(286, 58)
-	b.size = Vector2(86, 34)
-	b.add_theme_font_size_override("font_size", 15)
-	b.pressed.connect(buy.bind(id))
-	p.add_child(b)
+	var b := _button(p, T("run_btn_buy"), Vector2(286, 58), Vector2(86, 34), 15, buy.bind(id))
 	b.disabled = not c["ok"]
 	if not c["ok"]:
 		if cost < 0:
@@ -552,7 +659,7 @@ func ask_abandon() -> void:
 	if _abandon_panel != null or not rr.has_active_run(run):
 		return
 	_sfx("click")
-	_abandon_panel = _panel(_content, Vector2(340, 250), Vector2(600, 200), Color(0.05, 0.07, 0.14, 0.98), RED, 2)
+	_abandon_panel = _panel(_content, Vector2(340, 250), Vector2(600, 200), Color(0.07, 0.06, 0.1, 0.98), RED, 2)
 	_abandon_panel.z_index = 20
 	_label(_abandon_panel, T("run_abandon_confirm"), 18, Color("#fff0f0"), Vector2(24, 28), 552, 70)
 	abandon_yes_button = _button(_abandon_panel, T("run_abandon_yes"), Vector2(60, 120), Vector2(220, 56), 20, confirm_abandon)
@@ -586,7 +693,7 @@ func show_draft() -> void:
 	var cands: Array = run["pending_candidates"]
 	var picks: int = rr.start_pick_count(run)
 	var title: String = T("run_draft_title") if picks <= 1 else T("run_draft_title_multi", {"n": picks, "a": run["roster"].size() + 1})
-	_label(_content, title, 28, Color("#f2f6ff"), Vector2(40, 70), 1200)
+	_label(_content, title, 28, TH_GOLD_BRIGHT, Vector2(40, 70), 1200)
 	var n: int = cands.size()
 	var cw: float = 300.0 if n <= 3 else 262.0
 	var gap: float = 36.0 if n <= 3 else 24.0
@@ -608,7 +715,7 @@ func _gear_name_line(u: Dictionary) -> String:
 
 func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) -> Panel:
 	var cid: String = str(u["entity_id"])
-	var p := _panel(_content, pos, Vector2(w, 330), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
+	var p := _panel(_content, pos, Vector2(w, 330), PANEL_FILL, PANEL_BORDER)
 	var cls: String = str(u["class_id"])
 	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
 	var tr := TextureRect.new()
@@ -628,6 +735,7 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 	if clickable:
 		var b := Button.new()
 		b.flat = true
+		_style_card_button(b)
 		b.position = Vector2.ZERO
 		b.size = p.size
 		b.text = ""
@@ -660,7 +768,7 @@ func select_starter_weapon(w: String) -> void:
 
 func _refresh_draft() -> void:
 	for cid in cand_buttons.keys():
-		_set_panel_border(cand_buttons[cid]["panel"], GOLD if cid == cand_selected else Color(0.5, 0.7, 1.0, 0.4), 4 if cid == cand_selected else 1)
+		_set_panel_border(cand_buttons[cid]["panel"], GOLD if cid == cand_selected else PANEL_BORDER, 4 if cid == cand_selected else 2)
 	for c in starter_buttons.values():
 		_free_node(c)
 	starter_buttons.clear()
@@ -741,12 +849,7 @@ func show_prep() -> void:
 	_fx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx_layer.z_index = 50
 	_content.add_child(_fx_layer)
-	var bot := ColorRect.new()
-	bot.color = Color(0.04, 0.06, 0.12, 0.9)
-	bot.position = Vector2(0, 638)
-	bot.size = Vector2(1280, 82)
-	bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_content.add_child(bot)
+	_bar(_content, Vector2(0, 638), Vector2(1280, 82), false)
 	_badge_box = HBoxContainer.new()
 	_badge_box.position = Vector2(12, 646)
 	_badge_box.size = Vector2(420, 60)
@@ -757,6 +860,7 @@ func show_prep() -> void:
 	result_button = _button(_content, "", Vector2(640, 646), Vector2(340, 56), 22, apply_result)
 	result_button.visible = false
 	_threat = _label(_content, "", 13, Color("#b8c8e8"), Vector2(990, 646), 285, 66)
+	party_cap_label = _label(_content, "", 14, GOLD, Vector2(1164, 98), 112, 24)
 	_info = _label(_content, "", 14, INK, Vector2(520, 340), 240, 290)
 	_result_label = _label(_content, "", 30, GOLD, Vector2(515, 300), 250, 120)
 	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -830,6 +934,7 @@ func _clear_views() -> void:
 
 
 func _clear_overlays() -> void:
+	_clear_fx()
 	for n in edge_nodes + warn_nodes:
 		_free_node(n)
 	edge_nodes.clear()
@@ -878,6 +983,7 @@ func _refresh_prep() -> void:
 	_draw_badges()
 	_update_roster_panel()
 	_update_threat()
+	_update_party_cap()
 	_update_prep_buttons()
 	if not rr.unplaced_ids(run).is_empty():
 		_banner.text = T("run_place_hint") + "  " + T("run_need_place")
@@ -1057,6 +1163,11 @@ func _update_threat() -> void:
 		int(t["total_hp"]), "·".join(hps), "·".join(basics), "·".join(specials)]
 
 
+func _update_party_cap() -> void:
+	if party_cap_label != null:
+		party_cap_label.text = T("run_party_cap", {"n": rr.party_cap(run)})
+
+
 func _update_prep_buttons() -> void:
 	var ready: bool = rr.all_placed(run)
 	auto_button.disabled = false
@@ -1158,6 +1269,8 @@ func start_battle() -> void:
 	roster_buttons.clear()
 	start_button.visible = false
 	auto_button.visible = false
+	if party_cap_label != null:
+		party_cap_label.visible = false   # 최대 인원은 준비 화면 전용
 	_info.text = ""
 	_banner.text = T("run_battling")
 	_sfx("click")
@@ -1178,6 +1291,11 @@ func _apply_bubble(u: Dictionary) -> void:
 
 func _process(delta: float) -> void:
 	if screen != "BATTLE" or runner == null:
+		return
+	if _hitstop_cd > 0.0:
+		_hitstop_cd -= delta
+	if hitstop_left > 0.0:
+		hitstop_left -= delta     # 히트스톱: 재생(_acc 누적)만 멈춘다. advance_ticks(n) 는 영향받지 않는다.
 		return
 	_acc += delta * speed
 	var guard := 0
@@ -1216,25 +1334,41 @@ func _consume(evs: Array) -> void:
 			"skill_cast", "basic_cast", "enemy_basic_cast":
 				if actor != null and target != null and views.has(actor) and views.has(target):
 					var av: UnitView = views[actor]
-					av.play_attack(UnitView.attack_direction(av.is_enemy, _tile_center(str(actor)), _tile_center(str(target))))
+					var style: String = _attack_style(str(actor))
+					var adir: Vector2 = UnitView.attack_direction(av.is_enemy, _tile_center(str(actor)), _tile_center(str(target)))
+					var heal_only: bool = t == "skill_cast" and int(e["raw_coeff_or_fixed"]) <= 0 and int(e["payload"].get("heal_coeff", 0)) > 0
+					if style == "melee":
+						av.play_attack(adir)
+						_melee_pending = true
+					elif not heal_only:
+						av.play_attack(adir, RANGED_RECOIL, RANGED_TILT_DEG)   # 원거리: 짧은 반동 + 투사체
+						_fire_projectile(str(actor), str(target), style)
 					if t != "enemy_basic_cast":
 						_sfx(_skill_sfx(str(actor)))
 			"damage":
 				if target != null and views.has(target):
 					views[target].play_hit()
+					if _melee_pending and actor != null and views.has(actor):
+						_fx_slash(str(actor), str(target))
+						_request_hitstop()
+					_melee_pending = false
 					var txt := "-%d" % int(e["damage"]) if int(e["damage"]) > 0 else "막음"
 					_float(txt, _tile_center(str(target)) + Vector2(0, -40), Color("#ff8a7a") if not views[target].is_enemy else Color("#ffffff"), 20)
 			"heal":
-				if target != null:
-					_float("+%d" % int(e["damage"] if int(e["damage"]) > 0 else e["raw_coeff_or_fixed"]), _tile_center(str(target)) + Vector2(0, -40), Color("#7dffb0"), 18)
+				if target != null and views.has(target):
+					# 실제 회복량은 payload.healed(없으면 amount). 0 이면 팝업만 생략.
+					var healed: int = int(e["payload"].get("healed", e["payload"].get("amount", 0)))
+					_fx_heal(str(target), healed)
+					_sfx("heal_cast")
 			"shield", "shield_kept":
 				if target != null and views.has(target):
 					_float("막 %d" % int(e["raw_coeff_or_fixed"]), _tile_center(str(target)) + Vector2(0, -60), Color("#7fd0ff"), 18)
 					_sfx("shield")
 			"reaction":
 				if actor != null and target != null and views.has(actor) and views.has(target):
-					_beam(str(actor), str(target), Color("#ffe08a"))
+					_chain_light(str(actor), str(target))
 					views[actor].play_reaction_jump()
+					views[actor].play_punch()
 					_sfx("chain")
 					_float("연쇄!", _tile_center(str(actor)) + Vector2(0, -70), Color("#ffe08a"), 18)
 			"status":
@@ -1255,6 +1389,23 @@ func _consume(evs: Array) -> void:
 					views[target].refresh({"hp": 0, "max_hp": 1, "shield": 0})
 			"result":
 				_finish_battle(str(e["outcome"]))
+
+
+## 공격 연출 종류: "melee" / "bow" / "staff". 아군은 무기, 적은 ENEMY_RANGED 로 정한다(연출 전용).
+func _attack_style(actor_id: String) -> String:
+	if runner == null:
+		return "melee"
+	var u: Dictionary = runner.get_unit(actor_id)
+	if u.is_empty():
+		return "melee"
+	if u.has("enemy_id"):
+		return str(ENEMY_RANGED.get(str(u["enemy_id"]), "melee"))
+	match str(u.get("weapon_id", "")):
+		"bow":
+			return "bow"
+		"staff":
+			return "staff"
+	return "melee"
 
 
 func _skill_sfx(actor_id: String) -> String:
@@ -1285,6 +1436,7 @@ func _finish_battle(res: String) -> void:
 func apply_result() -> void:
 	if screen != "RESULT" or runner == null:
 		return
+	_clear_fx()
 	var f: Dictionary = rr.finish_battle(profile, run, outcome, runner.events)
 	if not f["ok"]:
 		_set_message(str(f["errors"][0]["message"]))
@@ -1302,6 +1454,7 @@ func apply_result() -> void:
 func _float(text: String, pos: Vector2, color: Color, size: int) -> void:
 	if _fx_layer == null:
 		return
+	_fx_trim()
 	var l := _label(_fx_layer, text, size, color, pos - Vector2(40, 0), 120)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var tw := l.create_tween()
@@ -1313,6 +1466,7 @@ func _float(text: String, pos: Vector2, color: Color, size: int) -> void:
 func _beam(from_id: String, to_id: String, color: Color) -> void:
 	if _fx_layer == null:
 		return
+	_fx_trim()
 	var l := Line2D.new()
 	l.add_point(_tile_center(from_id))
 	l.add_point(_tile_center(to_id))
@@ -1322,6 +1476,251 @@ func _beam(from_id: String, to_id: String, color: Color) -> void:
 	var tw := l.create_tween()
 	tw.tween_property(l, "modulate:a", 0.0, 0.45)
 	tw.tween_callback(l.queue_free)
+
+
+# ───────────────────────── 0원 코드 이펙트(PR4b) ─────────────────────────
+## 전부 `_fx_layer` 자식이고 0.1~0.8초 안에 queue_free 된다. 판정·틱·이벤트 순서와 무관한 연출이다.
+
+func fx_count() -> int:
+	return 0 if _fx_layer == null else _fx_layer.get_child_count()
+
+
+func _fx_ok() -> bool:
+	return _fx_layer != null and _fx_layer.get_child_count() < FX_NODE_CAP
+
+
+## 절대 상한: 오래된 이펙트부터 정리(재생을 오래 틀어도 노드가 누적되지 않는다).
+func _fx_trim() -> void:
+	if _fx_layer == null:
+		return
+	while _fx_layer.get_child_count() >= FX_HARD_CAP:
+		var old: Node = _fx_layer.get_child(0)
+		if old.has_meta("particle"):
+			_particles_live = maxi(_particles_live - 1, 0)
+		_free_node(old)
+
+
+## 이펙트 노드의 수명: delay 뒤에 alpha 1→0 으로 fade_sec 동안 사라지고 해제된다.
+func _fx_life(n: CanvasItem, fade_sec: float, delay: float = 0.0) -> Tween:
+	var tw: Tween = n.create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+	tw.tween_property(n, "modulate:a", 0.0, fade_sec)
+	tw.tween_callback(n.queue_free)
+	return tw
+
+
+func _clear_fx() -> void:
+	if _fx_layer != null:
+		for c in _fx_layer.get_children():
+			_free_node(c)
+	_particles_live = 0
+	hitstop_left = 0.0
+	_melee_pending = false
+
+
+func _request_hitstop() -> void:
+	if hitstop_left > 0.0 or _hitstop_cd > 0.0:
+		return
+	hitstop_left = HITSTOP_SEC * (0.5 if speed >= HITSTOP_FAST_SPEED else 1.0)
+	_hitstop_cd = HITSTOP_GAP_SEC
+
+
+func _star_points(r: float) -> PackedVector2Array:
+	return PackedVector2Array([Vector2(0, -r), Vector2(r * 0.22, -r * 0.3), Vector2(r, 0), Vector2(r * 0.22, r * 0.3),
+		Vector2(0, r), Vector2(-r * 0.22, r * 0.3), Vector2(-r, 0), Vector2(-r * 0.22, -r * 0.3)])
+
+
+func _circle_points(r: float, n: int = 20) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in range(n):
+		var a: float = TAU * float(i) / float(n)
+		pts.append(Vector2(cos(a), sin(a)) * r)
+	return pts
+
+
+## 작은 별 섬광(0.1초): 투사체 도착·연쇄 도착용.
+func _fx_star(pos: Vector2, color: Color, r: float = 18.0, sec: float = 0.1) -> void:
+	if not _fx_ok():
+		return
+	var st := Polygon2D.new()
+	st.polygon = _star_points(r)
+	st.color = color
+	st.position = pos
+	st.scale = Vector2(0.4, 0.4)
+	_fx_layer.add_child(st)
+	var tw: Tween = st.create_tween()
+	tw.tween_property(st, "scale", Vector2(1.2, 1.2), sec)
+	tw.parallel().tween_property(st, "modulate:a", 0.0, sec)
+	tw.tween_callback(st.queue_free)
+
+
+## 퍼지며 사라지는 링(Line2D 닫힌 원).
+func _fx_ring(pos: Vector2, color: Color, r: float, grow: float, sec: float, delay: float = 0.0, width: float = 3.0) -> void:
+	if not _fx_ok():
+		return
+	var ln := Line2D.new()
+	ln.points = _circle_points(r)
+	ln.closed = true
+	ln.width = width
+	ln.default_color = color
+	ln.position = pos
+	ln.scale = Vector2(0.5, 0.5)
+	ln.modulate.a = 0.0 if delay > 0.0 else 1.0
+	_fx_layer.add_child(ln)
+	var tw: Tween = ln.create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+		tw.tween_callback(func(): ln.modulate.a = 1.0)
+	tw.tween_property(ln, "scale", Vector2(grow, grow), sec).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.parallel().tween_property(ln, "modulate:a", 0.0, sec)
+	tw.tween_callback(ln.queue_free)
+
+
+## 근접 타격: 대상 쪽에 흰/금색 짧은 호(베기 선) 0.12초 페이드. 공격자 돌진이 닿는 타이밍에 맞춰 살짝 늦게 켜진다.
+func _fx_slash(actor_id: String, target_id: String) -> void:
+	if not _fx_ok():
+		return
+	var c: Vector2 = _tile_center(target_id)
+	var dir: Vector2 = UnitView.attack_direction(views[actor_id].is_enemy, _tile_center(actor_id), c)
+	var sx: float = 1.0 if dir.x >= 0.0 else -1.0
+	var ln := Line2D.new()
+	for i in range(5):
+		var t: float = -1.0 + 0.5 * float(i)          # -1 … 1
+		ln.add_point(c + Vector2(-sx * (1.0 - t * t) * 12.0 + sx * t * 4.0, t * 34.0))
+	ln.width = 6.0
+	ln.default_color = Color("#fff3c4")
+	ln.modulate.a = 0.0
+	_fx_layer.add_child(ln)
+	var tw: Tween = ln.create_tween()
+	tw.tween_interval(0.05)
+	tw.tween_callback(func(): ln.modulate.a = 1.0)
+	tw.tween_property(ln, "modulate:a", 0.0, 0.12)
+	tw.tween_callback(ln.queue_free)
+
+
+## 원거리 투사체: 활=가는 화살, 지팡이=작은 구슬+꼬리. 0.16초에 날아가 도착하면 작은 임팩트 별.
+## 연출 전용 — 도착 전에 다음 이벤트가 와도 판정과 무관하다.
+func _fire_projectile(actor_id: String, target_id: String, style: String) -> void:
+	if not _fx_ok():
+		return
+	var a: Vector2 = _tile_center(actor_id)
+	var b: Vector2 = _tile_center(target_id)
+	var node := Node2D.new()
+	node.position = a
+	node.rotation = (b - a).angle()
+	var col: Color
+	if style == "bow":
+		col = Color("#d8ffd0")
+		var shaft := Line2D.new()
+		shaft.points = PackedVector2Array([Vector2(-18, 0), Vector2(12, 0)])
+		shaft.width = 3.0
+		shaft.default_color = Color("#9cf08a")
+		node.add_child(shaft)
+		var head := Polygon2D.new()
+		head.polygon = PackedVector2Array([Vector2(12, -5), Vector2(22, 0), Vector2(12, 5)])
+		head.color = col
+		node.add_child(head)
+	else:
+		col = Color("#b9a8ff")
+		var tail := Line2D.new()
+		tail.points = PackedVector2Array([Vector2(-26, 0), Vector2(-4, 0)])
+		tail.width = 6.0
+		tail.default_color = Color(0.6, 0.78, 1.0, 0.55)
+		node.add_child(tail)
+		var orb := Polygon2D.new()
+		orb.polygon = _circle_points(8.0, 12)
+		orb.color = col
+		node.add_child(orb)
+	_fx_layer.add_child(node)
+	var tw: Tween = node.create_tween()
+	tw.tween_property(node, "position", b, PROJECTILE_SEC)
+	tw.tween_callback(func():
+		_fx_star(b, col, 16.0, 0.1)
+		node.queue_free()
+	)
+
+
+## 힐러 치유: 민트/금 링 2개 + 떠오르는 점 4~6개 + 큼직한 `+N` 팝업. 대상 타일은 민트로 반짝.
+func _fx_heal(target_id: String, healed: int) -> void:
+	if _fx_layer == null:
+		return
+	var c: Vector2 = _tile_center(target_id)
+	var foot: Vector2 = c + Vector2(0, 40)
+	_fx_ring(foot, FX_MINT, 34.0, 1.7, 0.45)
+	_fx_ring(foot, FX_HEAL_GOLD, 34.0, 2.1, 0.5, 0.1)
+	if views.has(target_id):
+		views[target_id].flash(FX_MINT)
+	var offs: Array = [-52.0, -26.0, 0.0, 26.0, 52.0]
+	var n: int = mini(HEAL_PARTICLES, PARTICLE_CAP - _particles_live)
+	for i in range(maxi(n, 0)):
+		if not _fx_ok():
+			break
+		var dot := Polygon2D.new()
+		var r: float = 3.0 + float(i % 2)
+		dot.polygon = PackedVector2Array([Vector2(-r, -r), Vector2(r, -r), Vector2(r, r), Vector2(-r, r)])
+		dot.set_meta("particle", true)
+		dot.color = FX_MINT if i % 2 == 0 else FX_HEAL_GOLD
+		dot.position = c + Vector2(float(offs[i % offs.size()]), 30.0 + float(i % 3) * 8.0)
+		_fx_layer.add_child(dot)
+		_particles_live += 1
+		var tw: Tween = dot.create_tween()
+		var rise: float = 44.0 + float(i % 3) * 12.0
+		tw.tween_property(dot, "position:y", dot.position.y - rise, 0.55 + float(i % 3) * 0.05)
+		tw.parallel().tween_property(dot, "modulate:a", 0.0, 0.6)
+		tw.tween_callback(func():
+			_particles_live = maxi(_particles_live - 1, 0)
+			dot.queue_free()
+		)
+	_fx_trim()
+	if healed > 0:
+		var l := _label(_fx_layer, "+%d" % healed, 26, Color("#9dffc8"), c + Vector2(-60, -52), 120)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_color_override("font_outline_color", Color(0.02, 0.2, 0.12, 0.95))
+		l.add_theme_constant_override("outline_size", 6)
+		var tl: Tween = l.create_tween()
+		tl.tween_property(l, "position:y", l.position.y - 34.0, 0.8)
+		tl.parallel().tween_property(l, "modulate:a", 0.0, 0.8).set_delay(0.35)
+		tl.tween_callback(l.queue_free)
+
+
+## 시너지/연쇄 빛: 굵은 반투명 초록 + 가는 밝은 금/초록 선이 actor→target 으로 0.12초 흘러 가고 0.3초 안에 사라진다.
+## 끝에 작은 화살촉이 따라가고, 도착점에 초록 링과 별이 번쩍인다.
+func _chain_light(from_id: String, to_id: String) -> void:
+	if not _fx_ok():
+		return
+	var a: Vector2 = _tile_center(from_id)
+	var b: Vector2 = _tile_center(to_id)
+	var wide := Line2D.new()
+	wide.points = PackedVector2Array([a, a])
+	wide.width = 12.0
+	wide.default_color = Color(FX_CHAIN.r, FX_CHAIN.g, FX_CHAIN.b, 0.35)
+	var thin := Line2D.new()
+	thin.points = PackedVector2Array([a, a])
+	thin.width = 4.0
+	thin.default_color = Color("#eaffd0")
+	var head := Polygon2D.new()
+	head.polygon = PackedVector2Array([Vector2(0, -9), Vector2(16, 0), Vector2(0, 9)])
+	head.color = FX_CHAIN
+	head.position = a
+	head.rotation = (b - a).angle()
+	var holder := Node2D.new()
+	holder.add_child(wide)
+	holder.add_child(thin)
+	holder.add_child(head)
+	_fx_layer.add_child(holder)
+	var tw: Tween = holder.create_tween()
+	tw.tween_method(func(t: float):
+		var p: Vector2 = a.lerp(b, t)
+		wide.set_point_position(1, p)
+		thin.set_point_position(1, p)
+		head.position = p, 0.0, 1.0, 0.12)
+	tw.tween_callback(func():
+		_fx_ring(b, FX_CHAIN, 26.0, 1.5, 0.25)
+		_fx_star(b, Color("#d8ffb0"), 16.0, 0.12)
+	)
+	tw.tween_property(holder, "modulate:a", 0.0, 0.2)
+	tw.tween_callback(holder.queue_free)
 
 
 func _on_speed(s: float) -> void:
@@ -1349,7 +1748,7 @@ func show_reward() -> void:
 
 ## 여관 상점 — 한 화면. 왼쪽: 전리품(교체/흡수/판매) 또는 혼자 단련 · 오른쪽: 동료 후보(영입/리롤).
 func _build_tavern() -> void:
-	_label(_content, T("tavern_title"), 26, Color("#f2f6ff"), Vector2(40, 70), 300)
+	_label(_content, T("tavern_title"), 24, TH_GOLD_BRIGHT, Vector2(40, 68), 300, 30)
 	coins_label = _label(_content, T("tavern_coins", {"n": rr.coins_of(run)}), 22, GOLD, Vector2(900, 72), 340)
 	_label(_content, T("tavern_win_coins", {"n": int(rr.tavern["win_coins"])}), 14, DIM_INK, Vector2(400, 80), 400)
 	if str(run["reward_step"]) == "LOOT":
@@ -1359,9 +1758,9 @@ func _build_tavern() -> void:
 
 
 func _cand_area_title() -> void:
-	_label(_content, T("run_recruit_title"), 22, Color("#f2f6ff"), Vector2(770, 100), 250)
+	_label(_content, T("run_recruit_title"), 22, Color("#f2f6ff"), Vector2(770, 94), 250, 32)
 	if rr.roster_recruit_add(run) > 0:
-		empath_pill = _label(_content, T("run_empath_plus", {"n": rr.roster_recruit_add(run)}), 15, GOLD, Vector2(1010, 104), 200)
+		empath_pill = _label(_content, T("run_empath_plus", {"n": rr.roster_recruit_add(run)}), 15, GOLD, Vector2(1010, 100), 200)
 
 
 func _gear_line(class_id: String, gear: Dictionary) -> String:
@@ -1392,48 +1791,72 @@ func _preview_text(u: Dictionary, lp: Dictionary, verb: String) -> String:
 	return "\n".join(lines)
 
 
+const LOOT_TITLE_Y := 104.0
+const LOOT_CARD_Y := 138.0          # 부제(y 104~134)와 카드 사이 10px 확보(PR4a 겹침 수정)
+const LOOT_ROW_STEP := 84.0         # 보유자 1~5명 모두 같은 행 높이(80)
+const LOOT_ROW_H := 80.0
+## 행 안 배치(가로): 미리보기 텍스트(3줄까지) 바로 옆에 버튼을 둬서, 줄이 늘어도 버튼과 세로로 겹칠 수 없다.
+const LOOT_TXT_W := 190.0
+const LOOT_BTN_W := 80.0
+const LOOT_BTN_H := 32.0
+const LOOT_COL_X := [144.0, 422.0]  # 교체 열 · 흡수 열의 시작 x
+
+
 func _build_loot() -> void:
 	var drop: Dictionary = run["pending_loot"]
-	_label(_content, T("run_loot_title"), 20, Color("#f2f6ff"), Vector2(40, 100), 700)
-	var card := _panel(_content, Vector2(40, 126), Vector2(700, 42), Color(0.1, 0.14, 0.24, 0.94), GOLD, 2)
+	loot_title_label = _label(_content, T("run_loot_title"), 20, Color("#f2f6ff"), Vector2(40, LOOT_TITLE_Y), 700, 30)
+	loot_card = _panel(_content, Vector2(40, LOOT_CARD_Y), Vector2(700, 42), Color(0.12, 0.15, 0.25, 0.96), GOLD, 2)
+	var card: Panel = loot_card
 	var dgrade: int = rr.rules.grade_of(int(drop["xp"]))
 	_label(card, T("run_drop_line", {"w": _label_of("weapons", str(drop["weapon_id"])), "d": dgrade, "xp": int(drop["xp"]),
 		"o": int(drop["options"][str(drop["weapon_id"])])}), 19, GOLD, Vector2(14, 7), 500)
 	if int(run["loot_reroll_remaining"]) > 0:
 		reroll_button = _button(card, T("run_reroll"), Vector2(528, 4), Vector2(164, 34), 14, reroll_loot)
+	var y: float = LOOT_CARD_Y + 42.0 + 6.0
 	if rr.has_greedy(run):
-		greedy_hint = _label(_content, T("greedy_snatch_hint"), 13, YELLOW, Vector2(40, 172), 700, 18)
-	var n: int = run["roster"].size()
-	var step: float = minf(84.0, 336.0 / float(maxi(n, 1)))
-	var y: float = 194.0
+		greedy_hint = _label(_content, T("greedy_snatch_hint"), 13, YELLOW, Vector2(40, y), 700, 18)
+		y += 22.0
+	loot_preview_labels.clear()
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
-		var row := _panel(_content, Vector2(40, y), Vector2(700, step - 4.0), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.35))
+		var row := _panel(_content, Vector2(40, y), Vector2(700, LOOT_ROW_H), PANEL_FILL, PANEL_BORDER)
 		var sid: String = rr.slot_of(run, eid)
 		_label(row, "%s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(8, 4), 130)
 		_label(row, _label_of("personalities", str(u["personality_id"])) + " · " + _slot_display(sid), 12, INK, Vector2(8, 26), 130, 16)
-		_label(row, _gear_line(str(u["class_id"]), u["gear"]), 11, DIM_INK, Vector2(8, 44), 130, 32)
+		_label(row, _gear_line(str(u["class_id"]), u["gear"]), 10, DIM_INK, Vector2(8, 44), 132, 32)
 		var rep: Dictionary = rr.loot_preview(run, eid, "replace")
 		var abs_: Dictionary = rr.loot_preview(run, eid, "absorb")
 		var rt: String = _preview_text(u, rep, T("run_btn_replace"))
 		var at: String = _preview_text(u, abs_, T("run_btn_absorb"))
-		_label(row, rt, 12, RED if bool(rep["loss"]) else INK, Vector2(144, 2), 270, 46)
-		_label(row, at, 12, INK, Vector2(422, 2), 270, 46)
-		var by: float = step - 4.0 - 32.0
-		var br := _button(row, T("run_btn_replace"), Vector2(144, by), Vector2(80, 28), 15, claim.bind(eid, "replace"))
-		var ba := _button(row, T("run_btn_absorb"), Vector2(422, by), Vector2(80, 28), 15, claim.bind(eid, "absorb"))
+		var lr: Label = _loot_preview_label(row, rt, RED if bool(rep["loss"]) else INK, float(LOOT_COL_X[0]))
+		var la: Label = _loot_preview_label(row, at, RED if bool(abs_["loss"]) else INK, float(LOOT_COL_X[1]))
+		loot_preview_labels[eid] = {"replace": lr, "absorb": la}
+		var by: float = (LOOT_ROW_H - LOOT_BTN_H) * 0.5
+		var br := _button(row, T("run_btn_replace"), Vector2(float(LOOT_COL_X[0]) + LOOT_TXT_W + 4.0, by), Vector2(LOOT_BTN_W, LOOT_BTN_H), 15, claim.bind(eid, "replace"))
+		var ba := _button(row, T("run_btn_absorb"), Vector2(float(LOOT_COL_X[1]) + LOOT_TXT_W + 4.0, by), Vector2(LOOT_BTN_W, LOOT_BTN_H), 15, claim.bind(eid, "absorb"))
 		loot_buttons[eid] = {"replace": br, "absorb": ba}
 		loot_texts[eid] = {"replace": rt, "absorb": at}
-		y += step
-	# 판매
+		y += LOOT_ROW_STEP
+	# 판매 (보유자 5명이어도 y ≤ 640 → 버튼 아래 끝 ≤ 680)
 	var price: int = rr.sell_price(run, drop)
-	var sy: float = minf(y + 8.0, 530.0)
+	var sy: float = minf(y + 4.0, 640.0)
 	sell_button = _button(_content, T("tavern_btn_sell"), Vector2(40, sy), Vector2(120, 40), 19, sell_loot)
 	sell_price_label = _label(_content, T("tavern_sell_gain", {"n": price}), 20, GOLD, Vector2(172, sy + 8.0), 140)
 	_label(_content, T("tavern_sell_note"), 12, DIM_INK, Vector2(320, sy + 2.0), 420, 36)
 	# 오른쪽: 동료 후보는 전리품을 정한 뒤에 나온다
 	_cand_area_title()
 	_label(_content, T("tavern_loot_note"), 15, DIM_INK, Vector2(770, 140), 470, 44)
+
+
+## 전리품 미리보기 한 칸: 줄바꿈 없이(문구의 `\n` 만 줄 구분) 영역에 맞춰 자르고, 넘치면 …로 줄인다.
+func _loot_preview_label(row: Control, text: String, color: Color, x: float) -> Label:
+	var l: Label = _label(row, text, 11, color, Vector2(x, 4), LOOT_TXT_W, LOOT_ROW_H - 8.0)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l.add_theme_constant_override("line_separation", 1)
+	l.size = Vector2(LOOT_TXT_W, LOOT_ROW_H - 8.0)   # 줄바꿈을 끈 뒤 크기를 다시 고정(처음 만들 때 커진 폭이 남지 않게)
+	return l
 
 
 func sell_loot() -> bool:
@@ -1444,7 +1867,7 @@ func sell_loot() -> bool:
 		_set_message(str(r["errors"][0]["message"]))
 		return false
 	last_claim = r
-	_sfx("click")
+	_sfx("coin_sell")
 	_save()
 	show_reward()
 	return true
@@ -1455,7 +1878,7 @@ func reroll_loot() -> bool:
 	if not r["ok"]:
 		_set_message(str(r["errors"][0]["message"]))
 		return false
-	_sfx("click")
+	_sfx("reroll_shuffle")
 	_save()
 	show_reward()
 	return true
@@ -1477,27 +1900,27 @@ func claim(eid: String, mode: String) -> bool:
 
 
 func _build_pick() -> void:
-	var step_y: float = 150.0
-	_label(_content, T("run_train_title"), 20, Color("#f2f6ff"), Vector2(40, 100), 400)
+	var step_y: float = 160.0
+	_label(_content, T("run_train_title"), 20, Color("#f2f6ff"), Vector2(40, 104), 400, 30)
 	if not last_claim.is_empty():
 		var msg: String
 		if bool(last_claim.get("sold", false)):
 			msg = T("tavern_sold", {"n": int(last_claim["price"])})
-			_label(_content, msg, 14, GOLD, Vector2(40, 126), 700, 20)
+			_label(_content, msg, 14, GOLD, Vector2(40, 134), 700, 22)
 		elif bool(last_claim["snatched"]):
 			msg = "%s  (%s)" % [str(last_claim["text"]), T("run_snatch_detail")]
-			snatch_label = _label(_content, msg, 16, Color("#ff9a4a"), Vector2(40, 124), 700, 22)
+			snatch_label = _label(_content, msg, 16, Color("#ff9a4a"), Vector2(40, 134), 700, 22)
 		else:
 			var who: Dictionary = rr.unit_of(run, str(last_claim["recipient_id"]))
 			msg = T("run_claimed", {"n": "%s %s" % [_label_of("races", str(who["race_id"])), _label_of("classes", str(who["class_id"]))]})
-			_label(_content, msg, 14, DIM_INK, Vector2(40, 126), 700, 20)
+			_label(_content, msg, 14, DIM_INK, Vector2(40, 134), 700, 22)
 	var n: int = run["roster"].size()
-	var rstep: float = minf(80.0, 360.0 / float(maxi(n, 1)))
+	var rstep: float = minf(80.0, 470.0 / float(maxi(n, 1)))
 	var y2: float = step_y
 	var pts: int = rr.train_points(run)
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
-		var p2 := _panel(_content, Vector2(40, y2), Vector2(700, rstep - 4.0), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
+		var p2 := _panel(_content, Vector2(40, y2), Vector2(700, rstep - 4.0), PANEL_FILL, PANEL_BORDER)
 		_label(p2, "%s · %s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])), _label_of("personalities", str(u["personality_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(10, 4), 520)
 		var tp: Dictionary = rr.train_preview(u, pts)
 		var bt: Button
@@ -1517,21 +1940,21 @@ func _build_pick() -> void:
 		party_full_label = _label(_content, T("run_party_full"), 15, YELLOW, Vector2(770, 140), 470, 60)
 		return
 	var cands: Array = run["pending_candidates"]
-	_label(_content, T("run_cand_count", {"n": cands.size()}), 13, DIM_INK, Vector2(770, 128), 470, 18)
-	var cy: float = 150.0
+	_label(_content, T("run_cand_count", {"n": cands.size()}), 13, DIM_INK, Vector2(770, 130), 470, 18)
+	var cy: float = 154.0
 	var any_jackpot: bool = false
-	var cstep: float = minf(68.0, 330.0 / float(maxi(cands.size(), 1)))
+	var cstep: float = minf(68.0, 326.0 / float(maxi(cands.size(), 1)))
 	for c in cands:
 		var cid: String = str(c["entity_id"])
 		var jp: Dictionary = rr.jackpot_info(run, c)
 		jackpot_cards[cid] = jp
-		var border: Color = Color(0.5, 0.7, 1.0, 0.4)
+		var border: Color = PANEL_BORDER
 		var bw: int = 1
 		if bool(jp["jackpot"]):
 			border = GOLD
 			bw = 3
 			any_jackpot = true
-		var pc := _panel(_content, Vector2(770, cy), Vector2(470, cstep - 4.0), Color(0.07, 0.1, 0.18, 0.9), border, bw)
+		var pc := _panel(_content, Vector2(770, cy), Vector2(470, cstep - 4.0), PANEL_FILL, border, bw)
 		_cand_mini_small(pc, c, cstep - 4.0)
 		if bool(jp["jackpot"]):
 			_add_pulse(pc, cid, Vector2(470, cstep - 4.0))
@@ -1545,7 +1968,9 @@ func _build_pick() -> void:
 	# 후보 한 벌(목록)당 한 번만: 첫 표시(판매/교체/흡수 직후)와 리롤 모두 이 경로
 	var key: String = ",".join(cands.map(func(c): return str(c["entity_id"]) + str(c["race_id"]) + str(c["class_id"]) + str(c["gear"]["weapon_id"])))
 	if any_jackpot and key != _jackpot_sfx_key:
-		_sfx("chain")
+		_sfx("jackpot_chime")
+		for jcid in jackpot_pulses.keys():
+			_punch_node(jackpot_pulses[jcid]["glow"].get_parent())
 	_jackpot_sfx_key = key if any_jackpot else ""
 	var ry: float = 490.0
 	recruit_reroll_button = _button(_content, T("tavern_btn_reroll"), Vector2(770, ry), Vector2(110, 38), 17, reroll_candidates)
@@ -1557,6 +1982,17 @@ func _build_pick() -> void:
 
 
 ## 잭팟 카드 위에 금색 테두리 오버레이를 얹고 알파만 천천히 오르내린다(Tween · CPU · 셰이더/흔들림 없음).
+## 카드(Control) 짧은 펀치 스케일 1.0→1.08→1.0(0.12초). 위치·판정과 무관.
+func _punch_node(c: Control) -> void:
+	if c == null or not is_instance_valid(c):
+		return
+	c.pivot_offset = c.size * 0.5
+	var tw: Tween = c.create_tween()
+	tw.tween_property(c, "scale", Vector2(UnitView.PUNCH_SCALE, UnitView.PUNCH_SCALE), 0.05)
+	tw.tween_property(c, "scale", Vector2.ONE, 0.07)
+	tw.tween_callback(func(): c.scale = Vector2.ONE)
+
+
 func _add_pulse(card: Control, cid: String, sz: Vector2) -> void:
 	var glow := _panel(card, Vector2.ZERO, sz, Color(1, 0.82, 0.3, 0.0), GOLD, 3)
 	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1576,7 +2012,7 @@ func reroll_candidates() -> bool:
 		_set_message(str(r["errors"][0]["message"]))
 		return false
 	last_claim = {} if last_claim.is_empty() else last_claim
-	_sfx("click")
+	_sfx("reroll_shuffle")
 	message = ""
 	_save()
 	show_reward()   # 잭팟 효과음·펄스는 후보를 그리는 _build_pick 이 한 번만 처리한다
@@ -1656,7 +2092,7 @@ func show_settle() -> void:
 	_clear_content()
 	_topbar("SETTLE")
 	var out: String = str(run["outcome"])
-	var panel := _panel(_content, Vector2(300, 90), Vector2(680, 500), Color(0.06, 0.09, 0.17, 0.95), GOLD, 2)
+	var panel := _panel(_content, Vector2(300, 90), Vector2(680, 500), PANEL_FILL, GOLD, 2)
 	_label(panel, T("run_settle_title"), 20, DIM_INK, Vector2(30, 22), 620)
 	var head := _label(panel, str(ui["result_" + out]) if ui.has("result_" + out) else out, 40, GOLD, Vector2(30, 60), 620, 60)
 	settle_lines.append(head)
