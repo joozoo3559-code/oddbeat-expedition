@@ -312,7 +312,7 @@ func _refresh_prep() -> void:
 	_update_weapon_row()
 	_update_threat()
 	_update_buttons()
-	_banner.text = "대원을 눌러 선택 → 다른 칸을 누르면 이동·맞교환. 초록 화살표=연쇄 이어짐 · 빨간 ✕=서로 방해 · ⚠=줄 불리."
+	_banner.text = "대원을 눌러 선택 → 다른 칸을 누르면 이동·맞교환. 초록 화살표=연쇄 이어짐 · 빨간 X=서로 방해 · ⚠=줄 불리."
 
 
 func _spawn_enemies_preview() -> void:
@@ -322,6 +322,9 @@ func _spawn_enemies_preview() -> void:
 			enc = e
 	if enc.is_empty():
 		return
+	var thr_hp: Dictionary = {}
+	for te in preview.get("threat", {}).get("enemies", []):
+		thr_hp[str(te["slot_id"])] = int(te["hp"])
 	for i in range(enc["enemies"].size()):
 		var en: Dictionary = enc["enemies"][i]
 		var def: Dictionary = {}
@@ -330,9 +333,7 @@ func _spawn_enemies_preview() -> void:
 				def = x
 		var uid := "pe_%d" % i
 		var v := _make_enemy_view(uid, str(en["slot_id"]), str(en["enemy_id"]), str(def.get("label", "")))
-		var hp: int = int(en.get("hp_override", 0))
-		if hp <= 0:
-			hp = int(def.get("hp", 1))
+		var hp: int = int(thr_hp.get(str(en["slot_id"]), 1))   # 전투와 같은 배율 적용값(threat)
 		v.refresh({"hp": hp, "max_hp": hp, "shield": 0})
 
 
@@ -500,12 +501,24 @@ func _update_weapon_row() -> void:
 
 func _update_threat() -> void:
 	var t: Dictionary = preview.get("threat", {})
-	var enc_label: String = encounter_id
-	_threat.text = "상대: %s · 파티 %d명\n점수 %d · 연결 %d · 방해 %d · 줄 불리 %d" % [
-		enc_label, int(preview["n"]), int(preview["score"]), int(preview["green_directed"]), int(preview["red_count"]),
-		preview["yellow_slots"].size()]
-	if not t.is_empty():
-		_threat.text += "\n" + str(t.get("text", ""))
+	_threat.text = ""
+	if t.is_empty():
+		return
+	var hps: Array = []
+	var basics: Array = []
+	var specials: Array = []
+	for te in t["enemies"]:
+		hps.append(str(te["hp"]))
+		basics.append(str(te["basic_shown"]))
+		specials.append(str(te["special_shown"]))
+	_threat.text = "적 HP ×%d%% · 피해 ×%d%%\n총 HP %d (%s)\n기본 %s · 특수 %s" % [
+		_pct(int(t["enemy_hp_pct"]), int(t["region_hp_pct"])), _pct(int(t["enemy_damage_pct"]), int(t["region_damage_pct"])),
+		int(t["total_hp"]), "·".join(hps), "·".join(basics), "·".join(specials)]
+
+
+## 파티 배율 × 지역 배율(표시용 곱, 정수 내림).
+func _pct(a: int, b: int) -> int:
+	return a * b / 100
 
 
 func _update_buttons() -> void:
