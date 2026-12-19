@@ -181,6 +181,10 @@ static func _validate_tavern(d: Dictionary, errs: Array) -> void:
 		var w: String = _str(sw, c, "tavern.standard_weapons", "", errs)
 		if w != "" and not (w in EXPECTED_WEAPONS):
 			errs.append(_e("DATA_BAD_ENUM", "tavern.standard_weapons." + c, "", "알 수 없는 장비 '%s'" % w))
+	var sr: Dictionary = _obj(tv, "standard_rows", "tavern", "", errs)
+	for c2 in EXPECTED_CLASSES:
+		_enum(sr, c2, ["F", "B"], "tavern.standard_rows", "", errs)
+	_int(tv, "beginner_passes", "tavern", "", errs, 0, 5)
 
 
 ## PR4a: meta.node_tree — 노드 11개(기존 6 + 신규 5), 3갈래, 선행 참조 무결성, 기존 6종은 meta.upgrades 와 같은 랭크·비용.

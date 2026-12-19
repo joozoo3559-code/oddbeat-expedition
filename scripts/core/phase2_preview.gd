@@ -279,6 +279,100 @@ func _search(i: int, n: int, ids: Array, by_id: Dictionary, meta: Dictionary, ve
 		used[s] = false
 
 
+# ───────────────────────── 80점 초보자 도우미 (PR4a) ─────────────────────────
+
+## 자동 추천 배치(원정 모드 `자동 추천 배치` 버튼)의 기본 휴리스틱. 전수 탐색을 하지 않는다.
+##   1) 직업 정석 줄(tavern.standard_rows: 전사·정찰자 앞줄 / 마법사·힐러 뒷줄)로 낮은 칸부터 채운다. 넘치면 반대 줄로.
+##   2) 빨간 상극 간선(빨간 X)과 줄 불리(노란 경고)만 줄이도록 두 칸씩 맞바꿔 본다(최대 beginner_passes 번 훑기, 개선될 때만 채택).
+## 소시오패스 고립·다혈질 앞열 폭주·방패 미끼·연쇄 순서 최적화 같은 고급 판단은 하지 않는다 → 직접 배치가 더 높은 점수를 낼 수 있다.
+## 결정론(입력 순서·난수 없음). 반환 형식은 auto_place 와 같다: {ok, placement, vector, score, red, green_directed, yellow, evaluated}
+func auto_place_beginner(roster: Array, meta: Dictionary = {}, _encounter_id: String = "") -> Dictionary:
+	var ids: Array = []
+	var by_id: Dictionary = {}
+	for r in roster:
+		ids.append(str(r["entity_id"]))
+		by_id[str(r["entity_id"])] = r
+	ids.sort()
+	var n: int = ids.size()
+	if n < 1 or n > _slot_ids.size():
+		return {"ok": false, "errors": [{"code": "PREPARE_BAD_SLOTS", "path": "roster", "id": "", "message": "출전 인원은 1..6"}]}
+	var std_rows: Dictionary = data["tavern"]["standard_rows"]
+	# 줄별 슬롯: index 순(앞1·앞2·앞3 / 뒤1·뒤2·뒤3). 전수 배치와 같은 낮은 칸부터 채워 결과가 예측 가능하다.
+	var rows_of: Dictionary = {"F": [], "B": []}
+	for sid in _slot_ids:
+		rows_of[String(sid).substr(0, 1)].append(sid)
+	var want: Dictionary = {"F": [], "B": []}
+	for id in ids:
+		want[str(std_rows.get(str(by_id[id]["class_id"]), "F"))].append(id)
+	# 넘치는 인원은 반대 줄로
+	var cap_f: int = rows_of["F"].size()
+	var cap_b: int = rows_of["B"].size()
+	while want["F"].size() > cap_f:
+		want["B"].append(want["F"].pop_back())
+	while want["B"].size() > cap_b:
+		want["F"].append(want["B"].pop_back())
+	var slot_of_id: Dictionary = {}
+	for kind in ["F", "B"]:
+		for i in range(want[kind].size()):
+			slot_of_id[want[kind][i]] = rows_of[kind][i]
+	var evaluated: int = 0
+	var cur: Dictionary = _beginner_eval(ids, by_id, slot_of_id, meta)
+	evaluated += 1
+	var passes: int = int(data["tavern"]["beginner_passes"])
+	for _p in range(passes):
+		var improved: bool = false
+		for i in range(_slot_ids.size()):
+			for j in range(i + 1, _slot_ids.size()):
+				var trial: Dictionary = _swap_slots(slot_of_id, _slot_ids[i], _slot_ids[j])
+				if trial.is_empty():
+					continue
+				var ev: Dictionary = _beginner_eval(ids, by_id, trial, meta)
+				evaluated += 1
+				if int(ev["bad"]) < int(cur["bad"]):
+					cur = ev
+					slot_of_id = trial
+					improved = true
+		if not improved:
+			break
+	var placement: Dictionary = {}
+	var vec: Array = []
+	for id in ids:
+		placement[slot_of_id[id]] = id
+		vec.append(int(syn.slot_defs[slot_of_id[id]]["index"]))
+	var sc: Dictionary = cur["sc"]
+	return {"ok": true, "placement": placement, "vector": vec, "score": sc["score"], "red": sc["red"],
+		"green_directed": sc["green_directed"], "yellow": sc["yellow"], "evaluated": evaluated}
+
+
+## 두 칸의 내용을 맞바꾼(또는 빈 칸으로 옮긴) 새 배치. 둘 다 비었으면 {}.
+func _swap_slots(slot_of_id: Dictionary, a: String, b: String) -> Dictionary:
+	var ida: String = ""
+	var idb: String = ""
+	for id in slot_of_id.keys():
+		if slot_of_id[id] == a:
+			ida = id
+		elif slot_of_id[id] == b:
+			idb = id
+	if ida == "" and idb == "":
+		return {}
+	var out: Dictionary = slot_of_id.duplicate()
+	if ida != "":
+		out[ida] = b
+	if idb != "":
+		out[idb] = a
+	return out
+
+
+## 초보자 도우미가 보는 값: 빨간 간선 ×2 + 노란 경고 수(작을수록 좋음). 점수는 보고용.
+func _beginner_eval(ids: Array, by_id: Dictionary, slot_of_id: Dictionary, meta: Dictionary) -> Dictionary:
+	var vec: Array = []
+	for id in ids:
+		vec.append(int(syn.slot_defs[slot_of_id[id]]["index"]))
+	var party: Dictionary = syn.compute_party(normalize_fast(ids, by_id, vec), meta)
+	var sc: Dictionary = score_party(party)
+	return {"bad": int(sc["red"]) * 2 + int(sc["yellow"]), "sc": sc}
+
+
 ## 순열 탐색용: 검증 없이 정규화(roster 는 이미 검증됐다고 가정).
 func normalize_fast(ids: Array, by_id: Dictionary, vec: Array) -> Array:
 	var out: Array = []

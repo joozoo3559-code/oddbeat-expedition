@@ -1600,7 +1600,9 @@
     "sell_base": 2,
     "sell_grade_bonus": 1,
     "sell_option_bonus": 1,
-    "standard_weapons": {"W": "sword", "M": "staff", "R": "bow", "H": "staff"}
+    "standard_weapons": {"W": "sword", "M": "staff", "R": "bow", "H": "staff"},
+    "standard_rows": {"W": "F", "R": "F", "M": "B", "H": "B"},
+    "beginner_passes": 2
   },
   "rng": {
     "algorithm": "xorshift32",
