@@ -1000,6 +1000,16 @@ func _t_ui() -> void:
 	for pid in pers.keys():
 		check(syn.is_active_personality(str(pid)), "UI: 샘플에 비활성 성향 없음 (%s)" % pid)
 	check(b.views.size() >= 6 + 1, "UI: 아군 6 + 적 타일 생성 (%d)" % b.views.size())
+	check(b._banner.text.find("✕") < 0 and b._banner.text.find("빨간 X") >= 0, "UI: 안내 문구에 폰트 없는 ✕ 없음, `빨간 X` 사용")
+	var thr: Dictionary = b.preview["threat"]
+	check(b._threat.text.find("총 HP %d" % int(thr["total_hp"])) >= 0 and b._threat.text.find("적 HP ×") >= 0 and b._threat.text.find("기본") >= 0, "UI: 위협 표시(배율·총 HP·기본/특수) 보임: %s" % b._threat.text.replace("\n", " / "))
+	var rr = Runner.new(d)
+	rr.setup(party_from(b.roster, b.slots), b.encounter_id, 0, 1, {})
+	var tile_ok := true
+	for i in range(rr.enemies.size()):
+		var tv = b.views.get("pe_%d" % i)
+		tile_ok = tile_ok and tv != null and tv._hp_bar.max_value == float(rr.enemies[i]["max_hp"])
+	check(tile_ok and rr.enemies.size() > 0, "UI: 미리보기 적 타일 HP = 전투 배율 적용값")
 	var greens: int = _kinds(b, "green")
 	var reds: int = _kinds(b, "red")
 	check(reds == b.preview["red_count"], "UI: 빨간 간선 수 = 미리보기 red_count (%d)" % reds)
