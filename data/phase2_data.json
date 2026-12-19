@@ -108,6 +108,13 @@
           "period_add": 0,
           "shield_removes_negative": false
         }
+      ],
+      "weapon_row_bonus": [
+        {
+          "row": "B",
+          "weapon_id": "staff",
+          "skill_atk_pct_add": 20
+        }
       ]
     },
     {
@@ -635,7 +642,39 @@
     "run_detail_hint": "대원을 눌러 자세히 봐요.",
     "run_claimed": "{n}에게 전리품을 줬어요.",
     "run_snatch_detail": "욕심쟁이 장비 경험 +1",
-    "run_result_hint": "전투가 끝났어요."
+    "run_result_hint": "전투가 끝났어요.",
+    "tavern_title": "여관 상점",
+    "tavern_coins": "보유 동전 {n}",
+    "tavern_win_coins": "이번 승리 보상 +동전 {n}",
+    "tavern_btn_sell": "판매",
+    "tavern_sell_gain": "+동전 {n}",
+    "tavern_sell_note": "판매는 욕심쟁이에게 뺏기지 않고 동전으로 받아요.",
+    "tavern_sold": "전리품을 팔아 동전 {n}을 받았어요.",
+    "tavern_btn_reroll": "리롤",
+    "tavern_cost": "-동전 {n}",
+    "tavern_free": "무료",
+    "tavern_train_cost": "0원",
+    "tavern_need_coins": "동전이 모자라요 ({n} 필요)",
+    "tavern_reroll_hint": "리롤하면 후보가 새로 뽑혀요. 이미 본 후보는 사라져요.",
+    "tavern_jackpot": "잭팟!",
+    "tavern_jackpot_hint": "{s}에 두면 새 배지와 초록 화살표가 생겨요.",
+    "tavern_solo_jackpot": "솔로 잭팟",
+    "tavern_loot_note": "전리품은 한 명에게 주거나 팔 수 있어요.",
+    "node_branch_party": "파티 길",
+    "node_branch_solo": "솔로 길",
+    "node_branch_tavern": "여관 길",
+    "node_locked": "먼저 {n} 해금",
+    "node_done": "해금 완료",
+    "meta_label_unlock_party5": "최대 인원 5명",
+    "meta_desc_unlock_party5": "파티 최대 인원이 {a}명 → {b}명이 돼요.",
+    "meta_label_solo_train_boost": "혼자 단련 강화",
+    "meta_desc_solo_train_boost": "혼자 단련하면 기량이 +{n} 더 올라요.",
+    "meta_label_tavern_start_coin": "시작 동전",
+    "meta_desc_tavern_start_coin": "원정을 시작할 때 동전 +{n}.",
+    "meta_label_tavern_sell_bonus": "판매가 상승",
+    "meta_desc_tavern_sell_bonus": "전리품 판매가 +{n}.",
+    "meta_label_tavern_reroll_discount": "리롤 할인",
+    "meta_desc_tavern_reroll_discount": "전투마다 첫 리롤이 무료예요."
   },
   "tags": [
     {
@@ -1531,7 +1570,37 @@
         "loot_reroll_per_run": 0,
         "starter_choice": true
       }
-    ]
+    ],
+    "node_tree": {
+      "branches": [
+        {"id": "party", "col": 0},
+        {"id": "solo", "col": 1},
+        {"id": "tavern", "col": 2}
+      ],
+      "nodes": [
+        {"id": "meta_hp", "branch": "party", "tier": 1, "row": 0, "col": 0, "requires": [], "max_rank": 5, "costs": [8, 14, 22, 32, 44], "effect": {}},
+        {"id": "unlock_recruit4", "branch": "party", "tier": 2, "row": 1, "col": 0, "requires": ["meta_hp"], "max_rank": 1, "costs": [12], "effect": {}},
+        {"id": "unlock_party5", "branch": "party", "tier": 3, "row": 2, "col": 0, "requires": ["unlock_recruit4"], "max_rank": 1, "costs": [30], "effect": {"party_cap_add": 1}},
+        {"id": "meta_atk", "branch": "solo", "tier": 1, "row": 0, "col": 1, "requires": [], "max_rank": 5, "costs": [8, 14, 22, 32, 44], "effect": {}},
+        {"id": "unlock_start4", "branch": "solo", "tier": 2, "row": 1, "col": 1, "requires": ["meta_atk"], "max_rank": 1, "costs": [10], "effect": {}},
+        {"id": "solo_train_boost", "branch": "solo", "tier": 3, "row": 2, "col": 1, "requires": ["unlock_start4"], "max_rank": 1, "costs": [18], "effect": {"train_extra": 1}},
+        {"id": "unlock_starter", "branch": "solo", "tier": 3, "row": 3, "col": 1, "requires": ["unlock_start4"], "max_rank": 1, "costs": [20], "effect": {}},
+        {"id": "tavern_start_coin", "branch": "tavern", "tier": 1, "row": 0, "col": 2, "requires": [], "max_rank": 1, "costs": [8], "effect": {"start_coins_add": 2}},
+        {"id": "tavern_sell_bonus", "branch": "tavern", "tier": 2, "row": 1, "col": 2, "requires": ["tavern_start_coin"], "max_rank": 1, "costs": [14], "effect": {"sell_add": 1}},
+        {"id": "tavern_reroll_discount", "branch": "tavern", "tier": 3, "row": 2, "col": 2, "requires": ["tavern_sell_bonus"], "max_rank": 1, "costs": [20], "effect": {"free_rerolls_per_reward": 1}},
+        {"id": "unlock_loot_reroll", "branch": "tavern", "tier": 3, "row": 3, "col": 2, "requires": ["tavern_sell_bonus"], "max_rank": 1, "costs": [16], "effect": {}}
+      ]
+    }
+  },
+  "tavern": {
+    "start_coins": 0,
+    "win_coins": 3,
+    "recruit_cost": 3,
+    "reroll_cost": 1,
+    "sell_base": 2,
+    "sell_grade_bonus": 1,
+    "sell_option_bonus": 1,
+    "standard_weapons": {"W": "sword", "M": "staff", "R": "bow", "H": "staff"}
   },
   "rng": {
     "algorithm": "xorshift32",
