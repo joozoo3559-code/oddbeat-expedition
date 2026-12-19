@@ -1,11 +1,11 @@
 extends Control
-## 《엇박자 원정대》 Phase 1 — 전투 보드 UI (적 보드 + 2×3 아군 보드)
+## 《엇박자 원정대》 Phase 1 — 가로(좌↔우) 전투 보드 UI (왼쪽 아군 2열×3행 · 오른쪽 적 2열×3행)
 ##
 ## · engine.combat_engine.gd 만 규칙을 판정한다. 이 스크립트는 engine.events[] 를 소비해
 ##   캐릭터 타일 갱신 · Line2D 연쇄 빔 · 떠오르는 피해/보호막 라벨 · 최근 사건 로그를 그린다.
 ## · 배속 1×/2×/4× 는 UI가 틱을 소비하는 속도만 바꾼다(논리 결과 동일, PHASE1-SPEC U10).
 ## · ① 정석 무기 기본 장착: 대원은 정석 무기(전사=검 / 마법사=지팡이 / 정찰자=활)로 시작하고,
-##   왼쪽 패널에서 무기를 바꿔 끼우면 변칙 스킬이 열린다(전투 다시 시작).
+##   준비 단계에서 대원을 눌러 뜨는 하단 정보 바에서 무기를 바꿔 끼우면 변칙 스킬이 열린다(전투 다시 시작).
 
 const CombatEngine = preload("res://scripts/core/combat_engine.gd")
 const DataLoader = preload("res://scripts/core/data_loader.gd")
@@ -25,8 +25,19 @@ const SOLO_COLORS := {
 	"frenzy": Color("#ff6b9a"),
 	"crowded": Color("#9aa7bd")
 }
-const ENEMY_CELL_ORDER := ["B1", "B2", "B3", "F1", "F2", "F3"]
-const ALLY_CELL_ORDER := ["F1", "F2", "F3", "B1", "B2", "B3"]
+## 가로(좌↔우) 전장 — 2열×3행 GridContainer 에 위→아래, 왼쪽→오른쪽 순서로 넣는다.
+## 아군: 왼쪽 열 = 뒷줄(뒤1~3), 오른쪽 열 = 앞줄(앞1~3). 적: 왼쪽 열 = 앞줄(적 앞1~3), 오른쪽 열 = 뒷줄.
+## core 의 슬롯 의미(F1~F3 앞줄, B1~B3 뒷줄)와 상하좌우 인접 규칙은 그대로이고 화면 배치만 바뀐다.
+const ALLY_CELL_ORDER := ["B1", "F1", "B2", "F2", "B3", "F3"]
+const ENEMY_CELL_ORDER := ["F1", "B1", "F2", "B2", "F3", "B3"]
+const BG_PATH := "res://assets/bg/frost_pass_bg.png"
+const ALLY_HINT := "위·아래·양옆으로 붙어야 연쇄! (대각선 X)"
+const TOP_BAR_H := 48.0
+const FIELD_TOP := 70.0
+const INFO_BAR_TOP := 556.0
+const START_TOP := 638.0
+const GRID_H_SEP := 8
+const GRID_V_SEP := 4
 const WEAPON_ORDER := ["S", "B", "T"]
 
 var _data: Dictionary = {}
@@ -50,6 +61,16 @@ var _restart_button: Button
 var _start_button: Button             # ⚔ 전투 시작 (준비 단계에서만)
 var _ally_title: Label
 var _stash_label: Label
+var _bg_rect: TextureRect              # 가장 뒤(자식 0번)에 깔리는 서리 고개 배경
+var _rules_panel: PanelContainer       # [규칙] 오버레이 패널 (기본 닫힘)
+var _log_panel: PanelContainer         # [로그] 오버레이 패널 (기본 닫힘)
+var _rules_button: Button
+var _log_button: Button
+var _new_run_button: Button
+var _log_auto_opened: bool = false
+var _info_bar: PanelContainer          # 대원을 눌러 선택했을 때만 뜨는 하단 정보/무기 바
+var _info_label: Label
+var _enemy_cells: Dictionary = {}      # "F1" -> 적 UnitView 또는 빈 발판
 
 # --- 원정 루프 (준비 → 전투 → 보상) : 규칙은 expedition.gd / combat_engine.gd, 여기는 그리기·입력만 ---
 var _exp: Expedition = null
@@ -75,7 +96,7 @@ var _log_label: Label
 var _result_label: Label
 var _next_button: Button
 var _speed_buttons: Dictionary = {}
-var _weapon_rows: VBoxContainer
+var _weapon_rows: VBoxContainer       # 정보 바 안: 선택한 대원의 무기 교체 줄
 var _status_label: Label
 var _rules_label: Label
 
@@ -116,53 +137,235 @@ func _init_demo_loadout() -> void:
 # 화면 구성
 # ============================================================
 
+func _full_rect(c: Control) -> void:
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color("#121624")
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	# ---- 1) 가장 뒤: 서리 고개 배경 + 어두운 톤 + 약한 비네트 ----
+	_bg_rect = TextureRect.new()
+	_bg_rect.name = "Background"
+	_bg_rect.texture = UnitView.load_sprite(BG_PATH)
+	_bg_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bg_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_full_rect(_bg_rect)
+	add_child(_bg_rect)
 
-	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
-	margin.add_theme_constant_override("margin_top", 10)
-	margin.add_theme_constant_override("margin_bottom", 10)
-	add_child(margin)
+	var dim := ColorRect.new()
+	dim.name = "BackgroundDim"
+	dim.color = Color(0.04, 0.06, 0.12, 0.38) if _bg_rect.texture != null else Color("#121624")
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_full_rect(dim)
+	add_child(dim)
 
-	var main := VBoxContainer.new()
-	main.add_theme_constant_override("separation", 6)
-	margin.add_child(main)
+	var vg_grad := Gradient.new()
+	vg_grad.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	vg_grad.colors = PackedColorArray([Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.55)])
+	var vg_tex := GradientTexture2D.new()
+	vg_tex.gradient = vg_grad
+	vg_tex.fill = GradientTexture2D.FILL_RADIAL
+	vg_tex.fill_from = Vector2(0.5, 0.5)
+	vg_tex.fill_to = Vector2(1.0, 0.5)
+	vg_tex.width = 256
+	vg_tex.height = 144
+	var vignette := TextureRect.new()
+	vignette.name = "Vignette"
+	vignette.texture = vg_tex
+	vignette.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	vignette.stretch_mode = TextureRect.STRETCH_SCALE
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_full_rect(vignette)
+	add_child(vignette)
 
-	# ---- 상단 바 ----
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 12)
-	main.add_child(top)
+	# ---- 2) 가로 전장: 왼쪽 = 아군(2열×3행), 오른쪽 = 적(2열×3행) ----
+	var field := HBoxContainer.new()
+	field.name = "Field"
+	field.anchor_right = 1.0
+	field.offset_left = 44.0
+	field.offset_right = -44.0
+	field.offset_top = FIELD_TOP
+	field.offset_bottom = FIELD_TOP + 482.0
+	field.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(field)
 
-	var title := Label.new()
-	title.text = "⚔ 엇박자 원정대"
-	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", Color("#f2f6ff"))
-	top.add_child(title)
+	var ally_box := VBoxContainer.new()
+	ally_box.add_theme_constant_override("separation", 2)
+	ally_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	field.add_child(ally_box)
+	ally_box.add_child(_make_column_header(["뒷줄", "앞줄"], Color("#a1f0c9")))
+	_ally_grid = GridContainer.new()
+	_ally_grid.columns = 2
+	_ally_grid.add_theme_constant_override("h_separation", GRID_H_SEP)
+	_ally_grid.add_theme_constant_override("v_separation", GRID_V_SEP)
+	ally_box.add_child(_ally_grid)
 
-	_stage_label = Label.new()
-	_stage_label.add_theme_font_size_override("font_size", 15)
-	_stage_label.add_theme_color_override("font_color", Color("#9fb3d9"))
+	# 가운데 빈 공간: 전투 이름 + 연결 안내 한 줄 (연쇄 빔이 지나가는 곳이라 위쪽에만)
+	var mid_gap := VBoxContainer.new()
+	mid_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	field.add_child(mid_gap)
+	_enemy_title = _make_label("적", 14, Color("#ffd2c6"))
+	_enemy_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_enemy_title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_enemy_title.add_theme_constant_override("outline_size", 5)
+	mid_gap.add_child(_enemy_title)
+	_ally_title = _make_label(ALLY_HINT, 12, Color("#a1f0c9"))
+	_ally_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ally_title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_ally_title.add_theme_constant_override("outline_size", 4)
+	mid_gap.add_child(_ally_title)
+
+	var enemy_box := VBoxContainer.new()
+	enemy_box.add_theme_constant_override("separation", 2)
+	enemy_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	field.add_child(enemy_box)
+	enemy_box.add_child(_make_column_header(["앞줄", "뒷줄"], Color("#ffb3a1")))
+	_enemy_grid = GridContainer.new()
+	_enemy_grid.columns = 2
+	_enemy_grid.add_theme_constant_override("h_separation", GRID_H_SEP)
+	_enemy_grid.add_theme_constant_override("v_separation", GRID_V_SEP)
+	enemy_box.add_child(_enemy_grid)
+
+	# ---- 3) 선택 안내·서리 안내 한 줄 (상단 바 바로 아래) ----
+	_banner_label = _make_label("", 12, Color("#cfe0ff"))
+	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_banner_label.clip_text = true
+	_banner_label.anchor_right = 1.0
+	_banner_label.offset_top = 50.0
+	_banner_label.offset_bottom = 70.0
+	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var banner_sb := StyleBoxFlat.new()
+	banner_sb.bg_color = Color(0.03, 0.05, 0.10, 0.5)
+	banner_sb.content_margin_left = 10.0
+	banner_sb.content_margin_right = 10.0
+	_banner_label.add_theme_stylebox_override("normal", banner_sb)
+	add_child(_banner_label)
+
+	# ---- 4) 하단: 대원 정보/무기 바(선택했을 때만) · 전투 시작 · 작은 안내 ----
+	_info_bar = PanelContainer.new()
+	_info_bar.name = "InfoBar"
+	_info_bar.anchor_left = 0.5
+	_info_bar.anchor_right = 0.5
+	_info_bar.offset_left = -450.0
+	_info_bar.offset_right = 450.0
+	_info_bar.offset_top = INFO_BAR_TOP
+	_info_bar.offset_bottom = INFO_BAR_TOP + 76.0
+	var info_sb := StyleBoxFlat.new()
+	info_sb.bg_color = Color(0.05, 0.07, 0.14, 0.88)
+	info_sb.border_color = Color("#ffd166")
+	info_sb.set_border_width_all(1)
+	info_sb.set_corner_radius_all(10)
+	info_sb.set_content_margin_all(8)
+	_info_bar.add_theme_stylebox_override("panel", info_sb)
+	_info_bar.visible = false
+	add_child(_info_bar)
+	var info_box := VBoxContainer.new()
+	info_box.add_theme_constant_override("separation", 4)
+	_info_bar.add_child(info_box)
+	_info_label = _make_label("", 13, Color("#f2f6ff"))
+	_info_label.clip_text = true
+	info_box.add_child(_info_label)
+	var info_row := HBoxContainer.new()
+	info_row.add_theme_constant_override("separation", 10)
+	info_box.add_child(info_row)
+	_weapon_rows = VBoxContainer.new()
+	_weapon_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_row.add_child(_weapon_rows)
+	_stash_label = _make_label("", 11, Color("#ffb347"))
+	_stash_label.custom_minimum_size = Vector2(250, 0)
+	_stash_label.clip_text = true
+	_stash_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	info_row.add_child(_stash_label)
+
+	_start_button = Button.new()
+	_start_button.name = "StartButton"
+	_start_button.text = str(_data.get("labels", {}).get("expedition", {}).get("start_button", "⚔ 전투 시작"))
+	_start_button.anchor_left = 0.5
+	_start_button.anchor_right = 0.5
+	_start_button.offset_left = -170.0
+	_start_button.offset_right = 170.0
+	_start_button.offset_top = START_TOP
+	_start_button.offset_bottom = START_TOP + 56.0
+	_start_button.custom_minimum_size = Vector2(340, 56)
+	_start_button.add_theme_font_size_override("font_size", 22)
+	_style_primary_button(_start_button)
+	_start_button.visible = false
+	_start_button.pressed.connect(_on_start_pressed)
+	add_child(_start_button)
+
+	_status_label = _make_label("키보드: 1 / 2 / 4 배속 · Space 일시정지 · R 다시 시작 · N 다음 전투", 10, Color("#a9b6d3"))
+	_status_label.offset_left = 12.0
+	_status_label.offset_top = 700.0
+	_status_label.offset_right = 760.0
+	_status_label.offset_bottom = 718.0
+	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_status_label.add_theme_constant_override("outline_size", 3)
+	add_child(_status_label)
+
+	# ---- 5) 상단 슬림 바 ----
+	_build_top_bar()
+
+	# ---- 6) 연출 레이어 (Line2D 빔 + 떠오르는 라벨) — 패널보다 아래 ----
+	_preview_layer = Control.new()
+	_full_rect(_preview_layer)
+	_preview_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_preview_layer.z_index = 40
+	add_child(_preview_layer)
+
+	_beam_layer = Control.new()
+	_full_rect(_beam_layer)
+	_beam_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_beam_layer.z_index = 50
+	add_child(_beam_layer)
+
+	# ---- 7) 접이식 오버레이 패널 (기본 닫힘) ----
+	_build_rules_panel()
+	_build_log_panel()
+
+	_set_speed_visual(1.0)
+
+
+func _build_top_bar() -> void:
+	var top := PanelContainer.new()
+	top.name = "TopBar"
+	top.anchor_right = 1.0
+	top.offset_bottom = TOP_BAR_H
+	top.custom_minimum_size = Vector2(0, TOP_BAR_H)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.06, 0.12, 0.88)
+	sb.border_color = Color(0.25, 0.32, 0.50, 0.7)
+	sb.border_width_bottom = 1
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 5.0
+	sb.content_margin_bottom = 5.0
+	top.add_theme_stylebox_override("panel", sb)
+	add_child(top)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	top.add_child(row)
+
+	var title := _make_label("⚔ 엇박자 원정대", 20, Color("#f2f6ff"))
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(title)
+
+	_stage_label = _make_label("", 14, Color("#b8c8e8"))
 	_stage_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	top.add_child(_stage_label)
+	row.add_child(_stage_label)
 
-	_timer_label = Label.new()
+	_timer_label = _make_label("0.0초", 18, Color("#ffd166"))
 	_timer_label.text = "0.0초"
-	_timer_label.custom_minimum_size = Vector2(84, 0)
-	_timer_label.add_theme_font_size_override("font_size", 20)
-	_timer_label.add_theme_color_override("font_color", Color("#ffd166"))
+	_timer_label.custom_minimum_size = Vector2(76, 0)
 	_timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	top.add_child(_timer_label)
+	row.add_child(_timer_label)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(spacer)
+	row.add_child(spacer)
 
 	var group := ButtonGroup.new()
 	for entry in [["1×", 1.0], ["2×", 2.0], ["4×", 4.0]]:
@@ -170,34 +373,85 @@ func _build_ui() -> void:
 		sbtn.text = str(entry[0])
 		sbtn.toggle_mode = true
 		sbtn.button_group = group
-		sbtn.custom_minimum_size = Vector2(56, 34)
+		sbtn.custom_minimum_size = Vector2(52, 36)
 		sbtn.add_theme_font_size_override("font_size", 15)
 		sbtn.pressed.connect(_on_speed_button.bind(float(entry[1])))
-		top.add_child(sbtn)
+		row.add_child(sbtn)
 		_speed_buttons[float(entry[1])] = sbtn
 
-	_restart_button = Button.new()
-	_restart_button.text = "처음부터"
-	_restart_button.custom_minimum_size = Vector2(96, 34)
-	_restart_button.add_theme_font_size_override("font_size", 13)
-	_restart_button.pressed.connect(_on_restart_pressed)
-	top.add_child(_restart_button)
+	_rules_button = Button.new()
+	_rules_button.text = "규칙"
+	_rules_button.toggle_mode = true
+	_rules_button.custom_minimum_size = Vector2(70, 36)
+	_rules_button.add_theme_font_size_override("font_size", 14)
+	_rules_button.pressed.connect(_on_rules_button)
+	row.add_child(_rules_button)
 
-	# ---- 가운데 3열 ----
-	var middle := HBoxContainer.new()
-	middle.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	middle.add_theme_constant_override("separation", 10)
-	main.add_child(middle)
+	_log_button = Button.new()
+	_log_button.text = "로그"
+	_log_button.toggle_mode = true
+	_log_button.custom_minimum_size = Vector2(70, 36)
+	_log_button.add_theme_font_size_override("font_size", 14)
+	_log_button.pressed.connect(_on_log_button)
+	row.add_child(_log_button)
 
-	# 왼쪽 패널: 사건 표시 + 무기 바꾸기
-	var left_panel := _make_panel()
-	left_panel.custom_minimum_size = Vector2(252, 0)
-	middle.add_child(left_panel)
-	var left_box := VBoxContainer.new()
-	left_box.add_theme_constant_override("separation", 4)
-	left_panel.add_child(left_box)
+	_new_run_button = Button.new()
+	_new_run_button.text = "새 원정"
+	_new_run_button.custom_minimum_size = Vector2(92, 36)
+	_new_run_button.add_theme_font_size_override("font_size", 14)
+	_new_run_button.pressed.connect(_on_new_run_pressed)
+	row.add_child(_new_run_button)
 
-	left_box.add_child(_make_label("사건 표시", 15, Color("#f2f6ff")))
+
+## 반투명 어두운 오버레이 패널 하나를 만들고 (패널, 내용 VBox) 를 돌려준다. 기본은 닫힘.
+func _make_overlay_panel(panel_name: String, title_text: String, left: float, width: float, close_cb: Callable) -> Array:
+	var panel := PanelContainer.new()
+	panel.name = panel_name
+	panel.offset_left = left
+	panel.offset_top = 56.0
+	panel.offset_right = left + width
+	panel.offset_bottom = 640.0
+	panel.z_index = 60
+	panel.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.06, 0.12, 0.86)
+	sb.border_color = Color(0.35, 0.45, 0.68, 0.8)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(10)
+	panel.add_theme_stylebox_override("panel", sb)
+	add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	panel.add_child(box)
+	var head := HBoxContainer.new()
+	box.add_child(head)
+	var t := _make_label(title_text, 16, Color("#f2f6ff"))
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(t)
+	var close_btn := Button.new()
+	close_btn.text = "닫기"
+	close_btn.custom_minimum_size = Vector2(64, 30)
+	close_btn.add_theme_font_size_override("font_size", 13)
+	close_btn.pressed.connect(close_cb)
+	head.add_child(close_btn)
+	return [panel, box]
+
+
+func _build_rules_panel() -> void:
+	var made: Array = _make_overlay_panel("RulesPanel", "규칙", 12.0, 420.0, _on_rules_button.bind(false))
+	_rules_panel = made[0]
+	var box: VBoxContainer = made[1]
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	var inner := VBoxContainer.new()
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inner.add_theme_constant_override("separation", 4)
+	scroll.add_child(inner)
+
+	inner.add_child(_make_label("사건 표시", 15, Color("#f2f6ff")))
 	var tags: Dictionary = _data.get("tags", {})
 	var tag_desc := {
 		"N": "🎯 노출 — 적 공격의 시작 · 적 특수 예고",
@@ -207,145 +461,131 @@ func _build_ui() -> void:
 		"W": "❄️ 경고 — 서리 1초 전 예고 · 예민함"
 	}
 	for t in ["N", "C", "T", "P", "W"]:
-		var tag_row := _make_label(str(tag_desc.get(t, str(tags.get(t, {}).get("label", t)))), 10, TAG_COLORS.get(t, Color("#c6d4f0")))
+		var tag_row := _make_label(str(tag_desc.get(t, str(tags.get(t, {}).get("label", t)))), 12, TAG_COLORS.get(t, Color("#c6d4f0")))
 		tag_row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		left_box.add_child(tag_row)
+		inner.add_child(tag_row)
 
-	var sep0 := HSeparator.new()
-	left_box.add_child(sep0)
-	_mode_button = Button.new()
-	_mode_button.custom_minimum_size = Vector2(0, 32)
-	_mode_button.add_theme_font_size_override("font_size", 12)
-	_mode_button.pressed.connect(_on_mode_button)
-	left_box.add_child(_mode_button)
-	_demo_box = VBoxContainer.new()
-	_demo_box.add_theme_constant_override("separation", 4)
-	left_box.add_child(_demo_box)
-	_demo_box.add_child(_make_label("파티 시험", 14, Color("#f2f6ff")))
-	_demo_button = Button.new()
-	_demo_button.custom_minimum_size = Vector2(0, 28)
-	_demo_button.add_theme_font_size_override("font_size", 11)
-	_demo_button.pressed.connect(_on_demo_button)
-	_demo_box.add_child(_demo_button)
-	var demo_hint := _make_label("눌러서 바꿔요. 소시오패스는 위·아래·양옆에 동료가 없을 때만 각성해요.", 10, Color("#9fb3d9"))
-	demo_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_demo_box.add_child(demo_hint)
-	_update_demo_button()
-
-	var sep1 := HSeparator.new()
-	left_box.add_child(sep1)
-	left_box.add_child(_make_label("무기 바꾸기 (정석 ↔ 변칙)", 14, Color("#f2f6ff")))
-	var swap_hint := _make_label("정석 무기(전사=검 · 마법사=지팡이 · 정찰자=활)로 시작해요. 전리품 무기로 바꿔 끼우면 변칙 스킬이 열립니다.", 10, Color("#9fb3d9"))
-	swap_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	left_box.add_child(swap_hint)
-	_weapon_rows = VBoxContainer.new()
-	_weapon_rows.add_theme_constant_override("separation", 3)
-	left_box.add_child(_weapon_rows)
-	_stash_label = _make_label("", 10, Color("#ffb347"))
-	_stash_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	left_box.add_child(_stash_label)
-
-	# 가운데: 적 보드 + 2×3 아군 보드
-	var center := VBoxContainer.new()
-	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center.add_theme_constant_override("separation", 4)
-	middle.add_child(center)
-
-	_enemy_title = _make_label("적", 14, Color("#ffb3a1"))
-	center.add_child(_enemy_title)
-	var enemy_center := CenterContainer.new()
-	center.add_child(enemy_center)
-	_enemy_grid = GridContainer.new()
-	_enemy_grid.columns = 3
-	_enemy_grid.add_theme_constant_override("h_separation", 8)
-	_enemy_grid.add_theme_constant_override("v_separation", 6)
-	enemy_center.add_child(_enemy_grid)
-
-	_banner_label = _make_label("", 12, Color("#a8c8ff"))
-	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_banner_label.custom_minimum_size = Vector2(0, 22)
-	_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	center.add_child(_banner_label)
-
-	_ally_title = _make_label("우리 대원 — 위·아래·양옆으로 붙어야 연쇄! (대각선 X)", 14, Color("#a1f0c9"))
-	center.add_child(_ally_title)
-	var ally_center := CenterContainer.new()
-	center.add_child(ally_center)
-	_ally_grid = GridContainer.new()
-	_ally_grid.columns = 3
-	_ally_grid.add_theme_constant_override("h_separation", 10)
-	_ally_grid.add_theme_constant_override("v_separation", 8)
-	ally_center.add_child(_ally_grid)
-
-	_start_button = Button.new()
-	_start_button.text = str(_data.get("labels", {}).get("expedition", {}).get("start_button", "⚔ 전투 시작"))
-	_start_button.custom_minimum_size = Vector2(0, 44)
-	_start_button.add_theme_font_size_override("font_size", 17)
-	_start_button.visible = false
-	_start_button.pressed.connect(_on_start_pressed)
-	center.add_child(_start_button)
-
-	# 오른쪽 패널: 최근 사건 + 결과 + 규칙 요약
-	var right_panel := _make_panel()
-	right_panel.custom_minimum_size = Vector2(292, 0)
-	middle.add_child(right_panel)
-	var right_box := VBoxContainer.new()
-	right_box.add_theme_constant_override("separation", 4)
-	right_panel.add_child(right_box)
-
-	right_box.add_child(_make_label("최근 사건", 15, Color("#f2f6ff")))
-	_log_label = _make_label("", 11, Color("#c6d4f0"))
-	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	right_box.add_child(_log_label)
-
-	_result_label = _make_label("", 16, Color("#ffd166"))
-	_result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	right_box.add_child(_result_label)
-
-	_next_button = Button.new()
-	_next_button.text = "다음 전투 →"
-	_next_button.custom_minimum_size = Vector2(0, 34)
-	_next_button.visible = false
-	_next_button.pressed.connect(_on_next_pressed)
-	right_box.add_child(_next_button)
-
-	var sep2 := HSeparator.new()
-	right_box.add_child(sep2)
-	right_box.add_child(_make_label("꼭 알아둘 규칙", 13, Color("#f2f6ff")))
+	inner.add_child(HSeparator.new())
+	inner.add_child(_make_label("꼭 알아둘 규칙", 14, Color("#f2f6ff")))
 	var rules: Array = _data.get("ui_rules_ko", [])
 	var rule_lines: Array = []
 	for i in range(mini(rules.size(), 6)):
 		rule_lines.append("· " + str(rules[i]))
-	_rules_label = _make_label("\n".join(rule_lines), 9, Color("#9fb3d9"))
+	_rules_label = _make_label("\n".join(rule_lines), 11, Color("#b8c6e2"))
 	_rules_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	right_box.add_child(_rules_label)
+	inner.add_child(_rules_label)
 
-	# ---- 하단 바 ----
-	var bottom := HBoxContainer.new()
-	main.add_child(bottom)
-	_status_label = _make_label("키보드: 1 / 2 / 4 배속 · Space 일시정지 · R 다시 시작 · N 다음 전투", 11, Color("#7f90b3"))
-	bottom.add_child(_status_label)
-	var bspacer := Control.new()
-	bspacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom.add_child(bspacer)
-	var seed_note := _make_label("서리 고개 4전투 · Phase 1 뼈대", 11, Color("#7f90b3"))
-	bottom.add_child(seed_note)
+	inner.add_child(HSeparator.new())
+	_mode_button = Button.new()
+	_mode_button.custom_minimum_size = Vector2(0, 34)
+	_mode_button.add_theme_font_size_override("font_size", 13)
+	_mode_button.pressed.connect(_on_mode_button)
+	inner.add_child(_mode_button)
+	_demo_box = VBoxContainer.new()
+	_demo_box.add_theme_constant_override("separation", 4)
+	inner.add_child(_demo_box)
+	_demo_box.add_child(_make_label("파티 시험", 14, Color("#f2f6ff")))
+	_demo_button = Button.new()
+	_demo_button.custom_minimum_size = Vector2(0, 30)
+	_demo_button.add_theme_font_size_override("font_size", 12)
+	_demo_button.pressed.connect(_on_demo_button)
+	_demo_box.add_child(_demo_button)
+	var demo_hint := _make_label("눌러서 바꿔요. 소시오패스는 위·아래·양옆에 동료가 없을 때만 각성해요.", 11, Color("#9fb3d9"))
+	demo_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_demo_box.add_child(demo_hint)
+	_update_demo_button()
+	_restart_button = Button.new()
+	_restart_button.text = "처음부터"
+	_restart_button.custom_minimum_size = Vector2(0, 32)
+	_restart_button.add_theme_font_size_override("font_size", 12)
+	_restart_button.pressed.connect(_on_restart_pressed)
+	inner.add_child(_restart_button)
 
-	# ---- 연출 레이어 (Line2D 빔 + 떠오르는 라벨) ----
-	_preview_layer = Control.new()
-	_preview_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_preview_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_preview_layer.z_index = 40
-	add_child(_preview_layer)
 
-	_beam_layer = Control.new()
-	_beam_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_beam_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_beam_layer.z_index = 50
-	add_child(_beam_layer)
+func _build_log_panel() -> void:
+	var made: Array = _make_overlay_panel("LogPanel", "최근 사건", 858.0, 410.0, _on_log_button.bind(false))
+	_log_panel = made[0]
+	var box: VBoxContainer = made[1]
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	_log_label = _make_label("", 12, Color("#d3def5"))
+	_log_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	scroll.add_child(_log_label)
+	_result_label = _make_label("", 15, Color("#ffd166"))
+	_result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_result_label)
+	_next_button = Button.new()
+	_next_button.text = "다음 전투 →"
+	_next_button.custom_minimum_size = Vector2(0, 40)
+	_next_button.add_theme_font_size_override("font_size", 15)
+	_next_button.visible = false
+	_next_button.pressed.connect(_on_next_pressed)
+	box.add_child(_next_button)
 
-	_set_speed_visual(1.0)
+
+## 패널 열기/닫기. 인자가 없으면 (버튼으로) 반전, 있으면 그 값으로.
+func _on_rules_button(open: Variant = null) -> void:
+	_set_panel_open(_rules_panel, _rules_button, (not _rules_panel.visible) if open == null else bool(open))
+
+
+func _on_log_button(open: Variant = null) -> void:
+	_log_auto_opened = false
+	_set_panel_open(_log_panel, _log_button, (not _log_panel.visible) if open == null else bool(open))
+
+
+func _set_panel_open(panel: Control, btn: Button, open: bool) -> void:
+	if panel == null:
+		return
+	panel.visible = open
+	if btn != null:
+		btn.set_pressed_no_signal(open)
+	if open and panel == _log_panel:
+		_redraw_log()
+
+
+## 전투가 끝나면 결과·다음 버튼이 보이도록 로그 패널을 자동으로 연다. 다음 단계로 가면 다시 닫는다.
+func _auto_open_log() -> void:
+	if _log_panel != null and not _log_panel.visible:
+		_set_panel_open(_log_panel, _log_button, true)
+		_log_auto_opened = true
+
+
+func _close_auto_log() -> void:
+	if _log_auto_opened:
+		_log_auto_opened = false
+		_set_panel_open(_log_panel, _log_button, false)
+
+
+func _make_column_header(names: Array, color: Color) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", GRID_H_SEP)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for n in names:
+		var lbl := _make_label(str(n), 12, color)
+		lbl.custom_minimum_size = Vector2(UnitView.TILE_W, 0)
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		lbl.add_theme_constant_override("outline_size", 4)
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(lbl)
+	return row
+
+
+func _style_primary_button(b: Button) -> void:
+	var names := {"normal": Color("#e9b730"), "hover": Color("#ffd166"), "pressed": Color("#c99a1e"), "disabled": Color("#6b6350")}
+	for k in names.keys():
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = names[k]
+		sb.border_color = Color("#fff2c2")
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(14)
+		b.add_theme_stylebox_override(str(k), sb)
+	b.add_theme_color_override("font_color", Color("#1a1405"))
+	b.add_theme_color_override("font_hover_color", Color("#1a1405"))
+	b.add_theme_color_override("font_pressed_color", Color("#1a1405"))
 
 
 func _make_panel() -> PanelContainer:
@@ -380,6 +620,7 @@ func _start_stage(stage_idx: int) -> void:
 	_selected_slot = ""
 	_clear_preview_layer()
 	_close_overlay()
+	_close_auto_log()
 	if _start_button != null:
 		_start_button.visible = false
 	_acc = 0.0
@@ -406,7 +647,7 @@ func _start_stage(stage_idx: int) -> void:
 
 	var enc: Dictionary = _engine.encounter
 	_update_stage_labels()
-	_ally_title.text = "우리 대원 — 위·아래·양옆으로 붙어야 연쇄! (대각선 X)"
+	_ally_title.text = ALLY_HINT
 	_banner_label.text = _stage_banner_text()
 
 	_rebuild_boards()
@@ -426,7 +667,7 @@ func _stage_banner_text() -> String:
 	if _engine == null:
 		return ""
 	if bool(_engine.hazard_enabled):
-		return "❄️ 서리: 6·18·30·42·54초에 세로줄 하나가 얼어붙어 6 피해 (1초 전 경고 · 맞으면 다음 기본 공격 지연)"
+		return "❄️ 서리: 6·18·30·42·54초에 가로줄 하나가 얼어붙어 6 피해 (1초 전 경고 · 맞으면 다음 기본 공격 지연)"
 	return "❄️ 서리 없음 — 첫 전투에는 서리 경고가 없어요."
 
 
@@ -440,8 +681,9 @@ func _rebuild_boards() -> void:
 	_unit_views.clear()
 	_slot_views.clear()
 	_ally_cells.clear()
+	_enemy_cells.clear()
 
-	# 적 보드: 위쪽 = 적 뒷줄(B1~B3), 아래쪽 = 적 앞줄(F1~F3) — 우리 앞줄과 마주 본다
+	# 적 보드(오른쪽): 왼쪽 열 = 적 앞1~3, 오른쪽 열 = 적 뒤1~3 — 우리 대원과 마주 본다
 	for slot in ENEMY_CELL_ORDER:
 		var enemy: Dictionary = {}
 		for e in _engine.enemies:
@@ -449,12 +691,15 @@ func _rebuild_boards() -> void:
 				enemy = e
 				break
 		if enemy.is_empty():
-			_enemy_grid.add_child(_make_placeholder("적 " + DataLoader.slot_name(_data, slot)))
+			var eph := _make_placeholder("", true)
+			_enemy_grid.add_child(eph)
+			_enemy_cells[slot] = eph
 		else:
 			var view := _make_unit_view(enemy, "enemy:" + slot)
 			_enemy_grid.add_child(view)
+			_enemy_cells[slot] = view
 
-	# 아군 보드: 위쪽 = 앞줄(F1~F3), 아래쪽 = 뒷줄(B1~B3)
+	# 아군 보드(왼쪽): 왼쪽 열 = 뒤1~3, 오른쪽 열 = 앞1~3
 	for slot in ALLY_CELL_ORDER:
 		var hero: Dictionary = {}
 		for h in _engine.heroes:
@@ -462,7 +707,7 @@ func _rebuild_boards() -> void:
 				hero = h
 				break
 		if hero.is_empty():
-			var ph := _make_placeholder("빈칸 · " + DataLoader.slot_name(_data, slot))
+			var ph := _make_placeholder(DataLoader.slot_name(_data, slot), false)
 			ph.mouse_filter = Control.MOUSE_FILTER_STOP
 			ph.gui_input.connect(_on_cell_input.bind(slot))
 			_ally_grid.add_child(ph)
@@ -475,23 +720,58 @@ func _rebuild_boards() -> void:
 	_apply_selection()
 
 
-func _make_placeholder(text: String) -> Panel:
+## 빈 칸: 거의 투명한 옅은 발판. 준비 단계에서 대원을 고른 동안에만 금색으로 강조(자리 이동 가능 표시).
+func _make_placeholder(text: String, is_enemy_side: bool) -> Panel:
 	var p := Panel.new()
 	p.custom_minimum_size = Vector2(UnitView.TILE_W, UnitView.TILE_H)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.105, 0.13, 0.21, 0.55)
-	sb.border_color = Color(0.25, 0.31, 0.47, 0.45)
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(8)
+	sb.set_corner_radius_all(10)
 	p.add_theme_stylebox_override("panel", sb)
-	var lbl := _make_label(text, 11, Color(0.55, 0.63, 0.78, 0.8))
-	lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var strip := Panel.new()
+	strip.position = Vector2(10, 110)
+	strip.size = Vector2(148, 28)
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ssb := StyleBoxFlat.new()
+	ssb.set_corner_radius_all(14)
+	strip.add_theme_stylebox_override("panel", ssb)
+	p.add_child(strip)
+	var lbl := _make_label(text, 12, Color(0.8, 0.88, 1.0, 0.55))
+	lbl.position = Vector2(0, 118)
+	lbl.size = Vector2(UnitView.TILE_W, 18)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(lbl)
+	p.set_meta("enemy_side", is_enemy_side)
+	p.set_meta("label", lbl)
+	_style_placeholder(p, false)
 	return p
+
+
+func _style_placeholder(p: Panel, active: bool) -> void:
+	var sb: StyleBoxFlat = p.get_theme_stylebox("panel") as StyleBoxFlat
+	var strip: Panel = p.get_child(0) as Panel
+	var ssb: StyleBoxFlat = strip.get_theme_stylebox("panel") as StyleBoxFlat
+	var lbl: Label = p.get_meta("label") as Label
+	var enemy_side: bool = bool(p.get_meta("enemy_side", false))
+	if active:
+		sb.bg_color = Color(1.0, 0.84, 0.35, 0.14)
+		sb.border_color = Color(1.0, 0.84, 0.35, 0.85)
+		sb.set_border_width_all(2)
+		ssb.bg_color = Color(1.0, 0.84, 0.35, 0.30)
+		lbl.add_theme_color_override("font_color", Color("#ffd166"))
+		if lbl.text != "" and not lbl.text.begins_with("▶"):
+			lbl.text = "▶ " + lbl.text
+	else:
+		var tint: Color = Color(1.0, 0.5, 0.45) if enemy_side else Color(0.6, 0.8, 1.0)
+		sb.bg_color = Color(tint.r, tint.g, tint.b, 0.04)
+		sb.border_color = Color(tint.r, tint.g, tint.b, 0.14)
+		sb.set_border_width_all(1)
+		ssb.bg_color = Color(tint.r, tint.g, tint.b, 0.10)
+		lbl.add_theme_color_override("font_color", Color(0.8, 0.88, 1.0, 0.55))
+		if lbl.text.begins_with("▶ "):
+			lbl.text = lbl.text.substr(2)
 
 
 func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
@@ -499,37 +779,23 @@ func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
 	var info: Dictionary = {}
 	if bool(unit["is_enemy"]):
 		var edef: Dictionary = _engine.enemies_by_id.get(str(unit["enemy_id"]), {})
-		var sp: Dictionary = edef.get("special", {})
 		info = {
 			"id": str(unit["id"]), "is_enemy": true, "slot": str(unit["slot"]),
-			"name": str(unit["name"]), "slot_text": "적 " + DataLoader.slot_name(_data, str(unit["slot"])),
-			"person_text": "%s\n%s %d" % [str(edef.get("glyph", "👾")), str(sp.get("name", "")), int(sp.get("damage", 0))],
-			"badge_text": "1초 전 🎯 노출 예고",
-			"badge_color": "#ffb3a1",
+			"name": str(unit["name"]),
 			"body_color": str(edef.get("color", "#8fa7c9")),
-			"weapon_icon": str(edef.get("glyph", "")),
 			"sprite": UnitView.sprite_path_for(true, "", "", str(unit["enemy_id"])),
 			"sprite_flip_h": UnitView.sprite_flip_h_for(true, str(unit["enemy_id"]))
 		}
 	else:
 		var cls: Dictionary = _engine.classes_by_id.get(str(unit["class_id"]), {})
-		var pers: Dictionary = _engine.personalities_by_id.get(str(unit["personality_id"]), {})
 		var wpn: Dictionary = _engine.weapons_by_id.get(str(unit["weapon_id"]), {})
-		var sk: Dictionary = _engine.skill_of(str(unit["class_id"]), str(unit["weapon_id"]))
-		var kind_label: String = _engine.weapon_kind_label_for(str(unit["class_id"]), str(unit["weapon_id"]))
 		var is_variation: bool = _engine.weapon_kind_for(str(unit["class_id"]), str(unit["weapon_id"])) == "variation"
-		var ev: Dictionary = sk.get("event", {})
-		var ev_tag: String = str(ev.get("tag", ""))
 		info = {
 			"id": str(unit["id"]), "is_enemy": false, "slot": str(unit["slot"]),
 			"name": "%s · %s%s" % [str(unit["name"]), str(cls.get("name", "")), _trait_icons(unit)],
-			"slot_text": "%s · %s" % [DataLoader.slot_name(_data, str(unit["slot"])), DataLoader.rank_label(_data, int(unit["rank"]))],
-			"person_text": "%s\n%s → %s" % [str(pers.get("name", "")), str(pers.get("input_ko", "")), str(pers.get("output_ko", ""))],
-			"badge_text": "%s · %s · %s %s" % [kind_label, str(wpn.get("name", "")), str(sk.get("name", "")), str(_data["tags"].get(ev_tag, {}).get("icon", ""))],
-			"badge_color": "#ffb347" if is_variation else "#9fb3d9",
 			"body_color": str(cls.get("color", "#8fb4ff")),
 			"weapon_icon": str(wpn.get("icon", "")),
-				"weapon_id": str(unit["weapon_id"]),
+			"weapon_variation": is_variation,
 			"sprite": UnitView.sprite_path_for(false, str(unit["class_id"]), str(unit["personality_id"]), "")
 		}
 	view.configure(info)
@@ -544,49 +810,61 @@ func _make_unit_view(unit: Dictionary, key: String) -> UnitView:
 	return view
 
 
+## 하단 정보/무기 바: 준비 단계에서 대원(아군) 타일을 눌러 선택했을 때만 보인다.
+## 이름·직업·성격·장착 무기·스킬 1줄 + 가진 무기만 활성인 교체 버튼. 선택 해제·전투 중에는 닫힌다.
 func _rebuild_weapon_panel() -> void:
+	if _weapon_rows == null or _info_bar == null:
+		return
 	for c in _weapon_rows.get_children():
 		_weapon_rows.remove_child(c)
 		c.queue_free()
 	_weapon_buttons.clear()
-	for i in range(_hero_loadout.size()):
-		var h: Dictionary = _hero_loadout[i]
-		var row_box := VBoxContainer.new()
-		row_box.add_theme_constant_override("separation", 1)
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 3)
-		var nm := _make_label("%s (%s)" % [str(h["name"]), str(_engine.classes_by_id.get(str(h["class_id"]), {}).get("name", ""))], 11, Color("#c6d4f0"))
-		nm.custom_minimum_size = Vector2(58, 0)
-		nm.clip_text = true
-		line.add_child(nm)
-		for wid in WEAPON_ORDER:
-			var wbtn := Button.new()
-			wbtn.text = str(_engine.weapons_by_id.get(wid, {}).get("name", wid))
-			wbtn.toggle_mode = true
-			wbtn.add_theme_font_size_override("font_size", 10)
-			wbtn.custom_minimum_size = Vector2(0, 24)
-			wbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			wbtn.set_pressed_no_signal(str(h["weapon_id"]) == wid)
-			if not _quick_demo:
-				# 원정: 정석 무기 + 보관함에 있는 전리품만 끼울 수 있고, 준비 단계에서만 바꾼다
-				var can_use: bool = _exp.can_equip(i, wid)
-				wbtn.disabled = (not can_use) or _phase != "PREP"
-				if not can_use:
-					wbtn.text = "잠김 " + wbtn.text
-					wbtn.tooltip_text = str(_data.get("labels", {}).get("expedition", {}).get("weapon_locked", ""))
-			wbtn.pressed.connect(_on_weapon_choice.bind(i, wid))
-			line.add_child(wbtn)
-			_weapon_buttons["%d:%s" % [i, wid]] = wbtn
-		row_box.add_child(line)
-		var sk: Dictionary = _engine.skill_of(str(h["class_id"]), str(h["weapon_id"]))
-		var kind: String = _engine.weapon_kind_label_for(str(h["class_id"]), str(h["weapon_id"]))
-		var is_var: bool = _engine.weapon_kind_for(str(h["class_id"]), str(h["weapon_id"])) == "variation"
-		var ev: Dictionary = sk.get("event", {})
-		var tag_text: String = str(_data["tags"].get(str(ev.get("tag", "")), {}).get("label", ""))
-		var summary := _make_label("  %s · %s · %s" % [kind, str(sk.get("name", "")), tag_text], 10, Color("#ffb347") if is_var else Color("#8fd6b0"))
-		summary.clip_text = true
-		row_box.add_child(summary)
-		_weapon_rows.add_child(row_box)
+	var i: int = -1
+	if _phase == "PREP" and not _quick_demo and _exp != null and _selected_slot != "" and _engine != null:
+		i = _exp.hero_index_at(_selected_slot)
+	_info_bar.visible = i >= 0
+	if i < 0:
+		return
+	var h: Dictionary = _hero_loadout[i]
+	var cid: String = str(h["class_id"])
+	var cls: Dictionary = _engine.classes_by_id.get(cid, {})
+	var pers: Dictionary = _engine.personalities_by_id.get(str(h["personality_id"]), {})
+	var cur_w: Dictionary = _engine.weapons_by_id.get(str(h["weapon_id"]), {})
+	var sk: Dictionary = _engine.skill_of(cid, str(h["weapon_id"]))
+	var kind: String = _engine.weapon_kind_label_for(cid, str(h["weapon_id"]))
+	var is_var: bool = _engine.weapon_kind_for(cid, str(h["weapon_id"])) == "variation"
+	var ev: Dictionary = sk.get("event", {})
+	var tag_text: String = str(_data["tags"].get(str(ev.get("tag", "")), {}).get("label", ""))
+	_info_label.text = "%s · %s · %s(%s → %s) · %s %s [%s] · 스킬 %s %s" % [
+		str(h["name"]), str(cls.get("name", "")), str(pers.get("name", "")),
+		str(pers.get("input_ko", "")), str(pers.get("output_ko", "")),
+		str(cur_w.get("icon", "")), str(cur_w.get("name", "")), kind, str(sk.get("name", "")), tag_text
+	]
+	_info_label.add_theme_color_override("font_color", Color("#ffcf8a") if is_var else Color("#f2f6ff"))
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 6)
+	for wid in WEAPON_ORDER:
+		var wkind: String = _engine.weapon_kind_label_for(cid, wid)
+		var wvar: bool = _engine.weapon_kind_for(cid, wid) == "variation"
+		var wbtn := Button.new()
+		wbtn.text = "%s %s · %s" % [str(_engine.weapons_by_id.get(wid, {}).get("icon", "")), str(_engine.weapons_by_id.get(wid, {}).get("name", wid)), wkind]
+		wbtn.toggle_mode = true
+		wbtn.add_theme_font_size_override("font_size", 12)
+		if wvar:
+			wbtn.add_theme_color_override("font_color", Color("#ffb347"))
+		wbtn.custom_minimum_size = Vector2(0, 30)
+		wbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wbtn.set_pressed_no_signal(str(h["weapon_id"]) == wid)
+		# 원정: 정석 무기 + 보관함에 있는 전리품만 끼울 수 있고, 준비 단계에서만 바꾼다
+		var can_use: bool = _exp.can_equip(i, wid)
+		wbtn.disabled = (not can_use) or _phase != "PREP"
+		if not can_use:
+			wbtn.text = "잠김 " + wbtn.text
+			wbtn.tooltip_text = str(_data.get("labels", {}).get("expedition", {}).get("weapon_locked", ""))
+		wbtn.pressed.connect(_on_weapon_choice.bind(i, wid))
+		line.add_child(wbtn)
+		_weapon_buttons["%d:%s" % [i, wid]] = wbtn
+	_weapon_rows.add_child(line)
 	_update_stash_label()
 
 
@@ -797,19 +1075,21 @@ func _consume_events(evs: Array) -> void:
 			"root":
 				var tag: String = str(ev["tag"])
 				var col: Color = TAG_COLORS.get(tag, Color.WHITE)
-				_spawn_beam(str(ev["anchor_id"]), str(ev["target_id"]), col, 3.0)
-				_spawn_float(DataLoader.tag_label(_data, tag), _unit_center(str(ev["anchor_id"])), col, 14, Vector2(0, -30))
+				_spawn_beam(str(ev["anchor_id"]), str(ev["target_id"]), col, 6.0)
+				_spawn_float(DataLoader.tag_label(_data, tag), _unit_center(str(ev["anchor_id"])), col, 22, Vector2(0, -50))
+				_pulse_unit(str(ev["target_id"]), Color("#7ad7ff"))
 				_append_log("%s · %s 시작 (%s → %s)" % [_time_text(int(ev["tick"])), DataLoader.tag_label(_data, tag), _unit_name(str(ev["anchor_id"])), _unit_name(str(ev["target_id"]))])
 			"reaction":
 				var in_tag: String = str(ev["input_tag"])
 				var col2: Color = TAG_COLORS.get(in_tag, Color.WHITE)
 				var actor_id: String = str(ev["actor_id"])
-				_spawn_beam(str(ev["anchor_id"]), actor_id, col2, 4.0)
-				_spawn_beam(actor_id, str(ev["target_id"]), col2, 6.0)
+				_spawn_beam(str(ev["anchor_id"]), actor_id, col2, 7.0)
+				_spawn_beam(actor_id, str(ev["target_id"]), col2, 10.0)
+				_pulse_unit(str(ev["target_id"]), Color("#7ad7ff"))
 				var pers: Dictionary = _engine.personalities_by_id.get(str(ev["personality_id"]), {})
 				var out_tag: String = str(ev.get("output_tag", ""))
 				var out_icon: String = str(_data["tags"].get(out_tag, {}).get("icon", ""))
-				_spawn_float("%s %s" % [str(pers.get("name", "")), out_icon], _unit_center(actor_id), col2, 15, Vector2(0, -34))
+				_spawn_float("%s %s" % [str(pers.get("name", "")), out_icon], _unit_center(actor_id), col2, 24, Vector2(0, -54))
 				_append_log("%s · %s(%s) %s %s%s" % [
 					_time_text(int(ev["tick"])), str(pers.get("name", "")), _unit_name(actor_id),
 					str(pers.get("effect_ko", "")),
@@ -840,42 +1120,42 @@ func _consume_events(evs: Array) -> void:
 				var absorb: int = int(ev["absorbed"])
 				var nominal: int = int(ev["nominal"])
 				var fcolor: Color = Color("#ffd166")
-				var fsize: int = 16
+				var fsize: int = 22
 				if is_enemy_target:
 					if cat == "reaction":
 						fcolor = Color("#ff9f6e")
-						fsize = 24
+						fsize = 30
 					elif cat == "skill":
 						fcolor = Color("#ffe08a")
-						fsize = 21
+						fsize = 28
 					elif cat == "trait":
 						fcolor = Color("#ffd98a")
-						fsize = 17
+						fsize = 24
 					else:
-						fcolor = Color("#e6ecff")
-						fsize = 14
+						fcolor = Color("#f2f6ff")
+						fsize = 22
 				else:
 					fcolor = Color("#ff7b7b")
-					fsize = 22 if cat == "special" or cat == "hazard" else 15
+					fsize = 28 if cat == "special" or cat == "hazard" else 22
 				var jitter := Vector2(float((int(ev["tick"]) * 7 + tid.hash() % 11) % 5 - 2) * 12.0, 0)
 				_spawn_float("-%d" % nominal, _unit_center(tid), fcolor, fsize, jitter)
 				if absorb > 0:
-					_spawn_float("🛡️ 흡수 %d" % absorb, _unit_center(tid), Color("#7ad7ff"), 13, jitter + Vector2(0, 18))
+					_spawn_float("🛡️ 흡수 %d" % absorb, _unit_center(tid), Color("#7ad7ff"), 18, jitter + Vector2(0, 26))
 				if int(ev.get("reduced_by", 0)) > 0:
-					_spawn_float("%s -%d" % [str(_data.get("labels", {}).get("solo_states", {}).get("frenzy", {}).get("icon", "")), int(ev["reduced_by"])], _unit_center(tid), SOLO_COLORS["frenzy"], 13, jitter + Vector2(0, 34))
+					_spawn_float("%s -%d" % [str(_data.get("labels", {}).get("solo_states", {}).get("frenzy", {}).get("icon", "")), int(ev["reduced_by"])], _unit_center(tid), SOLO_COLORS["frenzy"], 18, jitter + Vector2(0, 48))
 				changed[tid] = true
 				if loss > 0:
 					_play_hit_motion(tid)
 			"shield":
 				var sid: String = str(ev["target_id"])
-				_spawn_float("🛡️ +%d" % int(ev["amount"]), _unit_center(sid), Color("#7ad7ff"), 18, Vector2(0, 12))
+				_spawn_float("🛡️ +%d" % int(ev["amount"]), _unit_center(sid), Color("#7ad7ff"), 24, Vector2(0, 16))
 				_append_log("%s · 🛡️ 보호막 %d → %s" % [_time_text(int(ev["tick"])), int(ev["amount"]), _unit_name(sid)])
 				changed[sid] = true
 			"shield_kept":
 				changed[str(ev["target_id"])] = true
 			"buff":
 				var bid: String = str(ev["target_id"])
-				_spawn_float("⬆ +%d" % int(ev["amount"]), _unit_center(bid), Color("#ffe08a"), 18, Vector2(0, 14))
+				_spawn_float("⬆ +%d" % int(ev["amount"]), _unit_center(bid), Color("#ffe08a"), 24, Vector2(0, 18))
 				_append_log("%s · ⬆ 다음 기본 공격 +%d → %s" % [_time_text(int(ev["tick"])), int(ev["amount"]), _unit_name(bid)])
 				changed[bid] = true
 			"trait":
@@ -893,7 +1173,7 @@ func _consume_events(evs: Array) -> void:
 				_append_log("%s · ❄️ %s 다음 기본 공격 %s 지연" % [_time_text(int(ev["tick"])), _unit_name(str(ev["unit_id"])), ("1초" if bool(ev["is_origin"]) else "2초")])
 			"ko":
 				var kid: String = str(ev["unit_id"])
-				_spawn_float("KO!", _unit_center(kid), Color("#ff8a8a"), 28, Vector2(0, -10))
+				_spawn_float("KO!", _unit_center(kid), Color("#ff8a8a"), 36, Vector2(0, -10))
 				_append_log("%s · KO — %s" % [_time_text(int(ev["tick"])), _unit_name(kid)])
 				changed[kid] = true
 			"result":
@@ -907,7 +1187,7 @@ func _consume_events(evs: Array) -> void:
 func _consume_trait(ev: Dictionary, changed: Dictionary) -> void:
 	var tr: Dictionary = _engine.traits_by_id.get(str(ev.get("trait_id", "")), {})
 	var uid: String = str(ev["unit_id"])
-	_spawn_float("%s %s" % [str(tr.get("icon", "")), str(tr.get("name", ""))], _unit_center(uid), Color("#ffd166"), 14, Vector2(0, -30))
+	_spawn_float("%s %s" % [str(tr.get("icon", "")), str(tr.get("name", ""))], _unit_center(uid), Color("#ffd166"), 20, Vector2(0, -50))
 	var kind: String = str(tr.get("kind", ""))
 	if kind == "on_kill_shield" or kind == "on_hurt_shield":
 		_append_log("%s · %s %s — %s 보호막 %d" % [_time_text(int(ev["tick"])), str(tr.get("icon", "")), str(tr.get("name", "")), _unit_name(uid), int(ev["amount"])])
@@ -928,7 +1208,7 @@ func _consume_solo_state(ev: Dictionary, changed: Dictionary) -> void:
 		return
 	var info: Dictionary = _data.get("labels", {}).get("solo_states", {}).get(key, {})
 	var col: Color = SOLO_COLORS.get(key, Color.WHITE)
-	_spawn_float("%s %s!" % [str(info.get("icon", "")), str(info.get("name", key))], _unit_center(uid), col, 16, Vector2(0, -34))
+	_spawn_float("%s %s!" % [str(info.get("icon", "")), str(info.get("name", key))], _unit_center(uid), col, 22, Vector2(0, -54))
 	_append_log("%s · %s %s — %s (공격 %d%%)" % [
 		_time_text(int(ev["tick"])), str(info.get("icon", "")), _unit_name(uid), str(info.get("desc", "")), int(ev.get("power_pct", 100))
 	])
@@ -944,14 +1224,14 @@ func _consume_warning(ev: Dictionary, changed: Dictionary) -> void:
 	var names_text: String = ", ".join(target_names) if not target_names.is_empty() else "빗나감(빈 줄)"
 	if str(ev.get("kind", "")) == "hazard":
 		var col_num: int = int(ev["col"]) + 1
-		_banner_label.text = "❄️ 서리 경고 — %d번째 세로줄 (%s) · 1초 뒤 %d 피해" % [col_num, names_text, int(ev["damage"])]
+		_banner_label.text = "❄️ 서리 경고 — %d번째 가로줄 (%s) · 1초 뒤 %d 피해" % [col_num, names_text, int(ev["damage"])]
 		for tid in targets:
-			_spawn_float("❄️ 경고", _unit_center(str(tid)), Color("#a8c8ff"), 15, Vector2(0, -28))
-		_append_log("%s · ❄️ 서리 경고 — %d번째 세로줄 (%s)" % [_time_text(t), col_num, names_text])
+			_spawn_float("❄️ 경고", _unit_center(str(tid)), Color("#a8c8ff"), 20, Vector2(0, -48))
+		_append_log("%s · ❄️ 서리 경고 — %d번째 가로줄 (%s)" % [_time_text(t), col_num, names_text])
 	else:
 		_banner_label.text = "⚠️ %s 예고 — %s · 1초 뒤 %d 피해" % [str(ev.get("special_name", "")), names_text, int(ev["damage"])]
 		for tid in targets:
-			_spawn_float("🎯 노출 예고", _unit_center(str(tid)), Color("#ffd166"), 14, Vector2(0, -28))
+			_spawn_float("🎯 노출 예고", _unit_center(str(tid)), Color("#ffd166"), 20, Vector2(0, -48))
 		_append_log("%s · ⚠️ %s 예고 → %s" % [_time_text(t), str(ev.get("special_name", "")), names_text])
 
 
@@ -983,6 +1263,7 @@ func _consume_result(ev: Dictionary) -> void:
 			_:
 				_next_button.text = "💀 원정 결과 보기"
 		_next_button.visible = true
+		_auto_open_log()
 		_append_log("%s %.1f초" % [head, t_sec])
 		return
 	if _last_result == "WIN":
@@ -994,6 +1275,7 @@ func _consume_result(ev: Dictionary) -> void:
 	else:
 		_next_button.text = "이 전투 다시 시도"
 	_next_button.visible = true
+	_auto_open_log()
 	_append_log("%s %.1f초" % [head, t_sec])
 
 
@@ -1029,6 +1311,7 @@ func _enter_prep() -> void:
 	_next_button.visible = false
 	_clear_beam_layer()
 	_close_overlay()
+	_close_auto_log()
 	_refresh_prep()
 	_append_log("▶ 준비 단계 — 전투 %d (자리·무기를 정하고 '전투 시작')" % _stage_idx)
 
@@ -1045,7 +1328,8 @@ func _refresh_prep() -> void:
 	_update_mode_ui()
 	_update_timer()
 	_start_button.visible = _phase == "PREP"
-	_ally_title.text = "우리 대원 — %s" % str(_exp_labels().get("prep_help", "")) if _phase == "PREP" else "우리 대원 — 위·아래·양옆으로 붙어야 연쇄! (대각선 X)"
+	_ally_title.text = ALLY_HINT
+	_ally_title.tooltip_text = str(_exp_labels().get("prep_help", ""))
 	_draw_preview_links()
 	_preview_dirty = _phase == "PREP"
 	_preview_wait = 2
@@ -1094,6 +1378,10 @@ func _apply_selection() -> void:
 			(cell as UnitView).set_selected(str(slot) == _selected_slot, str(_exp_labels().get("selected", "선택됨")))
 			if str(slot) == _selected_slot:
 				sel_name = _unit_name((cell as UnitView).unit_id)
+		elif cell is Panel:
+			# 빈 칸은 평소엔 거의 투명, 대원을 고른 동안에만 "여기로 옮길 수 있어요" 강조
+			_style_placeholder(cell as Panel, _phase == "PREP" and not _quick_demo and _selected_slot != "")
+	_rebuild_weapon_panel()
 	if _phase == "PREP" and _banner_label != null:
 		if _selected_slot != "":
 			_banner_label.text = str(_exp_labels().get("move_hint", "%s")) % sel_name
@@ -1142,7 +1430,7 @@ func _add_preview_line(from_id: String, to_id: String, tag: String, is_skill: bo
 	var col: Color = TAG_COLORS.get(tag, Color.WHITE)
 	col.a = 0.85
 	var line := Line2D.new()
-	line.width = 3.0 if is_skill else 5.0
+	line.width = 4.0 if is_skill else 7.0
 	line.default_color = col
 	line.antialiased = true
 	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
@@ -1150,8 +1438,8 @@ func _add_preview_line(from_id: String, to_id: String, tag: String, is_skill: bo
 	line.joint_mode = Line2D.LINE_JOINT_ROUND
 	var mid: Vector2
 	if from_id == to_id:
-		line.points = PackedVector2Array([a + Vector2(-26, -6), a + Vector2(-16, -46), a + Vector2(0, -56), a + Vector2(16, -46), a + Vector2(26, -6)])
-		mid = a + Vector2(0, -56)
+		line.points = PackedVector2Array([a + Vector2(-34, -20), a + Vector2(-20, -70), a + Vector2(0, -84), a + Vector2(20, -70), a + Vector2(34, -20)])
+		mid = a + Vector2(0, -84)
 	else:
 		# 서로 반대 방향 연결이 겹치지 않도록 진행 방향의 오른쪽으로 살짝 비켜 그린다
 		var dir: Vector2 = (b - a).normalized() if (b - a).length() > 0.01 else Vector2(1, 0)
@@ -1160,8 +1448,10 @@ func _add_preview_line(from_id: String, to_id: String, tag: String, is_skill: bo
 		mid = (a + b) * 0.5 + off
 	line.z_index = 1
 	_preview_layer.add_child(line)
-	var icon := _make_label(str(_data["tags"].get(tag, {}).get("icon", "")), 14, col)
-	icon.position = mid - Vector2(8, 11)
+	var icon := _make_label(str(_data["tags"].get(tag, {}).get("icon", "")), 22, col)
+	icon.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	icon.add_theme_constant_override("outline_size", 6)
+	icon.position = mid - Vector2(12, 16)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.z_index = 2
 	_preview_layer.add_child(icon)
@@ -1179,6 +1469,7 @@ func _close_overlay() -> void:
 ## 화면 가운데에 패널을 띄우고 내용 VBox 를 돌려준다. 뒤 화면은 누를 수 없게 막는다.
 func _open_overlay(width: float) -> VBoxContainer:
 	_close_overlay()
+	_close_auto_log()
 	_overlay = Control.new()
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay.z_index = 80
@@ -1459,6 +1750,12 @@ func _unit_center(uid: String) -> Vector2:
 	return _beam_layer.get_global_transform().affine_inverse() * g
 
 
+func _pulse_unit(uid: String, color: Color) -> void:
+	var view: UnitView = _unit_views.get(uid)
+	if view != null and is_instance_valid(view):
+		view.pulse_border(color)
+
+
 func _flash_unit(uid: String, color: Color) -> void:
 	var view: UnitView = _unit_views.get(uid)
 	if view != null and is_instance_valid(view):
@@ -1471,7 +1768,8 @@ func _play_attack_motion(actor_id: String, target_id: String) -> void:
 	var target_view: UnitView = _unit_views.get(target_id)
 	if view == null or target_view == null or not is_instance_valid(view) or not is_instance_valid(target_view):
 		return
-	var dir: Vector2 = target_view.get_global_rect().get_center() - view.get_global_rect().get_center()
+	# 가로 전장: 아군은 오른쪽(+x), 적은 왼쪽(-x)으로 돌진 (엔진 이벤트의 actor/target 만 사용)
+	var dir: Vector2 = UnitView.attack_direction(view.is_enemy, view.get_global_rect().get_center(), target_view.get_global_rect().get_center())
 	view.play_attack(dir)
 
 
@@ -1525,7 +1823,7 @@ func _refresh_all_views() -> void:
 		_refresh_unit_view(str(uid))
 
 
-## Line2D 연쇄 빔 (같은 자리면 작은 아치)
+## Line2D 연쇄 빔 (같은 자리면 작은 아치). 굵은 본선 + 옅은 바깥 빛으로 큼직하고 선명하게.
 func _spawn_beam(from_id: String, to_id: String, color: Color, width: float) -> void:
 	if _beam_layer == null:
 		return
@@ -1533,6 +1831,15 @@ func _spawn_beam(from_id: String, to_id: String, color: Color, width: float) -> 
 	var b: Vector2 = _unit_center(to_id)
 	if a == Vector2.ZERO and b == Vector2.ZERO:
 		return
+	var pts: PackedVector2Array
+	if from_id == to_id:
+		# 자기 반응: 머리 위로 작은 아치
+		pts = PackedVector2Array([
+			a + Vector2(-34, -20), a + Vector2(-20, -70), a + Vector2(0, -84),
+			a + Vector2(20, -70), a + Vector2(34, -20)
+		])
+	else:
+		pts = PackedVector2Array([a, b])
 	var line := Line2D.new()
 	line.width = width
 	line.default_color = color
@@ -1540,47 +1847,49 @@ func _spawn_beam(from_id: String, to_id: String, color: Color, width: float) -> 
 	line.joint_mode = Line2D.LINE_JOINT_ROUND
 	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	line.end_cap_mode = Line2D.LINE_CAP_ROUND
-	if from_id == to_id:
-		# 자기 반응: 머리 위로 작은 아치
-		line.points = PackedVector2Array([
-			a + Vector2(-26, -6), a + Vector2(-16, -46), a + Vector2(0, -56),
-			a + Vector2(16, -46), a + Vector2(26, -6)
-		])
-	else:
-		line.points = PackedVector2Array([a, b])
+	line.points = pts
 	line.z_index = 5
 	_beam_layer.add_child(line)
+	var glow := Line2D.new()
+	glow.width = width * 2.4
+	glow.default_color = Color(color.r, color.g, color.b, 0.28)
+	glow.joint_mode = Line2D.LINE_JOINT_ROUND
+	glow.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	glow.end_cap_mode = Line2D.LINE_CAP_ROUND
+	glow.points = pts
+	glow.z_index = -1
+	line.add_child(glow)
 	line.modulate = Color(1, 1, 1, 1)
 	var tw := line.create_tween()
-	tw.tween_interval(0.10)
-	tw.tween_property(line, "modulate:a", 0.0, 0.38)
+	tw.tween_interval(0.12)
+	tw.tween_property(line, "modulate:a", 0.0, 0.40)
 	tw.tween_callback(func():
 		if is_instance_valid(line):
 			line.queue_free()
 	)
 
 
-## 떠오르는 피해/보호막 라벨
-func _spawn_float(text: String, world_pos: Vector2, color: Color, font_size: int = 20, offset: Vector2 = Vector2.ZERO) -> void:
+## 떠오르는 피해/보호막 라벨 (18~36px, 두꺼운 외곽선)
+func _spawn_float(text: String, world_pos: Vector2, color: Color, font_size: int = 22, offset: Vector2 = Vector2.ZERO) -> void:
 	if _beam_layer == null:
 		return
 	var lbl := Label.new()
 	lbl.text = text
 	lbl.add_theme_font_size_override("font_size", font_size)
 	lbl.add_theme_color_override("font_color", color)
-	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	lbl.add_theme_constant_override("outline_size", 6)
+	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+	lbl.add_theme_constant_override("outline_size", 8)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.size = Vector2(160, 26)
-	var p: Vector2 = world_pos + offset - Vector2(80, 40)
+	lbl.size = Vector2(240, float(font_size) + 14.0)
+	var p: Vector2 = world_pos + offset - Vector2(120, 50)
 	lbl.position = p
 	lbl.z_index = 20
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_beam_layer.add_child(lbl)
 	var tw := lbl.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(lbl, "position", p + Vector2(0, -40), 0.75).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tw.tween_property(lbl, "modulate:a", 0.0, 0.75).set_delay(0.20)
+	tw.tween_property(lbl, "position", p + Vector2(0, -44), 0.85).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.75).set_delay(0.30)
 	tw.set_parallel(false)
 	tw.tween_callback(func():
 		if is_instance_valid(lbl):

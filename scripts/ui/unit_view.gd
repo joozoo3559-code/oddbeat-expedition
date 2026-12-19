@@ -1,5 +1,6 @@
 extends Control
-## 2D 캐릭터 타일 — 플레이스홀더 Polygon2D 몸체 + 무기 아이콘 + HP 바 + 보호막 표시
+## 2D 캐릭터 타일 (가로 전장) — 반투명 발판 + 큰 도트 스프라이트 + HP 바 + 보호막 + 작은 무기 뱃지
+## 타일 안에는 설명 글자를 두지 않는다(이름·상태 배지·HP·보호막·무기 아이콘만).
 ## 몸체는 32비트 도트 스프라이트(TextureRect). 텍스처를 못 불러오면 Polygon2D 육각형 폴백.
 
 ## 스프라이트 매핑은 이 파일 한 곳에서만 정한다(battle_board 는 sprite_path_for 결과만 넘김).
@@ -9,10 +10,18 @@ const ENEMY_SPRITES := {"wolf": "enemy_wolf.png", "hunter": "enemy_hunter.png", 
 ## 원본이 오른쪽을 보는 적만 뒤집는다(적은 왼쪽을 봐야 함). 늑대·경비병·보스는 원본이 이미 왼쪽.
 const ENEMY_FLIP_H := {"hunter": true}
 const SOCIO_RANGER_SPRITE := "sociopath_ranger.png"
-const SPRITE_AREA := Rect2(2, 20, 64, 76)
+## 스프라이트 표시 영역: 높이 134px (이전 76px 의 약 1.8배, 256×256 원본 비율 유지)
+const SPRITE_AREA := Rect2(4, 0, 160, 134)
 
-const TILE_W := 180.0
-const TILE_H := 120.0
+const TILE_W := 168.0
+const TILE_H := 150.0
+
+const ALLY_FILL := Color(0.45, 0.70, 1.0, 0.13)
+const ALLY_EDGE := Color(0.62, 0.82, 1.0, 0.50)
+const ALLY_PLATFORM := Color(0.62, 0.84, 1.0, 0.36)
+const ENEMY_FILL := Color(1.0, 0.40, 0.35, 0.13)
+const ENEMY_EDGE := Color(1.0, 0.52, 0.46, 0.50)
+const ENEMY_PLATFORM := Color(1.0, 0.56, 0.50, 0.36)
 
 var unit_id: String = ""
 var is_enemy: bool = false
@@ -25,10 +34,17 @@ var _flip_h: bool = false
 var _ko: bool = false
 var _flash_tween: Tween = null
 var _weapon_label: Label
+var _weapon_badge: Panel
+var _weapon_style: StyleBoxFlat
+var _solo_label: Label
+var _platform: Panel
+var _platform_style: StyleBoxFlat
+var _hp_fill: StyleBoxFlat
+var _has_solo: bool = false
+var _solo_color: Color = Color.WHITE
+var _pulse_tween: Tween = null
+var _last_attack_dir: Vector2 = Vector2.ZERO
 var _name_label: Label
-var _slot_label: Label
-var _person_label: Label
-var _badge_label: Label
 var _shield_label: Label
 var _hp_bar: ProgressBar
 var _hp_label: Label
@@ -36,9 +52,6 @@ var _ko_overlay: ColorRect
 var _ko_label: Label
 var _bg: Panel
 var _bg_style: StyleBoxFlat
-var _solo_label: Label
-var _weapon_shape: Polygon2D
-var _weapon_id: String = ""
 var _motion_tween: Tween = null
 var _home: Vector2 = Vector2.ZERO
 var _spark: Polygon2D
@@ -70,6 +83,23 @@ static func load_sprite(path: String) -> Texture2D:
 	return load(path) as Texture2D
 
 
+
+
+## 공격 돌진 방향(좌↔우 기준): 대상이 오른쪽이면 +x, 왼쪽이면 -x. 높이 차이는 살짝만 기울인다.
+## 같은 x 라면 진영 기본값(아군=오른쪽, 적=왼쪽). 순수 연출 계산이라 판정과 무관.
+static func attack_direction(from_is_enemy: bool, from_center: Vector2, to_center: Vector2) -> Vector2:
+	var dx: float = to_center.x - from_center.x
+	var sx: float = -1.0 if from_is_enemy else 1.0
+	if dx > 0.5:
+		sx = 1.0
+	elif dx < -0.5:
+		sx = -1.0
+	var ty: float = 0.0
+	if absf(dx) > 1.0:
+		ty = clampf((to_center.y - from_center.y) / absf(dx), -0.35, 0.35)
+	return Vector2(sx, ty)
+
+
 func _init() -> void:
 	custom_minimum_size = Vector2(TILE_W, TILE_H)
 	size = Vector2(TILE_W, TILE_H)
@@ -85,22 +115,23 @@ func configure(info: Dictionary) -> void:
 	_body_color = Color(str(info.get("body_color", "#8fb4ff")))
 	_body.color = _body_color
 	_flip_h = bool(info.get("sprite_flip_h", false))
+	_apply_team_style()
 	_set_sprite(str(info.get("sprite", "")))
 	_ko = false
 	_name_label.text = str(info.get("name", ""))
-	_slot_label.text = str(info.get("slot_text", ""))
-	_person_label.text = str(info.get("person_text", ""))
-	_badge_label.text = str(info.get("badge_text", ""))
-	var badge_color: Color = Color(str(info.get("badge_color", "#9fb3d9")))
-	_badge_label.add_theme_color_override("font_color", badge_color)
 	_weapon_label.text = str(info.get("weapon_icon", ""))
-	_weapon_label.visible = _weapon_label.text != ""
-	_weapon_id = str(info.get("weapon_id", ""))
-	_set_weapon_shape(_weapon_id)
+	_weapon_badge.visible = _weapon_label.text != ""
+	var is_variation: bool = bool(info.get("weapon_variation", false))
+	var wcol: Color = Color("#ffb347") if is_variation else Color("#9fb3d9")
+	_weapon_style.border_color = wcol
+	_weapon_style.set_border_width_all(2 if is_variation else 1)
+	_weapon_label.add_theme_color_override("font_color", wcol)
+	_has_solo = false
 	_ko_overlay.visible = false
 	_ko_label.visible = false
 	_reset_motion()
 	modulate = Color(1, 1, 1, 1)
+	_apply_border()
 	_apply_sprite_state()
 
 
@@ -114,7 +145,7 @@ func refresh(unit: Dictionary) -> void:
 	_hp_bar.value = float(hp)
 	_hp_label.text = "%d / %d" % [hp, max_hp]
 	if shield > 0:
-		_shield_label.text = "🛡️ 보호막 %d" % shield
+		_shield_label.text = "🛡️ %d" % shield
 		_shield_label.visible = true
 	else:
 		_shield_label.text = ""
@@ -138,16 +169,17 @@ func set_solo_badge(text: String, color: Color) -> void:
 	_solo_label.text = text
 	_solo_label.add_theme_color_override("font_color", color)
 	_solo_label.visible = true
-	_bg_style.border_color = color
-	_bg_style.set_border_width_all(2)
+	_has_solo = true
+	_solo_color = color
+	_apply_border()
 
 
 func clear_solo_badge() -> void:
 	_ensure_built()
 	_solo_label.text = ""
 	_solo_label.visible = false
-	_bg_style.border_color = Color("#2e3858")
-	_bg_style.set_border_width_all(1)
+	_has_solo = false
+	_apply_border()
 
 
 ## 준비 단계 선택 표시: 두꺼운 금색 테두리 + "선택됨" 이름표(색만이 아니라 글자도 병기).
@@ -163,6 +195,18 @@ func is_selected() -> bool:
 	return _selected
 
 
+## 연쇄 대상 등을 잠깐 하늘색/금색 테두리로 알린다(연출 전용).
+func pulse_border(color: Color) -> void:
+	_ensure_built()
+	if _pulse_tween != null and _pulse_tween.is_valid():
+		_pulse_tween.kill()
+	_bg_style.border_color = Color(color.r, color.g, color.b, 0.95)
+	_bg_style.set_border_width_all(3)
+	_pulse_tween = create_tween()
+	_pulse_tween.tween_interval(0.45)
+	_pulse_tween.tween_callback(_apply_border)
+
+
 ## 반응·피해 순간의 짧은 깜빡임
 func flash(color: Color = Color(1, 1, 1, 1)) -> void:
 	if _flash_tween != null and _flash_tween.is_valid():
@@ -171,6 +215,25 @@ func flash(color: Color = Color(1, 1, 1, 1)) -> void:
 	_flash_tween = create_tween()
 	_flash_tween.tween_property(self, "modulate", Color(1, 1, 1, 1), 0.22)
 	_flash_tween.tween_callback(func(): modulate = Color(1, 1, 1, 1))
+
+
+func _apply_team_style() -> void:
+	_bg_style.bg_color = ENEMY_FILL if is_enemy else ALLY_FILL
+	_platform_style.bg_color = ENEMY_PLATFORM if is_enemy else ALLY_PLATFORM
+	_platform_style.border_color = ENEMY_EDGE if is_enemy else ALLY_EDGE
+	_hp_fill.bg_color = Color("#ff7a6b") if is_enemy else Color("#6fe3a1")
+
+
+## 테두리: 소시오패스 상태가 있으면 그 색(2px), 없으면 진영색(1px).
+func _apply_border() -> void:
+	if _bg_style == null:
+		return
+	if _has_solo:
+		_bg_style.border_color = _solo_color
+		_bg_style.set_border_width_all(2)
+	else:
+		_bg_style.border_color = ENEMY_EDGE if is_enemy else ALLY_EDGE
+		_bg_style.set_border_width_all(1)
 
 
 func _set_sprite(path: String) -> void:
@@ -195,35 +258,15 @@ func sprite_path() -> String:
 	return _sprite_path
 
 
-## 무기별 2D 도형 (정식 아트 전 플레이스홀더). S=검 · T=지팡이 · B=활. 이모지 라벨은 그대로 둔다.
-const WEAPON_SHAPES := {
-	"S": {"color": "#e6ecff", "pts": [Vector2(-2, -22), Vector2(2, -22), Vector2(4, 6), Vector2(9, 6), Vector2(9, 9), Vector2(-9, 9), Vector2(-9, 6), Vector2(-4, 6)]},
-	"T": {"color": "#d7a8ff", "pts": [Vector2(-2, -12), Vector2(2, -12), Vector2(2, 20), Vector2(-2, 20)], "tip": [Vector2(0, -26), Vector2(7, -17), Vector2(0, -9), Vector2(-7, -17)]},
-	"B": {"color": "#ffd9a0", "pts": [Vector2(-9, -20), Vector2(-5, -20), Vector2(5, -2), Vector2(-5, 16), Vector2(-9, 16), Vector2(0, -2)]}
-}
-
-
-func _set_weapon_shape(weapon_id: String) -> void:
-	for c in _weapon_shape.get_children():
-		c.queue_free()
-	var def: Dictionary = WEAPON_SHAPES.get(weapon_id, {})
-	_weapon_shape.visible = not def.is_empty()
-	if def.is_empty():
-		return
-	_weapon_shape.color = Color(str(def["color"]))
-	_weapon_shape.polygon = PackedVector2Array(def["pts"])
-	if def.has("tip"):
-		var tip := Polygon2D.new()
-		tip.polygon = PackedVector2Array(def["tip"])
-		tip.color = Color("#7ad7ff")
-		_weapon_shape.add_child(tip)
-
-
 ## 타격 모션: 대상 방향(전역 방향 벡터)으로 짧게 돌진했다가 제자리로 돌아온다. 연출 전용.
-func play_attack(direction: Vector2, distance: float = 26.0) -> void:
+## 방향 벡터가 없으면 아군은 오른쪽(+x), 적은 왼쪽(-x).
+func play_attack(direction: Vector2, distance: float = 36.0) -> void:
 	_reset_motion()
 	_home = position
-	var dir: Vector2 = direction.normalized() if direction.length() > 0.01 else Vector2(0, -1)
+	var dir: Vector2 = Vector2.LEFT if is_enemy else Vector2.RIGHT
+	if direction.length() > 0.01:
+		dir = direction.normalized()
+	_last_attack_dir = dir
 	var home: Vector2 = _home
 	_motion_tween = create_tween()
 	_motion_tween.tween_property(self, "position", home + dir * distance, 0.07).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
@@ -259,10 +302,10 @@ func play_reaction_jump(color: Color = Color(1, 0.9, 0.5, 1)) -> void:
 	var home: Vector2 = _home
 	_spark.color = Color(color.r, color.g, color.b, 0.95)
 	_spark.visible = true
-	_spark.scale = Vector2(0.6, 0.6)
+	_spark.scale = Vector2(0.9, 0.9)
 	_motion_tween = create_tween()
-	_motion_tween.tween_property(self, "position", home + Vector2(0, -14), 0.09).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	_motion_tween.parallel().tween_property(_spark, "scale", Vector2(1.4, 1.4), 0.09)
+	_motion_tween.tween_property(self, "position", home + Vector2(0, -16), 0.09).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.parallel().tween_property(_spark, "scale", Vector2(2.0, 2.0), 0.09)
 	_motion_tween.tween_property(self, "position", home, 0.11).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
 	_motion_tween.parallel().tween_property(_spark, "color:a", 0.0, 0.11)
 	_motion_tween.tween_callback(func():
@@ -290,26 +333,54 @@ func _reset_motion() -> void:
 		_spark.visible = false
 
 
+func _make_text(pos: Vector2, sz: Vector2, font_size: int, color: Color) -> Label:
+	var lbl := Label.new()
+	lbl.position = pos
+	lbl.size = sz
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color)
+	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	lbl.add_theme_constant_override("outline_size", 4)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return lbl
+
+
 func _ensure_built() -> void:
 	if _built:
 		return
 	_built = true
 
+	# 타일 바탕: 거의 투명한 얇은 얼음/돌 판 (불투명 카드 아님)
 	_bg = Panel.new()
 	_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color("#1b2135")
-	sb.border_color = Color("#2e3858")
+	sb.bg_color = ALLY_FILL
+	sb.border_color = ALLY_EDGE
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(8)
+	sb.set_corner_radius_all(10)
 	_bg.add_theme_stylebox_override("panel", sb)
 	_bg_style = sb
 	add_child(_bg)
 
-	# 몸체: Polygon2D 육각형 플레이스홀더
+	# 발판: 캐릭터 발밑의 납작한 반투명 얼음판
+	_platform = Panel.new()
+	_platform.position = Vector2(10, 110)
+	_platform.size = Vector2(148, 28)
+	_platform.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = ALLY_PLATFORM
+	psb.border_color = ALLY_EDGE
+	psb.set_border_width_all(1)
+	psb.set_corner_radius_all(14)
+	_platform.add_theme_stylebox_override("panel", psb)
+	_platform_style = psb
+	add_child(_platform)
+
+	# 몸체: Polygon2D 육각형 플레이스홀더 (스프라이트를 못 불러올 때만 보임)
 	_body = Polygon2D.new()
-	_body.position = Vector2(38, 60)
+	_body.position = Vector2(TILE_W * 0.5, 70)
+	_body.scale = Vector2(1.8, 1.8)
 	_body.polygon = PackedVector2Array([
 		Vector2(0, -28), Vector2(22, -13), Vector2(22, 13),
 		Vector2(0, 28), Vector2(-22, 13), Vector2(-22, -13)
@@ -317,7 +388,7 @@ func _ensure_built() -> void:
 	_body.color = _body_color
 	add_child(_body)
 
-	# 스프라이트: 256×256 도트를 비율 유지·가운데 정렬·nearest 로 표시
+	# 스프라이트: 256×256 도트를 비율 유지·가운데 정렬·nearest 로 크게 표시
 	_sprite = TextureRect.new()
 	_sprite.position = SPRITE_AREA.position
 	_sprite.size = SPRITE_AREA.size
@@ -328,106 +399,72 @@ func _ensure_built() -> void:
 	_sprite.visible = false
 	add_child(_sprite)
 
-	# 무기 아이콘 (이모지 텍스트)
-	_weapon_label = Label.new()
-	_weapon_label.position = Vector2(40, 68)
-	_weapon_label.size = Vector2(28, 28)
-	_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_weapon_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_weapon_label.add_theme_font_size_override("font_size", 16)
-	_weapon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_weapon_label)
-
-	# 무기 모양(검/지팡이/활) — 몸체 오른쪽 아래에 비스듬히
-	_weapon_shape = Polygon2D.new()
-	_weapon_shape.position = Vector2(14, 84)
-	_weapon_shape.rotation = 0.5
-	_weapon_shape.scale = Vector2(0.55, 0.55)
-	_weapon_shape.visible = false
-	add_child(_weapon_shape)
-
-	_name_label = Label.new()
-	_name_label.position = Vector2(8, 4)
-	_name_label.size = Vector2(116, 18)
-	_name_label.add_theme_font_size_override("font_size", 13)
-	_name_label.add_theme_color_override("font_color", Color("#f2f6ff"))
+	# 이름(작게) — 왼쪽 위
+	_name_label = _make_text(Vector2(6, 2), Vector2(92, 18), 12, Color("#f2f6ff"))
 	_name_label.clip_text = true
-	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_name_label)
 
-	_slot_label = Label.new()
-	_slot_label.position = Vector2(122, 4)
-	_slot_label.size = Vector2(52, 18)
-	_slot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_slot_label.add_theme_font_size_override("font_size", 12)
-	_slot_label.add_theme_color_override("font_color", Color("#9fb3d9"))
-	_slot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_slot_label)
-
-	_person_label = Label.new()
-	_person_label.position = Vector2(66, 20)
-	_person_label.size = Vector2(110, 32)
-	_person_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_person_label.add_theme_font_size_override("font_size", 10)
-	_person_label.add_theme_color_override("font_color", Color("#c6d4f0"))
-	_person_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_person_label)
-
-	_badge_label = Label.new()
-	_badge_label.position = Vector2(66, 50)
-	_badge_label.size = Vector2(112, 16)
-	_badge_label.clip_text = true
-	_badge_label.add_theme_font_size_override("font_size", 10)
-	_badge_label.add_theme_color_override("font_color", Color("#9fb3d9"))
-	_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_badge_label)
-
-	_shield_label = Label.new()
-	_shield_label.position = Vector2(66, 66)
-	_shield_label.size = Vector2(112, 16)
-	_shield_label.add_theme_font_size_override("font_size", 11)
-	_shield_label.add_theme_color_override("font_color", Color("#7ad7ff"))
-	_shield_label.visible = false
-	_shield_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_shield_label)
-
 	# 소시오패스 상태 배지(각성 / 광란 / 붙어 있음) — 엔진 상태를 읽어 battle_board 가 채운다
-	_solo_label = Label.new()
-	_solo_label.position = Vector2(66, 80)
-	_solo_label.size = Vector2(112, 16)
+	_solo_label = _make_text(Vector2(6, 19), Vector2(156, 16), 11, Color("#c9a8ff"))
 	_solo_label.clip_text = true
-	_solo_label.add_theme_font_size_override("font_size", 10)
 	_solo_label.visible = false
-	_solo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_solo_label)
 
+	# 보호막 표시: 🛡️ N
+	_shield_label = _make_text(Vector2(8, 118), Vector2(80, 16), 12, Color("#7ad7ff"))
+	_shield_label.visible = false
+	add_child(_shield_label)
+
+	# 발치의 얇은 HP 바
 	_hp_bar = ProgressBar.new()
-	_hp_bar.position = Vector2(8, 98)
-	_hp_bar.size = Vector2(164, 14)
-	_hp_bar.show_percentage = false
+	_hp_bar.show_percentage = false  # 먼저 꺼야 최소 높이가 글자 높이로 커지지 않는다
+	_hp_bar.custom_minimum_size = Vector2(124, 11)
+	_hp_bar.position = Vector2(8, 137)
+	_hp_bar.size = Vector2(124, 11)
 	_hp_bar.min_value = 0.0
 	_hp_bar.max_value = 100.0
 	_hp_bar.value = 100.0
 	_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color("#6fe3a1")
-	fill.set_corner_radius_all(4)
+	_hp_fill = StyleBoxFlat.new()
+	_hp_fill.bg_color = Color("#6fe3a1")
+	_hp_fill.set_corner_radius_all(4)
 	var back := StyleBoxFlat.new()
-	back.bg_color = Color("#2a3350")
+	back.bg_color = Color(0.06, 0.08, 0.14, 0.75)
 	back.set_corner_radius_all(4)
-	_hp_bar.add_theme_stylebox_override("fill", fill)
+	_hp_bar.add_theme_stylebox_override("fill", _hp_fill)
 	_hp_bar.add_theme_stylebox_override("background", back)
 	add_child(_hp_bar)
 
 	_hp_label = Label.new()
-	_hp_label.position = Vector2(8, 98)
-	_hp_label.size = Vector2(164, 14)
+	_hp_label.position = Vector2(8, 134)
+	_hp_label.size = Vector2(124, 13)
 	_hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hp_label.add_theme_font_size_override("font_size", 9)
 	_hp_label.add_theme_color_override("font_color", Color("#0b0f1a"))
 	_hp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hp_label)
+
+	# 무기 아이콘 — 오른쪽 아래 작은 뱃지(변칙이면 주황 테두리)
+	_weapon_badge = Panel.new()
+	_weapon_badge.position = Vector2(136, 122)
+	_weapon_badge.size = Vector2(28, 26)
+	_weapon_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_style = StyleBoxFlat.new()
+	_weapon_style.bg_color = Color(0.04, 0.06, 0.11, 0.75)
+	_weapon_style.border_color = Color("#9fb3d9")
+	_weapon_style.set_border_width_all(1)
+	_weapon_style.set_corner_radius_all(7)
+	_weapon_badge.add_theme_stylebox_override("panel", _weapon_style)
+	_weapon_badge.visible = false
+	add_child(_weapon_badge)
+	_weapon_label = Label.new()
+	_weapon_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_weapon_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_weapon_label.add_theme_font_size_override("font_size", 15)
+	_weapon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_badge.add_child(_weapon_label)
 
 	_hit_overlay = ColorRect.new()
 	_hit_overlay.size = Vector2(TILE_W, TILE_H)
@@ -437,7 +474,7 @@ func _ensure_built() -> void:
 	add_child(_hit_overlay)
 
 	_spark = Polygon2D.new()
-	_spark.position = Vector2(38, 60)
+	_spark.position = Vector2(TILE_W * 0.5, 70)
 	_spark.polygon = PackedVector2Array([
 		Vector2(0, -34), Vector2(7, -10), Vector2(30, 0), Vector2(7, 10),
 		Vector2(0, 34), Vector2(-7, 10), Vector2(-30, 0), Vector2(-7, -10)
@@ -452,26 +489,20 @@ func _ensure_built() -> void:
 	sel.bg_color = Color(1.0, 0.82, 0.25, 0.10)
 	sel.border_color = Color("#ffd166")
 	sel.set_border_width_all(4)
-	sel.set_corner_radius_all(8)
+	sel.set_corner_radius_all(10)
 	_select_frame.add_theme_stylebox_override("panel", sel)
 	_select_frame.visible = false
 	add_child(_select_frame)
 
-	_select_label = Label.new()
-	_select_label.position = Vector2(8, 74)
-	_select_label.size = Vector2(56, 18)
-	_select_label.add_theme_font_size_override("font_size", 11)
-	_select_label.add_theme_color_override("font_color", Color("#ffd166"))
-	_select_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	_select_label.add_theme_constant_override("outline_size", 4)
-	_select_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_select_label = _make_text(Vector2(96, 2), Vector2(68, 18), 12, Color("#ffd166"))
+	_select_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_select_label.visible = false
 	add_child(_select_label)
 
 	_ko_overlay = ColorRect.new()
 	_ko_overlay.position = Vector2(0, 0)
 	_ko_overlay.size = Vector2(TILE_W, TILE_H)
-	_ko_overlay.color = Color(0.05, 0.07, 0.12, 0.55)
+	_ko_overlay.color = Color(0.05, 0.07, 0.12, 0.45)
 	_ko_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ko_overlay.visible = false
 	add_child(_ko_overlay)
@@ -482,10 +513,10 @@ func _ensure_built() -> void:
 	_ko_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ko_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_ko_label.text = "KO"
-	_ko_label.add_theme_font_size_override("font_size", 30)
+	_ko_label.add_theme_font_size_override("font_size", 34)
 	_ko_label.add_theme_color_override("font_color", Color("#ff8a8a"))
 	_ko_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	_ko_label.add_theme_constant_override("outline_size", 5)
+	_ko_label.add_theme_constant_override("outline_size", 6)
 	_ko_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ko_label.visible = false
 	add_child(_ko_label)
