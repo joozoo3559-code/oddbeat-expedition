@@ -381,10 +381,10 @@ func auto_place(run: Dictionary) -> Dictionary:
 
 ## 준비 미리보기(PR2 build_preview). meta 는 스냅샷 랭크.
 func preview_of(run: Dictionary) -> Dictionary:
-	return pv.build_preview(run["roster"], _slots_clean(run), meta_args(run), encounter_id_for(run))
+	return pv.build_preview(run["roster"], placed_slots(run), meta_args(run), encounter_id_for(run))
 
 
-func _slots_clean(run: Dictionary) -> Dictionary:
+func placed_slots(run: Dictionary) -> Dictionary:
 	var s: Dictionary = {}
 	for sid in slot_ids:
 		if run["slots"].get(sid, null) != null:
@@ -627,7 +627,7 @@ func _row_warn(run: Dictionary, entity_id: String, gear: Dictionary) -> bool:
 	for r in ros:
 		if str(r["entity_id"]) == entity_id:
 			r["gear"] = gear.duplicate(true)
-	var p: Dictionary = pv.build_preview(ros, _slots_clean(run), meta_args(run), "")
+	var p: Dictionary = pv.build_preview(ros, placed_slots(run), meta_args(run), "")
 	if not p["ok"]:
 		return false
 	for u in p["units"]:

@@ -41,7 +41,7 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"run_train_title", "run_btn_recruit", "run_btn_train", "run_party_full", "run_empath_plus",
 	"run_cand_count", "run_k_max", "run_train_line", "run_recruit_info", "run_settle_title", "run_cleared",
 	"run_gain", "run_gain_base", "run_gain_escape", "run_gain_zero", "run_total", "run_btn_lobby", "run_saved",
-	"run_load_failed"]
+	"run_load_failed", "run_row_front", "run_row_back", "run_unplaced", "run_detail_hint", "run_claimed", "run_snatch_detail", "run_result_hint"]
 
 # ───────────────────────── 로드 ─────────────────────────
 

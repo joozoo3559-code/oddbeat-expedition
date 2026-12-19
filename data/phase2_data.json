@@ -614,7 +614,7 @@
     "run_btn_recruit": "영입",
     "run_btn_train": "단련 +1",
     "run_party_full": "파티가 가득 찼어요 — 이번에는 단련만 할 수 있어요.",
-    "run_empath_plus": "인싸 +1칸",
+    "run_empath_plus": "인싸 +{n}칸",
     "run_cand_count": "후보 {n}명",
     "run_k_max": "기량 최대",
     "run_train_line": "기량 {a} → {b} · 최대 HP {h0} → {h1} · 공격 {p0}% → {p1}%",
@@ -628,7 +628,14 @@
     "run_total": "보유 서리 조각 {n}",
     "run_btn_lobby": "로비로 돌아가기",
     "run_saved": "저장했어요",
-    "run_load_failed": "저장 파일을 불러올 수 없어요: {c}"
+    "run_load_failed": "저장 파일을 불러올 수 없어요: {c}",
+    "run_row_front": "앞",
+    "run_row_back": "뒤",
+    "run_unplaced": "미배치",
+    "run_detail_hint": "대원을 눌러 자세히 봐요.",
+    "run_claimed": "{n}에게 전리품을 줬어요.",
+    "run_snatch_detail": "욕심쟁이 장비 경험 +1",
+    "run_result_hint": "전투가 끝났어요."
   },
   "tags": [
     {
