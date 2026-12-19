@@ -1618,7 +1618,7 @@
     "standard_weapons": {"W": "sword", "M": "staff", "R": "bow", "H": "staff"},
     "standard_rows": {"W": "F", "R": "F", "M": "B", "H": "B"},
     "beginner_passes": 2,
-    "forge_cost": 5,
+    "forge_cost": 10,
     "forge_xp_gain": 1,
     "forge_limit": 2
   },
