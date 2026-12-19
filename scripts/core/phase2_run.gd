@@ -403,6 +403,11 @@ func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo") -> D
 	return {"ok": true, "errors": [], "run": run}
 
 
+## 시작 대원 선택 수 = 1 + (최대 인원 5명 해금이면 1). 런 시작 스냅샷만 읽는다.
+func start_pick_count(run: Dictionary) -> int:
+	return 1 + (1 if node_effect(run["meta_snapshot"], "party_cap_add") > 0 else 0)
+
+
 func _next_entity_id(run: Dictionary) -> String:
 	var n: int = int(run["next_unit_serial"])
 	run["next_unit_serial"] = n + 1
@@ -427,12 +432,16 @@ func choose_start(run: Dictionary, cand_id: String, starter_weapon: String = "")
 			return _fail("DATA_BAD_ENUM", "starter_weapon", starter_weapon, "알 수 없는 장비")
 		weapon = starter_weapon
 	var unit: Dictionary = make_unit(_next_entity_id(run), cand, weapon)
-	run["roster"] = [unit]
+	run["roster"].append(unit)
+	# 최대 인원 5명 해금이면 시작 대원을 2명 고른다: 남은 선택이 있으면 같은 후보 목록(고른 후보 제외)에서 계속 START_DRAFT
+	if run["roster"].size() < start_pick_count(run):
+		run["pending_candidates"] = run["pending_candidates"].filter(func(c): return str(c["entity_id"]) != cand_id)
+		return {"ok": true, "errors": [], "unit": unit, "placed": false, "more": start_pick_count(run) - run["roster"].size()}
 	run["pending_candidates"] = []
 	run["phase"] = "PREPARE"
 	run["e"] = 1
 	var placed: Dictionary = auto_place(run)
-	return {"ok": true, "errors": [], "unit": unit, "placed": placed["ok"]}
+	return {"ok": true, "errors": [], "unit": unit, "placed": placed["ok"], "more": 0}
 
 
 # ───────────────────────── 준비 · 배치 ─────────────────────────

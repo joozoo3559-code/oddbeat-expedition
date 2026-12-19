@@ -585,6 +585,7 @@
     "meta_desc_unlock_loot_reroll": "한 원정에 한 번 전리품 종류를 다시 뽑아요",
     "meta_desc_unlock_starter": "시작 동료의 장비를 4종 중에서 골라요",
     "run_draft_title": "함께 시작할 동료를 골라요",
+    "run_draft_title_multi": "동료 {n}명을 고르세요 ({a}/{n})",
     "run_draft_confirm": "선택 확정",
     "run_starter_title": "처음 장비를 골라요 (기본은 후보의 장비)",
     "run_unit_line": "{race} · {cls}",

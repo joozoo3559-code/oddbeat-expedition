@@ -50,6 +50,7 @@ func _initialize() -> void:
 	_t_difficulty_data()
 	_t_sim()
 	_t_party5()
+	_t_draft2()
 	_t_coins()
 	_t_jackpot()
 	_t_nodes()
@@ -83,8 +84,14 @@ func profile_with(upg: Dictionary = {}, nodes: Dictionary = {}, shard: int = 0) 
 func started(seed_in: int = 42, upg: Dictionary = {}, nodes: Dictionary = {}) -> Array:
 	var p: Dictionary = profile_with(upg, nodes)
 	var run: Dictionary = rr.start_run(p, seed_in)["run"]
-	rr.choose_start(run, "cand_1")
+	_draft_all(run)
 	return [p, run]
+
+
+## 시작 후보를 앞에서부터 필요한 수만큼(해금이면 2명) 고른다.
+func _draft_all(run: Dictionary) -> void:
+	while str(run["phase"]) == "START_DRAFT":
+		rr.choose_start(run, str(run["pending_candidates"][0]["entity_id"]))
 
 
 func unit(id: String, race: String, cls: String, pers: String, w: String = "sword", k: int = 0) -> Dictionary:
@@ -202,6 +209,7 @@ func _play(seed_in: int, ranks: Dictionary, smart: bool) -> Array:
 				bestv = int(sc.get("score", 0))
 				pick = i
 	rr.choose_start(run, cands[pick]["entity_id"])
+	_draft_all(run)
 	var res: Array = []
 	var guard: int = 0
 	while str(run["phase"]) != "END" and guard < 10:
@@ -337,6 +345,63 @@ func _t_party5() -> void:
 	check(full[1]["pending_candidates"].is_empty() and not rr.can_recruit_now(full[1])["ok"], "5명이면 영입 후보 없음")
 	var th: Dictionary = pv.threat("frost_03", 5)
 	check(not th.is_empty() and th["n"] == 5, "n=5 위협 미리보기 존재")
+
+
+# ───────────────────────── 4-1. 시작 대원 2명(최대 인원 5명 해금) ─────────────────────────
+
+func _t_draft2() -> void:
+	# 기본: 1명만 — 한 번 고르면 PREPARE, 두 번째 선택은 거절
+	var p0: Dictionary = profile_with()
+	var r0: Dictionary = rr.start_run(p0, 61)["run"]
+	check(rr.start_pick_count(r0) == 1, "시작 선택 수: 기본 1")
+	var c0: String = str(r0["pending_candidates"][0]["entity_id"])
+	check(rr.choose_start(r0, c0)["ok"] and str(r0["phase"]) == "PREPARE" and r0["roster"].size() == 1, "기본: 1회 선택 → PREPARE · 대원 1명")
+	check(not rr.choose_start(r0, "cand_2")["ok"] and r0["roster"].size() == 1, "기본: 두 번째 시작 선택 거부")
+	# 해금: 2명
+	var p1: Dictionary = profile_with({}, {"unlock_party5": 1})
+	var run: Dictionary = rr.start_run(p1, 61)["run"]
+	check(rr.start_pick_count(run) == 2, "시작 선택 수: unlock_party5 → 2")
+	var first: String = str(run["pending_candidates"][0]["entity_id"])
+	var cnt: int = run["pending_candidates"].size()
+	var r1: Dictionary = rr.choose_start(run, first)
+	check(r1["ok"] and str(run["phase"]) == "START_DRAFT" and run["roster"].size() == 1 and int(r1["more"]) == 1, "첫 선택 후에도 START_DRAFT 유지")
+	check(run["pending_candidates"].size() == cnt - 1 and not run["pending_candidates"].any(func(c): return str(c["entity_id"]) == first), "고른 후보는 목록에서 제외(중복 0)")
+	check(not rr.choose_start(run, first)["ok"], "같은 후보 두 번 선택 거부")
+	var second: String = str(run["pending_candidates"][0]["entity_id"])
+	check(rr.choose_start(run, second)["ok"] and str(run["phase"]) == "PREPARE" and run["pending_candidates"].is_empty(), "두 번째 선택 → PREPARE")
+	check(run["roster"].size() == 2 and str(run["roster"][0]["entity_id"]) == "a_0001" and str(run["roster"][1]["entity_id"]) == "a_0002", "로스터 2명 · a_0001 · a_0002")
+	# E1~E3 영입 3번 → E4 5명
+	var bat: String = ""
+	for e in range(1, 4):
+		rr.auto_place(run)
+		rr.begin_battle(run)
+		check(rr.finish_battle(p1, run, "WIN", [])["ok"], "E%d 승리 처리" % e)
+		rr.sell_loot(run)
+		check(rr.can_recruit_now(run)["ok"] or rr.coins_of(run) < 3, "E%d 영입 단계" % e)
+		run["coins"] = maxi(rr.coins_of(run), 3)
+		check(rr.recruit(run, str(run["pending_candidates"][0]["entity_id"]))["ok"], "E%d 영입" % e)
+	check(int(run["e"]) == 4 and run["roster"].size() == 5 and rr.party_cap(run) == 5, "E4 로스터 5명 · party_cap 5")
+	rr.auto_place(run)
+	var placed: int = 0
+	for sid in rr.slot_ids:
+		if run["slots"][sid] != null:
+			placed += 1
+	check(placed == 5 and rr.all_placed(run), "5인 배치 — 6칸 중 빈칸 1")
+	check(rr.validate_run(run).is_empty(), "5인 런 validate_run 통과")
+	var th: Dictionary = pv.threat("frost_04", 5)
+	check(int(th["enemy_hp_pct"]) == 275 and int(th["enemy_damage_pct"]) == 195, "위협 n=5: 275% / 195%")
+	# 중간 저장·복원(START_DRAFT)
+	var mid: Dictionary = rr.start_run(p1, 62)["run"]
+	rr.choose_start(mid, str(mid["pending_candidates"][0]["entity_id"]))
+	check(rr.validate_run(mid).is_empty(), "START_DRAFT 중간 상태 validate_run 통과")
+	check(rr.save_state(p1, mid, P_PATH, R_PATH)["ok"] and rr.load_state(P_PATH, R_PATH)["run"]["roster"].size() == 1, "START_DRAFT 중간 저장·복원")
+	# unlock_starter: 두 번째 대원도 시작 무기 선택 가능
+	var p2: Dictionary = profile_with({"unlock_starter": 1}, {"unlock_party5": 1})
+	var rs: Dictionary = rr.start_run(p2, 63)["run"]
+	rr.choose_start(rs, str(rs["pending_candidates"][0]["entity_id"]), "bow")
+	var cand2: Dictionary = rs["pending_candidates"][0]
+	rr.choose_start(rs, str(cand2["entity_id"]), "staff")
+	check(rs["roster"].size() == 2 and str(rs["roster"][0]["gear"]["weapon_id"]) == "bow" and str(rs["roster"][1]["gear"]["weapon_id"]) == "staff", "unlock_starter: 두 대원 모두 시작 무기 선택")
 
 
 # ───────────────────────── 5. 동전 ─────────────────────────
@@ -611,7 +676,7 @@ func _hold(cls: String, w: String) -> int:
 func _script(seed_in: int) -> Dictionary:
 	var p: Dictionary = profile_with({}, {"tavern_start_coin": 1})
 	var run: Dictionary = rr.start_run(p, seed_in)["run"]
-	rr.choose_start(run, "cand_1")
+	_draft_all(run)
 	var trace: Array = []
 	for e in range(3):
 		rr.auto_place(run)
@@ -781,6 +846,66 @@ func _t_ui() -> void:
 			break
 	check(shown, "UI 여관: 잭팟 후보가 있으면 `잭팟!` 문구 표시")
 	_in_bounds(b, "여관 잭팟")
+	# 잭팟 첫 표시(교체/흡수/판매 직후)의 `잭팟!` 라벨 · 펄스 Tween · 효과음 1회
+	var audio := Node.new()
+	audio.set_script(load("res://scripts/ui/audio_manager.gd"))
+	root.add_child(audio)
+	var b2 = P2R.new()
+	b2.configure_paths(P_PATH, R_PATH)
+	root.add_child(b2)
+	b2.setup(d, audio)
+	await process_frame
+	var played: bool = false
+	for sd in range(1, 200):
+		var rw: Array = at_reward(sd)
+		var u0: String = str(rw[1]["roster"][0]["entity_id"])
+		var clone: Dictionary = rw[1].duplicate(true)
+		rr.claim_loot(clone, u0, "absorb")
+		var jp: bool = false
+		for c in clone["pending_candidates"]:
+			if bool(rr.jackpot_info(clone, c)["jackpot"]):
+				jp = true
+		if not jp:
+			continue
+		b2.profile = rw[0]
+		b2.run = rw[1]
+		b2.show_reward()
+		check(b2.claim(u0, "absorb"), "UI 잭팟: 첫 표시 경로(흡수 직후)")
+		check(_has(b2, "잭팟!") and not b2.jackpot_pulses.is_empty(), "UI 잭팟: 첫 표시에 `잭팟!` 라벨 · 펄스 생성")
+		for cid in b2.jackpot_pulses.keys():
+			var gl = b2.jackpot_pulses[cid]["glow"]
+			check(gl.mouse_filter == Control.MOUSE_FILTER_IGNORE and float(gl.modulate.a) >= 0.55 and float(gl.modulate.a) <= 1.0 and b2.jackpot_pulses[cid]["tween"].is_valid(), "UI 잭팟: 펄스 오버레이(알파 0.55~1.0, 클릭 통과, Tween 유효)")
+		for i in range(5):
+			await process_frame
+		check(b2.jackpot_pulses.size() >= 1, "UI 잭팟: 프레임이 지나도 크래시 없음")
+		_in_bounds(b2, "여관 잭팟 첫 표시")
+		played = true
+		break
+	check(played, "UI 잭팟: 잭팟 후보 시드 존재")
+	b2.queue_free()
+	audio.queue_free()
+	# 시작 드래프트 2명 UI
+	var b3 = P2R.new()
+	b3.configure_paths(P_PATH, R_PATH)
+	root.add_child(b3)
+	b3.setup(d, null)
+	await process_frame
+	b3.profile = profile_with({}, {"unlock_party5": 1})
+	b3.run = null
+	b3.show_lobby()
+	b3.start_new_run(61)
+	check(b3.screen == "DRAFT" and _has(b3, "동료 2명을 고르세요 (1/2)"), "UI 드래프트: `동료 2명을 고르세요 (1/2)`")
+	var pick1: String = str(b3.run["pending_candidates"][0]["entity_id"])
+	b3.cand_buttons[pick1]["button"].pressed.emit()
+	b3.confirm_start()
+	check(b3.screen == "DRAFT" and b3.run["roster"].size() == 1 and _has(b3, "(2/2)") and b3.confirm_button.disabled and not b3.cand_buttons.has(pick1), "UI 드래프트: 첫 선택 후 DRAFT 유지 · 두 번째 카드 · 확정 비활성")
+	_in_bounds(b3, "드래프트 2/2")
+	var pick2: String = str(b3.run["pending_candidates"][0]["entity_id"])
+	b3.cand_buttons[pick2]["button"].pressed.emit()
+	b3.confirm_start()
+	check(b3.screen == "PREP" and b3.run["roster"].size() == 2, "UI 드래프트: 두 번째 확정 → 준비 · 대원 2명")
+	_in_bounds(b3, "준비(2인)")
+	b3.queue_free()
 	b.queue_free()
 
 

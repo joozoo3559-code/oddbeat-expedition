@@ -204,5 +204,7 @@ Phase 1 규칙(위 전부)은 그대로다. Phase 2 는 `data/phase2_data.json` 
 - **난이도**: E1 은 0노드·초보 배치로 384조합 전부 승리, E2~E4 는 상향. 얼음왕 주기·기본/특수 피해(7/12)는 PR1/PR2 고정값이라 불변.
 - **직업·무기**: 마법사 뒷줄 지팡이 스킬 +20%(`classes[].weapon_row_bonus`). 생존 전사방패앞 > 마법사방패앞 > 마법사지팡이앞.
 - **초보 자동 배치** `Preview.auto_place_beginner`(`RunRules.auto_place`): 전수 탐색 아님. PR2 `auto_place`(순열 최적)와 `phase2_board.gd` 는 그대로.
-- **테스트**: `godot --headless --path . --script tests/phase2_pr4a_test.gd` → `PASS: 132 checks, 0 failed`. 기존 5종(858 / 364 / 764 / 396 / 493)과 함께 모두 0 failed.
-- **알려진 한계**: 데모(4전투)는 대원 최대 4명이라 `unlock_party5` 는 전체 모드에서만 체감. 힐러 점·모션·이펙트는 PR4b.
+- **테스트**: `godot --headless --path . --script tests/phase2_pr4a_test.gd` → `PASS: 169 checks, 0 failed`. 기존 5종(858 / 364 / 764 / 396 / 493)과 함께 모두 0 failed.
+- **시작 2명(후속)**: `start_pick_count(run)` = 1 + (스냅샷 `party_cap_add` > 0 ? 1 : 0). `choose_start` 는 한 번에 1명, 남은 선택이 있으면 START_DRAFT 유지(고른 후보 제외). 미해금은 1회 → PREPARE. 해금이면 E4 에 5명 풀파티. 문구 `run_draft_title_multi`.
+- **잭팟 연출**: 후보 한 벌당 `chain` 효과음 1회(첫 표시·리롤 공통, `_build_pick`), 잭팟 카드 금색 오버레이 알파 Tween(0.55↔1.0, 1초). 셰이더·흔들림·섬광 금지.
+- **알려진 한계**: 힐러 점·모션·이펙트는 PR4b.
