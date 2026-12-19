@@ -464,9 +464,13 @@ func encounter_id_for(run: Dictionary) -> String:
 	return str(mode_of(run)["encounter_ids"][int(run["e"]) - 1])
 
 
+## 현재 전투가 속한 지역 id (UI 배경·분위기 전환용 — 규칙 판정에는 쓰지 않는다).
+func region_id_for(run: Dictionary) -> String:
+	return str(_enc_by_id[encounter_id_for(run)]["region_id"])
+
+
 func region_label_for(run: Dictionary) -> String:
-	var enc: Dictionary = _enc_by_id[encounter_id_for(run)]
-	return str(_region_by_id[str(enc["region_id"])]["label"])
+	return str(_region_by_id[region_id_for(run)]["label"])
 
 
 func unit_of(run: Dictionary, entity_id: String) -> Dictionary:

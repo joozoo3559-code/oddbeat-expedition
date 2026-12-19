@@ -49,7 +49,9 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"node_branch_party", "node_branch_solo", "node_branch_tavern", "node_locked", "node_done",
 	"meta_label_unlock_party5", "meta_desc_unlock_party5", "meta_label_solo_train_boost", "meta_desc_solo_train_boost",
 	"meta_label_tavern_start_coin", "meta_desc_tavern_start_coin", "meta_label_tavern_sell_bonus", "meta_desc_tavern_sell_bonus",
-	"meta_label_tavern_reroll_discount", "meta_desc_tavern_reroll_discount"]
+	"meta_label_tavern_reroll_discount", "meta_desc_tavern_reroll_discount",
+	## PR5: 타이틀 화면
+	"run_title_logo", "run_btn_start_game", "run_btn_to_title"]
 const TAVERN_KEYS: Array = ["start_coins", "win_coins", "recruit_cost", "reroll_cost", "sell_base", "sell_grade_bonus", "sell_option_bonus"]
 const NODE_BRANCHES: Array = ["party", "solo", "tavern"]
 const NODE_EFFECT_KEYS: Array = ["party_cap_add", "train_extra", "start_coins_add", "sell_add", "free_rerolls_per_reward"]
@@ -925,8 +927,8 @@ static func validate(d: Dictionary) -> Dictionary:
 			continue
 		for j in range(mids.size()):
 			_ref(str(mids[j]), encs, "%s.encounter_ids[%d]" % [p, j], id, errs)
-		if id == "demo" and (mids.size() != 4 or mids != all_ids.slice(0, 4)):
-			errs.append(_e("DATA_COUNT", p + ".encounter_ids", id, "demo 는 정확히 첫 4전투(e1..4)"))
+		if id == "demo" and (mids.size() != 8 or mids != all_ids.slice(0, 8)):
+			errs.append(_e("DATA_COUNT", p + ".encounter_ids", id, "demo 는 정확히 첫 8전투(e1..8)"))
 		if id == "full" and mids != all_ids:
 			errs.append(_e("DATA_COUNT", p + ".encounter_ids", id, "full 은 e1..12 전체(순서대로)"))
 		if cap == 0:

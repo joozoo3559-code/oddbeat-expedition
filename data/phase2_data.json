@@ -636,6 +636,9 @@
     "run_gain_zero": "포기 — 보상 없음",
     "run_total": "보유 서리 조각 {n}",
     "run_btn_lobby": "로비로 돌아가기",
+    "run_title_logo": "오프클래스",
+    "run_btn_start_game": "게임 시작",
+    "run_btn_to_title": "타이틀로",
     "run_saved": "저장했어요",
     "run_load_failed": "저장 파일을 불러올 수 없어요: {c}",
     "run_row_front": "앞",
@@ -1192,7 +1195,7 @@
     },
     {
       "id": "ash_mine",
-      "label": "잿빛 갱도",
+      "label": "잿불 숲",
       "hp_pct": 130,
       "damage_pct": 115,
       "environment_id": "none",
@@ -1457,7 +1460,11 @@
         "frost_01",
         "frost_02",
         "frost_03",
-        "frost_04"
+        "frost_04",
+        "ash_01",
+        "ash_02",
+        "ash_03",
+        "ash_04"
       ],
       "party_cap": 4
     },

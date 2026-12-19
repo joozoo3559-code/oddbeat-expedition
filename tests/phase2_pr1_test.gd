@@ -242,8 +242,8 @@ func _t_data() -> void:
 		demo.append("%s:%s" % [e["id"], ",".join(e["enemies"].map(func(x): return "%s %s:%d" % [x["slot_id"], x["enemy_id"], x["hp_override"]]))])
 	check(demo == ["frost_01:F2 frost_wolf:205", "frost_02:F2 frost_wolf:360,B2 frost_hunter:210",
 		"frost_03:F2 pass_guard:540,B2 frost_hunter:270", "frost_04:F2 ice_king:1060"], "데모 E1~E4 편성")
-	check(d["modes"][0]["id"] == "demo" and d["modes"][0]["party_cap"] == 4 and d["modes"][0]["encounter_ids"].size() == 4
-		and d["modes"][1]["id"] == "full" and d["modes"][1]["party_cap"] == 6 and d["modes"][1]["encounter_ids"].size() == 12, "모드 demo(cap4) / full(cap6)")
+	check(d["modes"][0]["id"] == "demo" and d["modes"][0]["party_cap"] == 4 and d["modes"][0]["encounter_ids"].size() == 8
+		and d["modes"][1]["id"] == "full" and d["modes"][1]["party_cap"] == 6 and d["modes"][1]["encounter_ids"].size() == 12, "모드 demo(cap4 · 8전투, PR5) / full(cap6)")
 	# 정수만: 정규화 후 float 0
 	check(_count_floats(d) == 0, "데이터에 float 0개(정수 JSON number만)")
 
@@ -329,7 +329,7 @@ func _t_injection() -> void:
 	_inject("개수: 전투 11개", func(x): x["encounters"].pop_back(), "DATA_COUNT")
 	_inject("개수: 직업×장비 조합 중복/누락", func(x): x["skills"][1]["weapon_id"] = "sword", "DATA_COUNT")
 	_inject("개수: 쌍이 10성향을 분할하지 못함", func(x): x["personality_pairs"][4]["b"] = "optimist", "DATA_RANGE")
-	_inject("개수: 데모 모드가 첫 4전투가 아님", func(x): x["modes"][0]["encounter_ids"] = ["frost_01", "frost_02", "frost_03"], "DATA_COUNT")
+	_inject("개수: 데모 모드가 첫 8전투가 아님", func(x): x["modes"][0]["encounter_ids"] = ["frost_01", "frost_02", "frost_03"], "DATA_COUNT")
 	var no_phase1: bool = true
 	var raw: Dictionary = V.validate({})
 	no_phase1 = not raw["ok"] and raw["errors"].size() > 0
