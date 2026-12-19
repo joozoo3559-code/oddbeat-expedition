@@ -89,6 +89,8 @@ var _audio: Node = null                # Main 씬의 AudioManager (없어도 게
 var _sound_button: Button
 var _p2: Control = null               # 2막 미리보기 오버레이(열려 있을 때만)
 var _p2_active: bool = false
+var _p2run: Control = null            # 2막 원정 화면(기본 첫 화면). 열려 있을 때만
+var _p2run_active: bool = false
 var _p2_button: Button
 var _snow: CPUParticles2D
 var _field: HBoxContainer
@@ -140,6 +142,9 @@ func _ready() -> void:
 	_init_demo_loadout()
 	_build_ui()
 	_begin_new_expedition()
+	# 웹/데스크톱 실행의 첫 화면은 2막 원정 로비. 헤드리스(테스트)에서는 열지 않아 기존 1막 화면이 그대로 첫 화면이다.
+	if DisplayServer.get_name() != "headless":
+		open_phase2_run()
 
 
 # ============================================================
@@ -1104,7 +1109,7 @@ func _sync_demo_ranks() -> void:
 # ============================================================
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _p2_active:
+	if _p2_active or _p2run_active:
 		return
 	if event.is_action_pressed("speed_1"):
 		_on_speed_button(1.0)
@@ -1215,8 +1220,37 @@ func close_phase2() -> void:
 	_p2_active = false
 
 
+## 2막 원정 화면(로비 → 시작 후보 → 준비 → 전투 → 보상 → 정산). 웹/데스크톱의 첫 화면이며,
+## 저장 경로를 넘기면(테스트) 그 경로를 쓴다. 열려 있는 동안 1막 _process·입력은 멈춘다.
+func open_phase2_run(profile_path: String = "", run_path: String = "") -> void:
+	if _p2run_active:
+		return
+	var P2R = load("res://scripts/ui/phase2_run_board.gd")
+	var V = load("res://scripts/core/phase2_data_validator.gd")
+	var loaded: Dictionary = V.load_file()
+	if not loaded["ok"]:
+		push_warning("phase2_data.json 로드 실패: %s" % str(loaded["errors"]))
+		return
+	_p2run = P2R.new()
+	_p2run.configure_paths(profile_path, run_path)
+	add_child(_p2run)
+	_p2run.setup(loaded["data"], _audio)
+	_p2run.classic_requested.connect(close_phase2_run)
+	_p2run.preview_requested.connect(open_phase2)
+	_p2run_active = true
+
+
+func close_phase2_run() -> void:
+	if _p2 != null:
+		close_phase2()
+	if _p2run != null:
+		_p2run.queue_free()
+		_p2run = null
+	_p2run_active = false
+
+
 func _process(delta: float) -> void:
-	if _p2_active:
+	if _p2_active or _p2run_active:
 		return
 	if _preview_dirty and _phase == "PREP":
 		_preview_wait -= 1

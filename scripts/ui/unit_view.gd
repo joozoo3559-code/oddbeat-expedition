@@ -469,8 +469,15 @@ func _ensure_built() -> void:
 	add_child(_name_label)
 
 	# 소시오패스 상태 배지(각성 / 광란 / 붙어 있음) — 엔진 상태를 읽어 battle_board 가 채운다
-	_solo_label = _make_text(Vector2(6, 146), Vector2(TILE_W - 52.0, 16), 11, Color("#c9a8ff"))
+	# HP 바(y 163~)와 붙어 보이지 않도록 위로 올리고(y 138~156) 어두운 반투명 배경을 깐다.
+	_solo_label = _make_text(Vector2(6, 138), Vector2(TILE_W - 52.0, 18), 11, Color("#c9a8ff"))
 	_solo_label.clip_text = true
+	var solo_bg := StyleBoxFlat.new()
+	solo_bg.bg_color = Color(0.04, 0.06, 0.11, 0.72)
+	solo_bg.set_corner_radius_all(4)
+	solo_bg.content_margin_left = 4.0
+	solo_bg.content_margin_right = 4.0
+	_solo_label.add_theme_stylebox_override("normal", solo_bg)
 	_solo_label.visible = false
 	add_child(_solo_label)
 

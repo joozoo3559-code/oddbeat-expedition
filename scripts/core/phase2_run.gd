@@ -1,0 +1,963 @@
+extends RefCounted
+## Phase 2 런 루프·보상·영구 성장·저장 (PHASE2-CORE-RULES-SPEC §3.6, §4.1~4.2, §6.2, §9.2) — PR3
+##
+## - Node/SceneTree/delta 를 모르는 순수 로직(헤드리스). 파일 입출력은 save_state/load_state 두 곳뿐.
+## - 수치·표시 문구는 전부 phase2_data.json 에서 읽는다. 난수는 phase2_rng.gd(xorshift32) 3개 스트림(start/recruit/loot).
+## - 모든 변경 함수는 profile / run Dictionary 를 제자리에서 고치고 {ok, errors, ...} 를 돌려준다.
+##   오류 코드: META_INSUFFICIENT · META_IN_RUN · REWARD_ALREADY_CLAIMED · REPLAY_REV_MISMATCH · PREPARE_BAD_SLOTS ·
+##   RUN_BAD_STATE · DATA_RANGE · DATA_BAD_ENUM · DATA_MISSING_REF (스펙 §9.3 예시 코드 + RUN_BAD_STATE).
+##
+## 단계(phase): START_DRAFT → PREPARE → BATTLE → REWARD(LOOT → RECRUIT_OR_TRAIN) → PREPARE … → END
+##
+## run:     {run_id, seed, rules_revision, mode_id, e, phase, roster, slots, cleared_count, meta_snapshot,
+##           rng_states, rng_counts, pending_loot, pending_candidates, reward_step, loot_reroll_remaining, settled,
+##           (추가) next_unit_serial, combat_seed, outcome, shard_gained}
+## unit:    {entity_id, race_id, class_id, personality_id, k, gear:{weapon_id, xp, options:{sword,bow,staff,shield}}}
+## profile: {profile_version, shard, upgrades:{…6종}, next_run_serial, last_settled_run_id}
+
+const CoreRules = preload("res://scripts/core/phase2_core_rules.gd")
+const Rng = preload("res://scripts/core/phase2_rng.gd")
+const Synergy = preload("res://scripts/core/phase2_synergy.gd")
+const Preview = preload("res://scripts/core/phase2_preview.gd")
+const Runner = preload("res://scripts/core/phase2_combat_runner.gd")
+const Validator = preload("res://scripts/core/phase2_data_validator.gd")
+
+const PROFILE_VERSION: int = 1
+const MASK32: int = 0xffffffff
+const COMBAT_SEED_MUL: int = 2654435761   # 전투 씨앗 파생용 곱(Knuth) — 파생식 자체는 코드 규약, 수치 규칙 아님
+
+const PHASES: Array = ["START_DRAFT", "PREPARE", "BATTLE", "REWARD", "END"]
+const REWARD_STEPS: Array = ["NONE", "LOOT", "RECRUIT_OR_TRAIN", "DONE"]
+const STREAMS: Array = ["start", "recruit", "loot"]
+const OUTCOMES: Array = ["WIN", "LOSS", "TIMEOUT", "ESCAPE", "ABANDON"]
+const MODE_REPLACE: String = "replace"
+const MODE_ABSORB: String = "absorb"
+
+var data: Dictionary = {}
+var rules                       # CoreRules
+var syn                         # Synergy (욕심쟁이 훅·활성 성향)
+var pv                          # Preview (자동 배치·줄 불리 미리보기)
+var ui_text: Dictionary = {}
+var upgrades: Array = []        # meta.upgrades (데이터 순서)
+var upgrade_by_id: Dictionary = {}
+var slot_ids: Array = []        # 슬롯 index 오름차순
+var weapon_ids: Array = []      # 데이터 순서 [sword,bow,staff,shield]
+var _pool: Array = []           # 후보 풀(384 튜플)
+var _mode_by_id: Dictionary = {}
+var _enc_by_id: Dictionary = {}
+var _region_by_id: Dictionary = {}
+
+
+func _init(d: Dictionary) -> void:
+	data = d
+	rules = CoreRules.new(d)
+	syn = Synergy.new(d, rules)
+	pv = Preview.new(d)
+	ui_text = d.get("ui_text", {})
+	upgrades = d["meta"]["upgrades"]
+	for u in upgrades:
+		upgrade_by_id[str(u["id"])] = u
+	var by_index: Array = []
+	by_index.resize(d["slots"].size())
+	for s in d["slots"]:
+		by_index[int(s["index"])] = str(s["id"])
+	slot_ids = by_index
+	for w in d["weapons"]:
+		weapon_ids.append(str(w["id"]))
+	for m in d["modes"]:
+		_mode_by_id[str(m["id"])] = m
+	for e in d["encounters"]:
+		_enc_by_id[str(e["id"])] = e
+	for r in d["regions"]:
+		_region_by_id[str(r["id"])] = r
+	_pool = build_pool()
+
+
+static func _err(code: String, path: String, id: String, msg: String) -> Dictionary:
+	return {"code": code, "path": path, "id": id, "message": msg}
+
+
+static func _fail(code: String, path: String, id: String, msg: String) -> Dictionary:
+	return {"ok": false, "errors": [_err(code, path, id, msg)]}
+
+
+# ───────────────────────── 프로필 · 영구 성장 §4.2 ─────────────────────────
+
+func new_profile() -> Dictionary:
+	var ups: Dictionary = {}
+	for u in upgrades:
+		ups[str(u["id"])] = 0
+	return {"profile_version": PROFILE_VERSION, "shard": 0, "upgrades": ups, "next_run_serial": 1, "last_settled_run_id": null}
+
+
+func upgrade_rank(profile: Dictionary, id: String) -> int:
+	return int(profile["upgrades"].get(id, 0))
+
+
+## 다음 단계 비용. 최대 랭크면 -1.
+func next_cost(profile: Dictionary, id: String) -> int:
+	if not upgrade_by_id.has(id):
+		return -1
+	var rank: int = upgrade_rank(profile, id)
+	var costs: Array = upgrade_by_id[id]["costs"]
+	if rank >= int(upgrade_by_id[id]["max_rank"]) or rank >= costs.size():
+		return -1
+	return int(costs[rank])
+
+
+## 구매 가능 여부와 이유: {ok, code, cost}. 이전 단계 선행은 랭크 순차 구매(다음 단계만 살 수 있음)로 보장된다.
+func can_buy(profile: Dictionary, id: String, in_run: bool = false) -> Dictionary:
+	if in_run:
+		return {"ok": false, "code": "META_IN_RUN", "cost": -1}
+	if not upgrade_by_id.has(id):
+		return {"ok": false, "code": "DATA_MISSING_REF", "cost": -1}
+	var cost: int = next_cost(profile, id)
+	if cost < 0:
+		return {"ok": false, "code": "DATA_RANGE", "cost": -1}   # 이미 최대 랭크
+	if int(profile["shard"]) < cost:
+		return {"ok": false, "code": "META_INSUFFICIENT", "cost": cost}
+	return {"ok": true, "code": "", "cost": cost}
+
+
+## 로비 구매. 환불·취소 없음, 음수 불가. 반환 {ok, errors, shard, rank, cost}.
+func buy_upgrade(profile: Dictionary, id: String, in_run: bool = false) -> Dictionary:
+	var c: Dictionary = can_buy(profile, id, in_run)
+	if not c["ok"]:
+		var msg: String = "구매할 수 없음"
+		match str(c["code"]):
+			"META_INSUFFICIENT":
+				msg = "서리 조각 부족 (필요 %d, 보유 %d)" % [int(c["cost"]), int(profile["shard"])]
+			"META_IN_RUN":
+				msg = "원정 중에는 구매할 수 없음"
+			"DATA_RANGE":
+				msg = "이미 최대 랭크"
+		return _fail(str(c["code"]), "profile.upgrades." + id, id, msg)
+	profile["shard"] = int(profile["shard"]) - int(c["cost"])
+	profile["upgrades"][id] = upgrade_rank(profile, id) + 1
+	return {"ok": true, "errors": [], "shard": int(profile["shard"]), "rank": upgrade_rank(profile, id), "cost": int(c["cost"])}
+
+
+## 업그레이드 합산 효과(스냅샷의 랭크 × 데이터 단계 효과).
+func _sum_effect(ranks: Dictionary, field: String) -> int:
+	var t: int = 0
+	for u in upgrades:
+		t += int(ranks.get(str(u["id"]), 0)) * int(u[field])
+	return t
+
+
+## 전투·미리보기에 넘기는 meta 인자 {meta_hp, meta_atk}(랭크).
+func meta_args(run: Dictionary) -> Dictionary:
+	var s: Dictionary = run["meta_snapshot"]
+	return {"meta_hp": int(s.get("meta_hp", 0)), "meta_atk": int(s.get("meta_atk", 0))}
+
+
+func start_candidate_count(snapshot: Dictionary) -> int:
+	return int(data["constants"]["default_candidates"]) + _sum_effect(snapshot, "start_candidate_add")
+
+
+func starter_choice_unlocked(snapshot: Dictionary) -> bool:
+	for u in upgrades:
+		if bool(u["starter_choice"]) and int(snapshot.get(str(u["id"]), 0)) > 0:
+			return true
+	return false
+
+
+# ───────────────────────── 후보 풀 · 균등 추첨 §6.2 ─────────────────────────
+
+## 고정 순서 race × class × personality(활성만) × weapon(최내부) 튜플. 활성 6성향이면 4×4×6×4 = 384.
+func build_pool() -> Array:
+	var pers: Array = []
+	for p in data["personalities"]:
+		if bool(p.get("enabled", true)):
+			pers.append(str(p["id"]))
+	var out: Array = []
+	for r in data["races"]:
+		for c in data["classes"]:
+			for p in pers:
+				for w in weapon_ids:
+					out.append({"race_id": str(r["id"]), "class_id": str(c["id"]), "personality_id": p, "weapon_id": w})
+	return out
+
+
+func pool_size() -> int:
+	return _pool.size()
+
+
+func empty_options() -> Dictionary:
+	var o: Dictionary = {}
+	for w in weapon_ids:
+		o[w] = 0
+	return o
+
+
+func make_unit(entity_id: String, tuple: Dictionary, weapon_id: String = "") -> Dictionary:
+	return {"entity_id": entity_id, "race_id": str(tuple["race_id"]), "class_id": str(tuple["class_id"]),
+		"personality_id": str(tuple["personality_id"]), "k": 0,
+		"gear": {"weapon_id": weapon_id if weapon_id != "" else str(tuple["weapon_id"]), "xp": 0, "options": empty_options()}}
+
+
+## 풀 복원 후 count 개를 균등 추첨(중복 없음). rng 상태가 소비된다.
+func draw_candidates(rng, count: int) -> Array:
+	var pool: Array = _pool.duplicate()
+	var n: int = mini(count, pool.size())
+	var out: Array = []
+	for i in range(n):
+		var idx: int = rng.uniform(pool.size())
+		var t: Dictionary = pool.pop_at(idx)
+		out.append(make_unit("cand_%d" % (i + 1), t))
+	return out
+
+
+func _rng(run: Dictionary, name: String):
+	var r = Rng.new(1, 0)
+	r.state = int(run["rng_states"][name])
+	r.count = int(run["rng_counts"][name])
+	return r
+
+
+func _store_rng(run: Dictionary, name: String, r) -> void:
+	run["rng_states"][name] = r.state
+	run["rng_counts"][name] = r.count
+
+
+static func norm_seed(s: int) -> int:
+	var v: int = s & MASK32
+	return 1 if v == 0 else v
+
+
+# ───────────────────────── 런 생성 · 시작 후보 ─────────────────────────
+
+func has_active_run(run) -> bool:
+	return run != null and typeof(run) == TYPE_DICTIONARY and not bool(run.get("settled", false)) and str(run.get("phase", "END")) != "END"
+
+
+## 새 런(START_DRAFT). profile.next_run_serial 을 올린다. 호출자가 활성 런 유무를 먼저 확인한다.
+func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo") -> Dictionary:
+	if not _mode_by_id.has(mode_id):
+		return _fail("DATA_MISSING_REF", "mode_id", mode_id, "알 수 없는 모드")
+	var seed_v: int = norm_seed(seed_in)
+	var serial: int = int(profile["next_run_serial"])
+	profile["next_run_serial"] = serial + 1
+	var snap: Dictionary = {}
+	for u in upgrades:
+		snap[str(u["id"])] = upgrade_rank(profile, str(u["id"]))
+	var slots: Dictionary = {}
+	for sid in slot_ids:
+		slots[sid] = null
+	var run: Dictionary = {
+		"run_id": "run_%d" % serial, "seed": seed_v, "rules_revision": str(data["rules_revision"]), "mode_id": mode_id,
+		"e": 1, "phase": "START_DRAFT", "roster": [], "slots": slots, "cleared_count": 0, "meta_snapshot": snap,
+		"rng_states": {}, "rng_counts": {}, "pending_loot": null, "pending_candidates": [], "reward_step": "NONE",
+		"loot_reroll_remaining": _sum_effect(snap, "loot_reroll_per_run"), "settled": false,
+		"next_unit_serial": 1, "combat_seed": 0, "outcome": "", "shard_gained": 0}
+	var salts: Dictionary = {"start": int(data["rng"]["start_salt"]), "recruit": int(data["rng"]["recruit_salt"]), "loot": int(data["rng"]["loot_salt"])}
+	for name in STREAMS:
+		var r = Rng.new(seed_v, int(salts[name]))
+		run["rng_states"][name] = r.state
+		run["rng_counts"][name] = 0
+	var rng = _rng(run, "start")
+	run["pending_candidates"] = draw_candidates(rng, start_candidate_count(snap))
+	_store_rng(run, "start", rng)
+	return {"ok": true, "errors": [], "run": run}
+
+
+func _next_entity_id(run: Dictionary) -> String:
+	var n: int = int(run["next_unit_serial"])
+	run["next_unit_serial"] = n + 1
+	return "a_%04d" % n
+
+
+## 시작 후보 확정. unlock_starter 가 있으면 starter_weapon 으로 초기 장비 종류를 바꿀 수 있다(xp0·옵션0).
+func choose_start(run: Dictionary, cand_id: String, starter_weapon: String = "") -> Dictionary:
+	if str(run["phase"]) != "START_DRAFT":
+		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), "시작 후보를 고르는 단계가 아님")
+	var cand: Dictionary = {}
+	for c in run["pending_candidates"]:
+		if str(c["entity_id"]) == cand_id:
+			cand = c
+	if cand.is_empty():
+		return _fail("DATA_MISSING_REF", "pending_candidates", cand_id, "그런 시작 후보가 없음")
+	var weapon: String = str(cand["gear"]["weapon_id"])
+	if starter_weapon != "" and starter_weapon != weapon:
+		if not starter_choice_unlocked(run["meta_snapshot"]):
+			return _fail("DATA_RANGE", "starter_weapon", starter_weapon, "시작 장비 고르기가 해금되지 않음")
+		if not weapon_ids.has(starter_weapon):
+			return _fail("DATA_BAD_ENUM", "starter_weapon", starter_weapon, "알 수 없는 장비")
+		weapon = starter_weapon
+	var unit: Dictionary = make_unit(_next_entity_id(run), cand, weapon)
+	run["roster"] = [unit]
+	run["pending_candidates"] = []
+	run["phase"] = "PREPARE"
+	run["e"] = 1
+	var placed: Dictionary = auto_place(run)
+	return {"ok": true, "errors": [], "unit": unit, "placed": placed["ok"]}
+
+
+# ───────────────────────── 준비 · 배치 ─────────────────────────
+
+func mode_of(run: Dictionary) -> Dictionary:
+	return _mode_by_id[str(run["mode_id"])]
+
+
+func party_cap(run: Dictionary) -> int:
+	return int(mode_of(run)["party_cap"])
+
+
+func final_battle_no(run: Dictionary) -> int:
+	return mode_of(run)["encounter_ids"].size()
+
+
+func encounter_id_for(run: Dictionary) -> String:
+	return str(mode_of(run)["encounter_ids"][int(run["e"]) - 1])
+
+
+func region_label_for(run: Dictionary) -> String:
+	var enc: Dictionary = _enc_by_id[encounter_id_for(run)]
+	return str(_region_by_id[str(enc["region_id"])]["label"])
+
+
+func unit_of(run: Dictionary, entity_id: String) -> Dictionary:
+	for u in run["roster"]:
+		if str(u["entity_id"]) == entity_id:
+			return u
+	return {}
+
+
+func slot_of(run: Dictionary, entity_id: String) -> String:
+	for sid in slot_ids:
+		if run["slots"].get(sid, null) != null and str(run["slots"][sid]) == entity_id:
+			return sid
+	return ""
+
+
+func all_placed(run: Dictionary) -> bool:
+	for u in run["roster"]:
+		if slot_of(run, str(u["entity_id"])) == "":
+			return false
+	return not run["roster"].is_empty()
+
+
+func unplaced_ids(run: Dictionary) -> Array:
+	var out: Array = []
+	for u in run["roster"]:
+		if slot_of(run, str(u["entity_id"])) == "":
+			out.append(str(u["entity_id"]))
+	return out
+
+
+## 배치 이동: 빈 칸이면 이동, 점유 칸이면 맞교환(둘 다 배치된 경우). 미배치 유닛은 빈 칸에만 놓을 수 있다.
+func place(run: Dictionary, entity_id: String, to_slot: String) -> Dictionary:
+	if str(run["phase"]) != "PREPARE":
+		return _fail("RUN_BAD_STATE", "run.phase", entity_id, "준비 단계가 아님")
+	if unit_of(run, entity_id).is_empty() or not run["slots"].has(to_slot):
+		return _fail("PREPARE_BAD_SLOTS", "slots." + to_slot, entity_id, "알 수 없는 유닛 또는 칸")
+	var from_slot: String = slot_of(run, entity_id)
+	if from_slot == to_slot:
+		return {"ok": true, "errors": [], "kind": "none"}
+	var occupant = run["slots"][to_slot]
+	if occupant == null:
+		if from_slot != "":
+			run["slots"][from_slot] = null
+		run["slots"][to_slot] = entity_id
+		return {"ok": true, "errors": [], "kind": "move"}
+	if from_slot == "":
+		return _fail("PREPARE_BAD_SLOTS", "slots." + to_slot, entity_id, "미배치 대원은 빈 칸에만 놓을 수 있음")
+	run["slots"][from_slot] = occupant
+	run["slots"][to_slot] = entity_id
+	return {"ok": true, "errors": [], "kind": "swap"}
+
+
+## 자동 추천 배치(PR2 auto_place 그대로). 전원을 다시 배치한다.
+func auto_place(run: Dictionary) -> Dictionary:
+	var res: Dictionary = pv.auto_place(run["roster"], meta_args(run), encounter_id_for(run) if str(run["phase"]) != "START_DRAFT" else "")
+	if not res["ok"]:
+		return res
+	for sid in slot_ids:
+		run["slots"][sid] = null
+	for sid in res["placement"].keys():
+		run["slots"][sid] = str(res["placement"][sid])
+	return res
+
+
+## 준비 미리보기(PR2 build_preview). meta 는 스냅샷 랭크.
+func preview_of(run: Dictionary) -> Dictionary:
+	return pv.build_preview(run["roster"], placed_slots(run), meta_args(run), encounter_id_for(run))
+
+
+func placed_slots(run: Dictionary) -> Dictionary:
+	var s: Dictionary = {}
+	for sid in slot_ids:
+		if run["slots"].get(sid, null) != null:
+			s[sid] = str(run["slots"][sid])
+	return s
+
+
+# ───────────────────────── 전투 연결 ─────────────────────────
+
+func combat_seed_for(run: Dictionary) -> int:
+	var v: int = (int(run["seed"]) ^ (int(run["e"]) * COMBAT_SEED_MUL)) & MASK32
+	return 1 if v == 0 else v
+
+
+func party_defs(run: Dictionary) -> Array:
+	var out: Array = []
+	for sid in slot_ids:
+		var eid = run["slots"].get(sid, null)
+		if eid == null:
+			continue
+		var u: Dictionary = unit_of(run, str(eid))
+		out.append({"entity_id": str(eid), "race_id": u["race_id"], "class_id": u["class_id"], "personality_id": u["personality_id"],
+			"k": int(u["k"]), "slot": sid, "gear": u["gear"].duplicate(true)})
+	return out
+
+
+## 전투 시작: 전원 배치 확인 → phase BATTLE, combat_seed 기록, 준비된 러너 반환.
+func begin_battle(run: Dictionary) -> Dictionary:
+	if str(run["phase"]) != "PREPARE":
+		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), "준비 단계가 아님")
+	if not all_placed(run):
+		return _fail("PREPARE_BAD_SLOTS", "slots", str(run["run_id"]), "전원을 배치해야 전투를 시작할 수 있음")
+	var runner = Runner.new(data)
+	var cs: int = combat_seed_for(run)
+	var s: Dictionary = runner.setup(party_defs(run), encounter_id_for(run), run["roster"].size(), cs, meta_args(run))
+	if not s["ok"]:
+		return {"ok": false, "errors": s["errors"]}
+	run["phase"] = "BATTLE"
+	run["combat_seed"] = cs
+	return {"ok": true, "errors": [], "runner": runner}
+
+
+## 전투 취소/복구(저장 불러오기에서 BATTLE 로 남은 경우): 준비로 되돌린다.
+func cancel_battle(run: Dictionary) -> void:
+	if str(run["phase"]) == "BATTLE":
+		run["phase"] = "PREPARE"
+
+
+## 러너를 끝까지 돌려 결과 문자열(WIN/LOSS/TIMEOUT/ESCAPE)을 얻는다(헤드리스 편의).
+func play_battle(run: Dictionary) -> Dictionary:
+	var b: Dictionary = begin_battle(run)
+	if not b["ok"]:
+		return b
+	var runner = b["runner"]
+	runner.run_to_end()
+	return {"ok": true, "errors": [], "runner": runner, "result": str(runner.result)}
+
+
+func escape_bonus_from(events: Array) -> int:
+	for e in events:
+		if str(e["event_type"]) == "tactical_escape":
+			return int(e["payload"].get("shard_bonus", 0))
+	return int(data["personality_balance"]["coward_escape_shard_bonus"])
+
+
+## 전투 결과 반영. WIN(마지막 전 제외)→REWARD/LOOT(전리품 추첨) · WIN(마지막)/LOSS/TIMEOUT/ESCAPE→정산.
+## 반환 {ok, errors, outcome, next:"REWARD"|"SETTLE", settlement?}
+func finish_battle(profile: Dictionary, run: Dictionary, outcome: String, events: Array = []) -> Dictionary:
+	if str(run["phase"]) != "BATTLE":
+		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), "전투 중이 아님")
+	if not ["WIN", "LOSS", "TIMEOUT", "ESCAPE"].has(outcome):
+		return _fail("DATA_BAD_ENUM", "outcome", outcome, "알 수 없는 전투 결과")
+	run["outcome"] = outcome
+	if outcome == "WIN":
+		run["cleared_count"] = int(run["cleared_count"]) + 1
+		if int(run["e"]) < final_battle_no(run):
+			var r: Dictionary = roll_loot(run)
+			if not r["ok"]:
+				return r
+			run["phase"] = "REWARD"
+			run["reward_step"] = "LOOT"
+			return {"ok": true, "errors": [], "outcome": outcome, "next": "REWARD"}
+	var st: Dictionary = settle(profile, run, outcome, escape_bonus_from(events) if outcome == "ESCAPE" else 0)
+	st["outcome"] = outcome
+	st["next"] = "SETTLE"
+	return st
+
+
+# ───────────────────────── 정산 §4.2 ─────────────────────────
+
+## 정산 금액(순수). ESCAPE = 패배 공식 + escape_bonus. ABANDON = 0.
+func settlement_amount(outcome: String, cleared: int, escape_bonus: int = 0) -> Dictionary:
+	var m: Dictionary = data["meta"]
+	var base: int = 0
+	var bonus: int = 0
+	match outcome:
+		"WIN":
+			base = int(m["win_base"])
+		"LOSS", "TIMEOUT":
+			base = int(m["loss_base"])
+		"ESCAPE":
+			base = int(m["loss_base"])
+			bonus = escape_bonus
+		_:
+			return {"base": 0, "per_clear": int(m["per_clear"]), "cleared": cleared, "bonus": 0, "total": 0}
+	var total: int = base + int(m["per_clear"]) * cleared + bonus
+	return {"base": base, "per_clear": int(m["per_clear"]), "cleared": cleared, "bonus": bonus, "total": total}
+
+
+## 런 종료 정산(멱등). run.settled·profile.last_settled_run_id·shard 증가를 한 번에 반영한다.
+func settle(profile: Dictionary, run: Dictionary, outcome: String, escape_bonus: int = 0) -> Dictionary:
+	if bool(run["settled"]) or profile.get("last_settled_run_id", null) == run["run_id"]:
+		run["settled"] = true
+		run["phase"] = "END"
+		return {"ok": true, "errors": [], "already": true, "gained": 0, "shard": int(profile["shard"]),
+			"amount": settlement_amount(str(run.get("outcome", outcome)), int(run["cleared_count"]), escape_bonus)}
+	if not OUTCOMES.has(outcome):
+		return _fail("DATA_BAD_ENUM", "outcome", outcome, "알 수 없는 정산 결과")
+	var amount: Dictionary = settlement_amount(outcome, int(run["cleared_count"]), escape_bonus)
+	profile["shard"] = int(profile["shard"]) + int(amount["total"])
+	profile["last_settled_run_id"] = run["run_id"]
+	run["settled"] = true
+	run["phase"] = "END"
+	run["reward_step"] = "NONE"
+	run["pending_loot"] = null
+	run["pending_candidates"] = []
+	run["outcome"] = outcome
+	run["shard_gained"] = int(amount["total"])
+	return {"ok": true, "errors": [], "already": false, "gained": int(amount["total"]), "shard": int(profile["shard"]), "amount": amount}
+
+
+## 명시적 포기: 보상 0, 런 종료.
+func abandon(profile: Dictionary, run: Dictionary) -> Dictionary:
+	return settle(profile, run, "ABANDON")
+
+
+# ───────────────────────── 전리품 §3.6 ─────────────────────────
+
+## 전투 번호 e 의 분해 등급 d (drop_bands). 범위 밖이면 -1.
+func drop_band(e: int) -> int:
+	for b in data["equipment_progression"]["drop_bands"]:
+		if e >= int(b["from"]) and e <= int(b["to"]):
+			return int(b["grade"])
+	return -1
+
+
+func make_drop(e: int, weapon_id: String) -> Dictionary:
+	var d: int = drop_band(e)
+	var opts: Dictionary = empty_options()
+	opts[weapon_id] = int(data["equipment_progression"]["drop_option_points"])
+	return {"weapon_id": weapon_id, "xp": int(data["equipment_progression"]["grade_thresholds"][d]), "options": opts}
+
+
+## 승리 보상 최초 진입 시 1회: loot uniform(4) → 고정 장비 순서.
+func roll_loot(run: Dictionary) -> Dictionary:
+	if drop_band(int(run["e"])) < 0:
+		return _fail("DATA_RANGE", "e", str(run["e"]), "이 전투에는 전리품 등급 구간이 없음")
+	var rng = _rng(run, "loot")
+	var w: String = weapon_ids[rng.uniform(weapon_ids.size())]
+	_store_rng(run, "loot", rng)
+	run["pending_loot"] = make_drop(int(run["e"]), w)
+	return {"ok": true, "errors": []}
+
+
+## 해금 재추첨: 현재 종류를 뺀 나머지를 고정 순서로 uniform(n-1). d 동일, 기존 drop 폐기, 취소 불가.
+func reroll_loot(run: Dictionary) -> Dictionary:
+	if str(run["phase"]) != "REWARD" or str(run["reward_step"]) != "LOOT" or run["pending_loot"] == null:
+		return _fail("REWARD_ALREADY_CLAIMED", "pending_loot", str(run["run_id"]), "다시 뽑을 전리품이 없음")
+	if int(run["loot_reroll_remaining"]) <= 0:
+		return _fail("DATA_RANGE", "loot_reroll_remaining", str(run["run_id"]), "다시 뽑기를 모두 썼거나 해금되지 않음")
+	var cur: String = str(run["pending_loot"]["weapon_id"])
+	var others: Array = []
+	for w in weapon_ids:
+		if w != cur:
+			others.append(w)
+	var rng = _rng(run, "loot")
+	var w2: String = others[rng.uniform(others.size())]
+	_store_rng(run, "loot", rng)
+	run["pending_loot"] = make_drop(int(run["e"]), w2)
+	run["loot_reroll_remaining"] = int(run["loot_reroll_remaining"]) - 1
+	return {"ok": true, "errors": [], "drop": run["pending_loot"]}
+
+
+## 교체: 장비 전체를 drop 으로 덮어씀. 순수 함수 — 새 gear 반환.
+func apply_replace(_gear: Dictionary, drop: Dictionary) -> Dictionary:
+	return drop.duplicate(true)
+
+
+## 흡수: 종류·스킬 유지, xp' = min(cap, xp + base + d), options[drop.weapon]' = min(max, old + points).
+func apply_absorb(gear: Dictionary, drop: Dictionary) -> Dictionary:
+	var prog: Dictionary = data["equipment_progression"]
+	var d: int = rules.grade_of(int(drop["xp"]))
+	var out: Dictionary = gear.duplicate(true)
+	out["xp"] = mini(int(prog["xp_cap"]), int(gear["xp"]) + int(prog["absorb_base_xp"]) + d)
+	var wid: String = str(drop["weapon_id"])
+	var cap: int = int(rules.options[wid]["max_points"])
+	out["options"][wid] = mini(cap, int(gear["options"].get(wid, 0)) + int(prog["drop_option_points"]))
+	return out
+
+
+func gear_summary(class_id: String, gear: Dictionary) -> Dictionary:
+	var sk: Dictionary = rules.skill_for(class_id, str(gear["weapon_id"]))
+	var total: int = 0
+	for w in weapon_ids:
+		total += int(gear["options"].get(w, 0))
+	return {"weapon_id": str(gear["weapon_id"]), "xp": int(gear["xp"]), "g": rules.grade_of(int(gear["xp"])), "opt_total": total,
+		"options": gear["options"].duplicate(), "skill_id": str(sk.get("id", "")), "skill_label": str(sk.get("label", ""))}
+
+
+## 교체/흡수 결과 미리보기(손실 경고 데이터). 반환 {mode, before, after, loss, losses, skill_changed, no_change, row_warn_before, row_warn_after}
+func loot_preview(run: Dictionary, entity_id: String, mode: String) -> Dictionary:
+	var u: Dictionary = unit_of(run, entity_id)
+	var drop = run["pending_loot"]
+	if u.is_empty() or drop == null:
+		return {}
+	var new_gear: Dictionary = apply_replace(u["gear"], drop) if mode == MODE_REPLACE else apply_absorb(u["gear"], drop)
+	var b: Dictionary = gear_summary(str(u["class_id"]), u["gear"])
+	var a: Dictionary = gear_summary(str(u["class_id"]), new_gear)
+	var losses: Array = []
+	if int(a["g"]) < int(b["g"]):
+		losses.append("grade")
+	if int(a["xp"]) < int(b["xp"]):
+		losses.append("xp")
+	for w in weapon_ids:
+		if int(new_gear["options"].get(w, 0)) < int(u["gear"]["options"].get(w, 0)):
+			losses.append("option:" + w)
+	var no_change: bool = JSON.stringify(new_gear) == JSON.stringify(u["gear"])
+	var warn_b: bool = _row_warn(run, entity_id, u["gear"])
+	var warn_a: bool = _row_warn(run, entity_id, new_gear)
+	return {"mode": mode, "before": b, "after": a, "loss": not losses.is_empty(), "losses": losses,
+		"skill_changed": str(a["skill_id"]) != str(b["skill_id"]), "no_change": no_change,
+		"row_warn_before": warn_b, "row_warn_after": warn_a, "new_gear": new_gear}
+
+
+## 해당 대원의 장비를 gear 로 가정했을 때 노란 경고(줄 불리)가 남는가 — 미리보기와 같은 build_preview.
+func _row_warn(run: Dictionary, entity_id: String, gear: Dictionary) -> bool:
+	if not all_placed(run):
+		return false
+	var ros: Array = run["roster"].duplicate(true)
+	for r in ros:
+		if str(r["entity_id"]) == entity_id:
+			r["gear"] = gear.duplicate(true)
+	var p: Dictionary = pv.build_preview(ros, placed_slots(run), meta_args(run), "")
+	if not p["ok"]:
+		return false
+	for u in p["units"]:
+		if str(u["id"]) == entity_id:
+			return bool(u["warn"])
+	return false
+
+
+func has_greedy(run: Dictionary) -> bool:
+	for u in run["roster"]:
+		if str(u["personality_id"]) == "greedy":
+			return true
+	return false
+
+
+## 전리품 확정. 욕심쟁이 훅(Synergy.greedy_snatch) 적용. 확정 직후 영입 후보를 1회 생성(영입 가능할 때만).
+## 반환 {ok, errors, snatched, text, greedy_id, recipient_id, mode, before, after}
+func claim_loot(run: Dictionary, recipient_id: String, mode: String) -> Dictionary:
+	if run["pending_loot"] == null or str(run["reward_step"]) != "LOOT":
+		return _fail("REWARD_ALREADY_CLAIMED", "pending_loot", str(run["run_id"]), "이미 받았거나 받을 전리품이 없음")
+	if mode != MODE_REPLACE and mode != MODE_ABSORB:
+		return _fail("DATA_BAD_ENUM", "mode", mode, "교체/흡수 중 하나여야 함")
+	var u: Dictionary = unit_of(run, recipient_id)
+	if u.is_empty():
+		return _fail("DATA_MISSING_REF", "recipient", recipient_id, "현재 보유자만 받을 수 있음")
+	var drop: Dictionary = run["pending_loot"]
+	var snatch: Dictionary = syn.greedy_snatch(run["roster"], recipient_id, drop)
+	var res: Dictionary = {"ok": true, "errors": [], "snatched": bool(snatch["snatched"]), "text": str(snatch["text"]),
+		"greedy_id": str(snatch["greedy_id"]), "recipient_id": recipient_id, "mode": mode}
+	if snatch["snatched"]:
+		var g: Dictionary = unit_of(run, str(snatch["greedy_id"]))
+		res["before"] = g["gear"].duplicate(true)
+		g["gear"] = snatch["gear_after"].duplicate(true)
+		res["after"] = g["gear"].duplicate(true)
+	else:
+		res["before"] = u["gear"].duplicate(true)
+		u["gear"] = apply_replace(u["gear"], drop) if mode == MODE_REPLACE else apply_absorb(u["gear"], drop)
+		res["after"] = u["gear"].duplicate(true)
+	run["pending_loot"] = null
+	run["reward_step"] = "RECRUIT_OR_TRAIN"
+	_gen_recruit_candidates(run)
+	return res
+
+
+# ───────────────────────── 영입 · 단련 §3.6 ─────────────────────────
+
+## 인싸 등 로스터 성향의 영입 후보 가산 합(미리보기 recruit_candidate_add 와 같은 데이터).
+func roster_recruit_add(run: Dictionary) -> int:
+	var t: int = 0
+	for u in run["roster"]:
+		if syn.is_active_personality(str(u["personality_id"])):
+			t += int(syn.pers[str(u["personality_id"])].get("recruit_candidate_add", 0))
+	return t
+
+
+func recruit_candidate_count(run: Dictionary) -> int:
+	var n: int = int(data["constants"]["default_candidates"]) + _sum_effect(run["meta_snapshot"], "recruit_candidate_add") + roster_recruit_add(run)
+	return mini(n, _pool.size())
+
+
+## 전리품 확정 직후 1회. 영입 상한이면 미생성·난수 미소비. 단련을 택해도 이미 소비됨.
+func _gen_recruit_candidates(run: Dictionary) -> void:
+	run["pending_candidates"] = []
+	if run["roster"].size() >= party_cap(run):
+		return
+	var rng = _rng(run, "recruit")
+	run["pending_candidates"] = draw_candidates(rng, recruit_candidate_count(run))
+	_store_rng(run, "recruit", rng)
+
+
+func can_recruit(run: Dictionary) -> bool:
+	return run["roster"].size() < party_cap(run) and not run["pending_candidates"].is_empty()
+
+
+func _advance(run: Dictionary) -> void:
+	run["e"] = int(run["e"]) + 1
+	run["phase"] = "PREPARE"
+	run["reward_step"] = "NONE"
+	run["pending_candidates"] = []
+	run["pending_loot"] = null
+
+
+## 후보 1명 영입: 새 a_번호 부여, 미배치로 roster 에 추가, 다음 전투 준비로.
+func recruit(run: Dictionary, cand_id: String) -> Dictionary:
+	if str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
+		return _fail("REWARD_ALREADY_CLAIMED", "reward_step", str(run["run_id"]), "영입/단련을 고르는 단계가 아님")
+	if run["roster"].size() >= party_cap(run):
+		return _fail("DATA_RANGE", "roster", str(run["run_id"]), "파티가 가득 차 영입할 수 없음")
+	var cand: Dictionary = {}
+	for c in run["pending_candidates"]:
+		if str(c["entity_id"]) == cand_id:
+			cand = c
+	if cand.is_empty():
+		return _fail("DATA_MISSING_REF", "pending_candidates", cand_id, "그런 영입 후보가 없음")
+	var unit: Dictionary = cand.duplicate(true)
+	unit["entity_id"] = _next_entity_id(run)
+	unit["k"] = 0
+	run["roster"].append(unit)
+	_advance(run)
+	return {"ok": true, "errors": [], "unit": unit}
+
+
+## 혼자 단련: 지정자만 k+1 (k < max_k).
+func train(run: Dictionary, entity_id: String) -> Dictionary:
+	if str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
+		return _fail("REWARD_ALREADY_CLAIMED", "reward_step", str(run["run_id"]), "영입/단련을 고르는 단계가 아님")
+	var u: Dictionary = unit_of(run, entity_id)
+	if u.is_empty():
+		return _fail("DATA_MISSING_REF", "entity_id", entity_id, "보유자가 아님")
+	if int(u["k"]) >= int(data["training"]["max_k"]):
+		return _fail("DATA_RANGE", "k", entity_id, "기량이 이미 최대")
+	u["k"] = int(u["k"]) + int(data["training"]["per_win_points"])
+	_advance(run)
+	return {"ok": true, "errors": [], "unit": u}
+
+
+## 단련 전후 표시용 수치(순수): 기량 k→k+1 의 최대 HP·공격 %.
+func train_preview(unit: Dictionary) -> Dictionary:
+	var hp0: int = int(rules.classes[str(unit["class_id"])]["hp"])
+	var k0: int = int(unit["k"])
+	var k1: int = mini(k0 + int(data["training"]["per_win_points"]), int(data["training"]["max_k"]))
+	return {"k0": k0, "k1": k1, "hp0": rules.max_hp(hp0, k0), "hp1": rules.max_hp(hp0, k1), "atk0": rules.atk_pct(k0), "atk1": rules.atk_pct(k1)}
+
+
+# ───────────────────────── 검증 · 저장 · 불러오기 §6.2 §9.2 ─────────────────────────
+
+func validate_profile(p) -> Array:
+	var errs: Array = []
+	if typeof(p) != TYPE_DICTIONARY:
+		return [_err("DATA_RANGE", "profile", "", "프로필이 객체가 아님")]
+	for k in ["profile_version", "shard", "next_run_serial"]:
+		if typeof(p.get(k, null)) != TYPE_INT:
+			errs.append(_err("DATA_RANGE", "profile." + k, "", "정수여야 함"))
+	if typeof(p.get("shard", null)) == TYPE_INT and int(p["shard"]) < 0:
+		errs.append(_err("DATA_RANGE", "profile.shard", "", "서리 조각은 음수 불가"))
+	if typeof(p.get("next_run_serial", null)) == TYPE_INT and int(p["next_run_serial"]) < 1:
+		errs.append(_err("DATA_RANGE", "profile.next_run_serial", "", "1 이상"))
+	var lsr = p.get("last_settled_run_id", null)
+	if lsr != null and typeof(lsr) != TYPE_STRING:
+		errs.append(_err("DATA_RANGE", "profile.last_settled_run_id", "", "문자열 또는 null"))
+	var ups = p.get("upgrades", null)
+	if typeof(ups) != TYPE_DICTIONARY:
+		errs.append(_err("DATA_RANGE", "profile.upgrades", "", "객체여야 함"))
+	else:
+		for u in upgrades:
+			var id: String = str(u["id"])
+			var v = ups.get(id, null)
+			if typeof(v) != TYPE_INT or int(v) < 0 or int(v) > int(u["max_rank"]):
+				errs.append(_err("DATA_RANGE", "profile.upgrades." + id, id, "랭크는 0..%d 정수" % int(u["max_rank"])))
+	return errs
+
+
+func _validate_unit(u, path: String, errs: Array) -> void:
+	if typeof(u) != TYPE_DICTIONARY:
+		errs.append(_err("DATA_RANGE", path, "", "유닛이 객체가 아님"))
+		return
+	var id: String = str(u.get("entity_id", ""))
+	if id == "":
+		errs.append(_err("DATA_RANGE", path + ".entity_id", "", "entity_id 필요"))
+	if not rules.classes.has(str(u.get("class_id", ""))):
+		errs.append(_err("DATA_BAD_ENUM", path + ".class_id", id, "알 수 없는 직업"))
+	syn.check_ids(str(u.get("race_id", "")), str(u.get("personality_id", "")), path, id, errs)
+	if str(u.get("race_id", "")) == "" or str(u.get("personality_id", "")) == "":
+		errs.append(_err("DATA_RANGE", path, id, "종족·성향이 필요"))
+	var k = u.get("k", null)
+	if typeof(k) != TYPE_INT or int(k) < 0 or int(k) > int(data["training"]["max_k"]):
+		errs.append(_err("DATA_RANGE", path + ".k", id, "기량 k 는 0..max_k 정수"))
+	var g = u.get("gear", null)
+	if typeof(g) != TYPE_DICTIONARY or not rules.weapons.has(str(g.get("weapon_id", ""))):
+		errs.append(_err("DATA_BAD_ENUM", path + ".gear.weapon_id", id, "알 수 없는 장비"))
+		return
+	var xp = g.get("xp", null)
+	if typeof(xp) != TYPE_INT or int(xp) < 0 or int(xp) > int(data["equipment_progression"]["xp_cap"]):
+		errs.append(_err("DATA_RANGE", path + ".gear.xp", id, "xp 는 0..xp_cap 정수"))
+	var opts = g.get("options", null)
+	if typeof(opts) != TYPE_DICTIONARY:
+		errs.append(_err("DATA_RANGE", path + ".gear.options", id, "옵션 객체 필요"))
+		return
+	for w in weapon_ids:
+		var ov = opts.get(w, null)
+		if typeof(ov) != TYPE_INT or int(ov) < 0 or int(ov) > int(rules.options[w]["max_points"]):
+			errs.append(_err("DATA_RANGE", path + ".gear.options." + w, id, "옵션 점수는 0..max_points 정수"))
+
+
+## 런 검증. rules_revision 불일치는 REPLAY_REV_MISMATCH 하나만 돌려주고 즉시 멈춘다.
+func validate_run(r) -> Array:
+	if typeof(r) != TYPE_DICTIONARY:
+		return [_err("DATA_RANGE", "run", "", "런이 객체가 아님")]
+	if str(r.get("rules_revision", "")) != str(data["rules_revision"]):
+		return [_err("REPLAY_REV_MISMATCH", "run.rules_revision", str(r.get("run_id", "")), "규칙 개정(%s)이 현재(%s)와 달라 불러올 수 없음" % [str(r.get("rules_revision", "")), str(data["rules_revision"])])]
+	var errs: Array = []
+	var rid: String = str(r.get("run_id", ""))
+	if rid == "":
+		errs.append(_err("DATA_RANGE", "run.run_id", "", "run_id 필요"))
+	if typeof(r.get("seed", null)) != TYPE_INT or int(r["seed"]) < 1 or int(r["seed"]) > MASK32:
+		errs.append(_err("DATA_RANGE", "run.seed", rid, "seed 는 1..4294967295 정수"))
+	if not _mode_by_id.has(str(r.get("mode_id", ""))):
+		errs.append(_err("DATA_MISSING_REF", "run.mode_id", rid, "알 수 없는 모드"))
+		return errs
+	if not PHASES.has(str(r.get("phase", ""))):
+		errs.append(_err("DATA_BAD_ENUM", "run.phase", rid, "알 수 없는 단계"))
+	if not REWARD_STEPS.has(str(r.get("reward_step", ""))):
+		errs.append(_err("DATA_BAD_ENUM", "run.reward_step", rid, "알 수 없는 보상 단계"))
+	var nb: int = final_battle_no(r)
+	if typeof(r.get("e", null)) != TYPE_INT or int(r["e"]) < 1 or int(r["e"]) > nb:
+		errs.append(_err("DATA_RANGE", "run.e", rid, "전투 번호는 1..%d" % nb))
+	if typeof(r.get("cleared_count", null)) != TYPE_INT or int(r["cleared_count"]) < 0 or int(r["cleared_count"]) > nb:
+		errs.append(_err("DATA_RANGE", "run.cleared_count", rid, "클리어 수 범위 오류"))
+	if typeof(r.get("settled", null)) != TYPE_BOOL:
+		errs.append(_err("DATA_RANGE", "run.settled", rid, "bool 필요"))
+	if typeof(r.get("loot_reroll_remaining", null)) != TYPE_INT or int(r["loot_reroll_remaining"]) < 0:
+		errs.append(_err("DATA_RANGE", "run.loot_reroll_remaining", rid, "0 이상 정수"))
+	var snap = r.get("meta_snapshot", null)
+	if typeof(snap) != TYPE_DICTIONARY:
+		errs.append(_err("DATA_RANGE", "run.meta_snapshot", rid, "객체 필요"))
+	else:
+		for u in upgrades:
+			var v = snap.get(str(u["id"]), null)
+			if typeof(v) != TYPE_INT or int(v) < 0 or int(v) > int(u["max_rank"]):
+				errs.append(_err("DATA_RANGE", "run.meta_snapshot." + str(u["id"]), rid, "랭크 범위 오류"))
+	for name in STREAMS:
+		var st = r.get("rng_states", {}).get(name, null) if typeof(r.get("rng_states", null)) == TYPE_DICTIONARY else null
+		var ct = r.get("rng_counts", {}).get(name, null) if typeof(r.get("rng_counts", null)) == TYPE_DICTIONARY else null
+		if typeof(st) != TYPE_INT or int(st) < 1 or int(st) > MASK32:
+			errs.append(_err("DATA_RANGE", "run.rng_states." + name, rid, "state 는 1..4294967295 정수"))
+		if typeof(ct) != TYPE_INT or int(ct) < 0:
+			errs.append(_err("DATA_RANGE", "run.rng_counts." + name, rid, "count 는 0 이상 정수"))
+	# 명단·배치 대응
+	var roster = r.get("roster", null)
+	var ids: Dictionary = {}
+	if typeof(roster) != TYPE_ARRAY:
+		errs.append(_err("DATA_RANGE", "run.roster", rid, "배열 필요"))
+		return errs
+	for i in range(roster.size()):
+		_validate_unit(roster[i], "run.roster[%d]" % i, errs)
+		if typeof(roster[i]) == TYPE_DICTIONARY:
+			var eid: String = str(roster[i].get("entity_id", ""))
+			if ids.has(eid):
+				errs.append(_err("DATA_DUP_ID", "run.roster[%d].entity_id" % i, eid, "entity_id 중복"))
+			ids[eid] = true
+	if roster.size() > party_cap(r):
+		errs.append(_err("DATA_RANGE", "run.roster", rid, "파티 상한 초과"))
+	var slots = r.get("slots", null)
+	var seen: Dictionary = {}
+	if typeof(slots) != TYPE_DICTIONARY:
+		errs.append(_err("PREPARE_BAD_SLOTS", "run.slots", rid, "객체 필요"))
+	else:
+		for sid in slot_ids:
+			if not slots.has(sid):
+				errs.append(_err("PREPARE_BAD_SLOTS", "run.slots." + sid, rid, "칸 키 누락"))
+				continue
+			var v = slots[sid]
+			if v == null:
+				continue
+			if not ids.has(str(v)):
+				errs.append(_err("PREPARE_BAD_SLOTS", "run.slots." + sid, str(v), "배치된 ID 가 명단에 없음"))
+			elif seen.has(str(v)):
+				errs.append(_err("PREPARE_BAD_SLOTS", "run.slots." + sid, str(v), "한 유닛이 두 칸에 배치됨"))
+			seen[str(v)] = true
+		# 전투 단계는 전원 배치 필수. 준비 단계의 미배치는 신입 직후에만 허용된다.
+		if str(r.get("phase", "")) == "BATTLE" and seen.size() != ids.size():
+			errs.append(_err("PREPARE_BAD_SLOTS", "run.slots", rid, "전투 중에는 전원이 배치되어 있어야 함"))
+	return errs
+
+
+func _to_json(x) -> String:
+	return JSON.stringify(x)
+
+
+## 프로필과 런을 같은 커밋으로 저장(각각 임시 쓰기 후 교체; 프로필 먼저). 불러오기 때 last_settled_run_id 로 정합을 맞춘다.
+func save_state(profile: Dictionary, run, profile_path: String, run_path: String) -> Dictionary:
+	var ptxt: String = _to_json(profile)
+	var rtxt: String = _to_json(run) if run != null else "null"
+	var tmp_p: String = profile_path + ".tmp"
+	var tmp_r: String = run_path + ".tmp"
+	# 1) 둘 다 임시 파일에 완전히 쓰고 검증 → 2) 교체. 쓰기 실패 시 기존 저장본은 그대로 남는다.
+	for pair in [[tmp_p, ptxt], [tmp_r, rtxt]]:
+		var f := FileAccess.open(pair[0], FileAccess.WRITE)
+		if f == null:
+			return _fail("DATA_RANGE", pair[0], "", "저장 파일을 열 수 없음")
+		f.store_string(pair[1])
+		f.close()
+		if FileAccess.get_file_as_string(pair[0]) != pair[1]:
+			return _fail("DATA_RANGE", pair[0], "", "저장 내용 확인 실패")
+	if not _commit(tmp_p, profile_path) or not _commit(tmp_r, run_path):
+		return _fail("DATA_RANGE", profile_path, "", "저장 교체 실패")
+	return {"ok": true, "errors": []}
+
+
+func _commit(tmp: String, dest: String) -> bool:
+	if DirAccess.rename_absolute(tmp, dest) == OK:
+		return true
+	if FileAccess.file_exists(dest):
+		DirAccess.remove_absolute(dest)
+	return DirAccess.rename_absolute(tmp, dest) == OK
+
+
+## JSON 파일 파싱(오류 로그 없이). 반환 {ok, value}
+func _parse_file(path: String) -> Dictionary:
+	var j := JSON.new()
+	if j.parse(FileAccess.get_file_as_string(path)) != OK:
+		return {"ok": false, "value": null}
+	return {"ok": true, "value": j.data}
+
+
+## 불러오기. 프로필 파일이 없으면 새 프로필. 반환 {ok, errors, profile, run}. 개정 불일치는 REPLAY_REV_MISMATCH.
+func load_state(profile_path: String, run_path: String) -> Dictionary:
+	var profile: Dictionary = new_profile()
+	if FileAccess.file_exists(profile_path):
+		var pj: Dictionary = _parse_file(profile_path)
+		if not pj["ok"] or typeof(pj["value"]) != TYPE_DICTIONARY:
+			return {"ok": false, "errors": [_err("DATA_RANGE", profile_path, "", "프로필 JSON 을 읽을 수 없음")], "profile": profile, "run": null}
+		profile = Validator.ints_only(pj["value"])
+		var perrs: Array = validate_profile(profile)
+		if not perrs.is_empty():
+			return {"ok": false, "errors": perrs, "profile": new_profile(), "run": null}
+	var run = null
+	if FileAccess.file_exists(run_path):
+		var rj: Dictionary = _parse_file(run_path)
+		if not rj["ok"] or (rj["value"] != null and typeof(rj["value"]) != TYPE_DICTIONARY):
+			return {"ok": false, "errors": [_err("DATA_RANGE", run_path, "", "런 JSON 을 읽을 수 없음")], "profile": profile, "run": null}
+		if rj["value"] != null:
+			run = Validator.ints_only(rj["value"])
+			var rerrs: Array = validate_run(run)
+			if not rerrs.is_empty():
+				return {"ok": false, "errors": rerrs, "profile": profile, "run": null}
+			# 프로필이 이미 정산을 기록했다면(교체 사이 중단) 런도 정산 완료로 맞춘다 — 중복 지급 방지.
+			if profile.get("last_settled_run_id", null) == run["run_id"] and not bool(run["settled"]):
+				run["settled"] = true
+				run["phase"] = "END"
+			# 전투 중 저장은 전투 시작 스냅샷부터 다시 하므로 준비 단계로 되돌린다.
+			cancel_battle(run)
+	return {"ok": true, "errors": [], "profile": profile, "run": run}
