@@ -32,13 +32,13 @@
 | 준비 | 보유 인원을 1~6칸에 자유 배치, 선택 장비·능력치·시너지 미리보기. 준비 완료 후 전투 중 조작 없음 |
 | 승리(최종전 외) | 전리품 1개 수령 → 기존 보유자 1명에게 교체/흡수 → 영입 후보 3명 중 1명 영입 **또는** 기존 보유자 1명을 단련(+1) → 다음 준비 |
 | 패배·최종전 승리 | 런 종료, 메타 재화 정산. 런 캐릭터·장비·기량 소멸 |
-| 데모 | 4전투, 최대 보유 4명(승리 1~3회 후 영입 가능), 6칸은 처음부터 전부 사용 가능 |
+| 데모 | 4전투(PR5부터 8전투: E1~E4 서리 고개 + E5~E8 잿불 숲), 최대 보유 4명(승리 1~3회 후 영입 가능), 6칸은 처음부터 전부 사용 가능 |
 | 정식 | 12전투, 최대 보유 6명. 5회 영입 시 전투 6부터 6인 가능 |
 
 - 보유자 전원을 반드시 출전 배치한다. 빈칸은 자유. 전투 외 사망 상태는 남지 않으며, 다음 준비에서 전원 HP 완전 회복. 방출·대기 명단 없음. 영입을 거절한 대신 단련을 선택하면 영입 기회는 해당 보상 화면에서 소멸한다.
 - 6명(데모 4명) 보유 시 영입 비활성, 단련만 가능. 단련은 항상 한 명만 강화하며 비용·중복 보상 없음. 준비 중 위치 변경은 무제한이며 슬롯 두 개를 맞교환할 수 있다.
 - 결제 순서상 새 영입자는 직전 전투 전리품 수령 대상이 아니다. 영입자도 기본 장비 1개를 갖고 들어오며 강화점·옵션·기량은 0.
-- 던전 분위기: 서리 고개는 눈 덮인 좁은 길, 잿빛 갱도는 어두운 바위 굴, 유리 폐허는 깨진 얼음과 석재. 소개는 짧은 배경 텍스트만. 캐릭터 대사: 전사 “앞은 내가 맡지.” / 마법사 “거리만 벌려 줘.” / 정찰자 “빈틈을 봤어.” / 힐러 “아직 버틸 수 있어.”
+- 던전 분위기: 서리 고개는 눈 덮인 좁은 길, 잿불 숲(구 잿빛 갱도)은 불씨가 날리는 붉은 단풍 숲, 유리 폐허는 깨진 얼음과 석재. 소개는 짧은 배경 텍스트만. 캐릭터 대사: 전사 “앞은 내가 맡지.” / 마법사 “거리만 벌려 줘.” / 정찰자 “빈틈을 봤어.” / 힐러 “아직 버틸 수 있어.”
 
 ## 1. 좌표·전투 시간·공통 연산
 
@@ -382,12 +382,12 @@ evict/재배치 없이 표의 적 슬롯 사용. E1~E3 전투가 끝나면 해�
 
 ### 5.3 정식 12전투 확장(권장 데이터 기본안)
 
-데모 모드는 E1~E4 이후 종료. 정식 모드는 E4도 일반 승리 보상 후 E5로 진행. 데모 데이터는 정식 최초 4전투와 완전히 동일. 추가 지역은 기존 적 엔진과 수치를 재사용할 수 있도록 데이터만 교체. 신규 아트/별도 기믹은 후속 범위.
+데모 모드는 E1~E4 이후 종료(**PR5 개정: 데모는 E1~E8까지 — E4 는 중간 보스로 일반 승리 보상 후 E5 로 이어지고 E8 승리에서만 정산. 지역 ash_mine 라벨은 `잿불 숲`, E5~E8 의 `ash_02~04` 는 `docs/PR5-BALANCE.md` 의 8전투 곡선으로 조정. `ash_01` 과 `frost_*`·`enemies[]`·지역 배율은 불변**). 정식 모드는 E4도 일반 승리 보상 후 E5로 진행. 데모 데이터는 정식 최초 4전투와 완전히 동일. 추가 지역은 기존 적 엔진과 수치를 재사용할 수 있도록 데이터만 교체. 신규 아트/별도 기믹은 후속 범위.
 
 | 지역 ID | e | region_hp_pct | region_damage_pct | 환경 | 분위기 |
 |---|---|---:|---:|---|---|
 | frost_pass / 서리 고개 | 1~4 | 100 | 100 | frost_column | 눈길 |
-| ash_mine / 잿빛 갱도 | 5~8 | 130 | 115 | none | 어두운 굴 |
+| ash_mine / 잿불 숲 (PR5: 잿빛 갱도에서 개명) | 5~8 | 130 | 115 | none | 붉은 단풍 · 불씨 · 폐허 석주 |
 | glass_ruins / 유리 폐허 | 9~12 | 160 | 130 | frost_column | 얼음 조각 |
 
 | e / ID | 적 슬롯과 HP override(지역 배율 전) |
@@ -588,7 +588,7 @@ uniform(m): # m>=1, xorshift의 비제로 출력 공간 처리
 | environments | array[2] of {id,damage,hit_ticks:[int],warn_ticks,target} | none:damage0,hit_ticks[],warn_ticks0,target:"NONE"; frost_column:damage6,hit_ticks:[120,360,600,840,1080],warn_ticks20,target:"RANDOM_COLUMN" |
 | regions | array[3] of {id,label,hp_pct,damage_pct,environment_id,encounter_ids:[string]} | 5.3 |
 | encounters | array[12] of {id,e,region_id,enemies:[{enemy_id,slot_id,hp_override}],boss:bool} | 5.2/5.3; boss=true e4/8/12, 모든 HP override는 명시 |
-| modes | array[2] of {id,encounter_ids:[string],party_cap} | demo e1~4 cap4; full e1~12 cap6 |
+| modes | array[2] of {id,encounter_ids:[string],party_cap} | demo e1~8 cap4 (PR5; 이전 e1~4); full e1~12 cap6 |
 | meta | object | currency_id:"shard",loss_base:3,win_base:6,per_clear:3, upgrades:[{id,max_rank,costs:[int],hp_pct_per_rank,atk_pct_per_rank,start_candidate_add,recruit_candidate_add,loot_reroll_per_run,starter_choice:bool}] (4.2; 미적용 수치0/false) |
 | rng | object | algorithm:"xorshift32",start_salt:324508639,recruit_salt:610839777,loot_salt:2779096485,environment_salt:1515870810 |
 | qa_fixtures | array of {id,inputs:object,expected:object} | 7.2 전 케이스; 입력과 출력은 각 fixture별 typed object |
@@ -654,7 +654,7 @@ uniform(m): # m>=1, xorshift의 비제로 출력 공간 처리
 - ID는 해당 컬렉션 내부 unique. 모든 FK 참조 대상 존재: skill→class/weapon/tag, personality→pair/tag, pair 양쪽 서로 다름 및 정확히 10종을 1쌍씩 분할, badge→race/class, enemy→enum, encounter→enemy/slot/region, region/mode→encounter. 클래스별 장비 조합마다 정확히 1스킬; 각 성향 입력/출력 enum 유효.
 - 4종족/4직업/10성향/4장비/16스킬/8배지/6슬롯/5태그/5쌍/4적/3지역/12전투 정확 개수. slot index 0..5 unique, (col,row) unique. 비교안은 로드 데이터 기본 세트에 포함하지 않음.
 - HP/피해/계수/기간/가격 양의 정수(미적용 0 명시 허용), 기량 0..11, xp0..15, 옵션0..3, enemy_hp_pct/damage_pct 양의 정수 및 n 오름차순 비감소, 쿨다운 범위 및 예고<첫 타격, 공격력·피해 분자 int64 안전 상한 확인. phase2_start_tick=0 이면 phase2_damage=0/target NONE.
-- badge min_count=2, max_stacks=1. 환경 none은 예약 없음. race_conflicts는 무순서 쌍 unique. 정식 e1..12 연속, 데모 정확 첫 4 ID, 동일 encounter 내 적 슬롯 unique, encounter.region_id와 region.encounter_ids 양방향 일치. 전체 배치/장비/전투 상태 경계값 검증.
+- badge min_count=2, max_stacks=1. 환경 none은 예약 없음. race_conflicts는 무순서 쌍 unique. 정식 e1..12 연속, 데모 정확 첫 8 ID(PR5; 이전 4), 동일 encounter 내 적 슬롯 unique, encounter.region_id와 region.encounter_ids 양방향 일치. 전체 배치/장비/전투 상태 경계값 검증.
 - 오류코드 예: `DATA_DUP_ID`, `DATA_MISSING_REF`, `DATA_BAD_ENUM`, `DATA_RANGE`, `DATA_COUNT`, `PREPARE_BAD_SLOTS`, `REWARD_ALREADY_CLAIMED`, `META_INSUFFICIENT`, `REPLAY_REV_MISMATCH`. 오류를 숨겨 기본값으로 진행하지 말고 필드 경로 및 ID 로그 후 안전하게 런 시작 중단.
 - 데이터 수치 변화는 rules_revision 갱신. Phase 1을 별도로 유지하고 Phase 2를 독립 실행. 시스템마다 동일 수치를 중복 하드코딩하지 않는다. 비교안 실험은 별도 revision으로 기록하며 승인 후 권장 데이터에 반영.
 
