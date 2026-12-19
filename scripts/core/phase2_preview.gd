@@ -114,19 +114,26 @@ func threat(encounter_id: String, n: int) -> Dictionary:
 
 # ───────────────────────── 미리보기 ─────────────────────────
 
-func _bubble(u: Dictionary) -> Dictionary:
-	match str(u["personality_id"]):
+## 말풍선/상태 한 줄(준비 미리보기와 전투 중 타일이 같은 함수를 쓴다). u 는 스냅샷 유닛 또는 러너 유닛.
+## tick >= 0 이면 다혈질 폭주 중인지(rage_until)도 본다.
+func bubble_for(u: Dictionary, tick: int = -1) -> Dictionary:
+	var pid: String = str(u.get("personality_id", ""))
+	match pid:
 		"sociopath":
-			if bool(u["crowded"]):
+			if bool(u.get("frenzy", false)):
+				return {"kind": "sociopath_frenzy", "text": str(ui_text["sociopath_frenzy"])}
+			if bool(u.get("crowded", false)):
 				return {"kind": "sociopath_crowded", "text": str(ui_text["sociopath_crowded"])}
 			return {"kind": "sociopath_isolated", "text": str(ui_text["sociopath_isolated"])}
 		"empath":
-			return {"kind": "empath_" + str(u["mood"]), "text": str(ui_text["empath_" + str(u["mood"])])}
+			return {"kind": "empath_" + str(u.get("mood", "party")), "text": str(ui_text["empath_" + str(u.get("mood", "party"))])}
 		"greedy":
 			return {"kind": "greedy_watch", "text": str(ui_text["greedy_watch"])}
 		"coward":
 			return {"kind": "coward_ready", "text": str(ui_text["coward_ready"])}
 		"impulsive":
+			if tick >= 0 and tick < int(u.get("rage_until", 0)):
+				return {"kind": "impulsive_rage", "text": str(ui_text["impulsive_rage"])}
 			return {"kind": "impulsive_ready", "text": str(ui_text["impulsive_ready"])}
 		"cautious":
 			return {"kind": "cautious_ready", "text": str(ui_text["cautious_ready"])}
@@ -188,7 +195,7 @@ func build_preview(roster: Array, slots: Dictionary, meta: Dictionary = {}, enco
 			"isolated": u["isolated"], "crowded": u["crowded"], "frenzy": u["frenzy"], "mood": u["mood"], "alive_neighbors": u["alive_neighbors"],
 			"display_attack": u["display_attack"], "collision_atk": u["collision_atk"], "collision_period": u["collision_period"],
 			"opp_edges": u["opp_edges"], "red_edges": u["red_edges"], "warn": u["warn"], "row_in": u["row_in"], "row_period": u["row_period"],
-			"recruit_candidate_add": u["recruit_candidate_add"], "bubble": _bubble(u),
+			"recruit_candidate_add": u["recruit_candidate_add"], "bubble": bubble_for(u),
 			"pred_basic": pr["basic"], "pred_skill": pr["skill"], "pred_heal": pr["heal"]})
 	var edges: Array = []
 	for e in party["edges"]:

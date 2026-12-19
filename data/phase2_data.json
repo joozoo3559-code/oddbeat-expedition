@@ -542,7 +542,12 @@
     "impulsive_ready": "맞으면 폭주",
     "cautious_ready": "특수 공격 반감",
     "badge_suffix": " 2인",
-    "edge_blocked": "연쇄 차단"
+    "edge_blocked": "연쇄 차단",
+    "warn_row": "줄 불리",
+    "result_WIN": "승리!",
+    "result_LOSS": "패배…",
+    "result_TIMEOUT": "시간 초과 (패배)",
+    "result_ESCAPE": "전술 탈출 — 장비는 그대로"
   },
   "tags": [
     {
@@ -1846,5 +1851,17 @@
         "even_first": "enemy"
       }
     }
-  ]
+  ],
+  "sample_party": {
+    "encounter_id": "frost_02",
+    "roster": [
+      {"entity_id": "a_0001", "race_id": "human", "class_id": "W", "personality_id": "sociopath", "k": 0, "gear": {"weapon_id": "sword", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
+      {"entity_id": "a_0002", "race_id": "goblin", "class_id": "R", "personality_id": "impulsive", "k": 0, "gear": {"weapon_id": "shield", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
+      {"entity_id": "a_0003", "race_id": "elf", "class_id": "M", "personality_id": "cautious", "k": 0, "gear": {"weapon_id": "staff", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
+      {"entity_id": "a_0004", "race_id": "dwarf", "class_id": "H", "personality_id": "coward", "k": 0, "gear": {"weapon_id": "sword", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
+      {"entity_id": "a_0005", "race_id": "human", "class_id": "R", "personality_id": "empath", "k": 0, "gear": {"weapon_id": "bow", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
+      {"entity_id": "a_0006", "race_id": "goblin", "class_id": "H", "personality_id": "greedy", "k": 0, "gear": {"weapon_id": "staff", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}}
+    ],
+    "slots": {"F1": "a_0001", "F2": "a_0002", "F3": "a_0003", "B1": "a_0004", "B2": "a_0005", "B3": "a_0006"}
+  }
 }
