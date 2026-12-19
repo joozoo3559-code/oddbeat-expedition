@@ -1000,5 +1000,321 @@ func _t_meta_snapshot() -> void:
 
 # ───────────────────────── 15. UI ─────────────────────────
 
+var _seen_texts: Dictionary = {}
+
+
+## 화면의 모든 글자를 모아 금지 용어(비활성 성향 이름·✕)가 없는지 검사한다.
+func scan(b, where: String) -> void:
+	var bad := ""
+	for s in b.all_texts():
+		_seen_texts[s] = true
+		if str(s).find("✕") >= 0:
+			bad += "[✕ %s]" % s
+		for pid in INACTIVE:
+			for p in d["personalities"]:
+				if p["id"] == pid and str(s).find(str(p["label"])) >= 0:
+					bad += "[%s]" % s
+	check(bad == "", "UI(%s): 비활성 성향 이름·✕ 없음 %s" % [where, bad])
+
+
+func buttons_in_bounds(b, where: String) -> void:
+	var bad := ""
+	var stack: Array = [b]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		if n is Button and (n as Button).is_visible_in_tree():
+			var r: Rect2 = (n as Button).get_global_rect()
+			if r.position.x < -0.5 or r.position.y < -0.5 or r.end.x > 1280.5 or r.end.y > 720.5:
+				bad += "[%s %s]" % [(n as Button).text, str(r)]
+	check(bad == "", "UI(%s): 모든 버튼이 1280×720 안 %s" % [where, bad])
+
+
+func texts_have(b, needle: String) -> bool:
+	for s in b.all_texts():
+		if str(s).find(needle) >= 0:
+			return true
+	return false
+
+
+func press(b, text: String) -> bool:
+	var btn: Button = b.find_button(text)
+	if btn == null or btn.disabled:
+		return false
+	btn.pressed.emit()
+	return true
+
+
+func _winning_seed() -> int:
+	for sd in range(1, 60):
+		var pr: Array = started(sd)
+		var pl: Dictionary = rr.play_battle(pr[1])
+		if pl["ok"] and pl["result"] == "WIN":
+			return sd
+	return 0
+
+
 func _t_ui() -> void:
-	pass
+	_cleanup()
+	var packed: PackedScene = load("res://scenes/Main.tscn")
+	check(packed != null, "UI: Main.tscn 로드")
+	var main: Control = packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+	# 1) 헤드리스에서는 자동으로 열리지 않는다 — 1막 화면이 그대로 첫 화면
+	check(DisplayServer.get_name() == "headless", "UI: 헤드리스 실행 중")
+	check(main._p2run == null and not main._p2run_active and main._p2 == null, "UI: 헤드리스에서는 원정 오버레이 자동 오픈 안 됨")
+	check(main._phase == "PREP" and main._p2_button != null and main._p2_button.text == "2막 미리보기", "UI: 1막 준비 화면 + `2막 미리보기` 버튼 그대로")
+	# 2) 공개 메서드로 로비 열기
+	main.open_phase2_run(P_PATH, R_PATH)
+	await process_frame
+	var b = main._p2run
+	check(b != null and main._p2run_active and b.screen == "LOBBY", "UI: open_phase2_run() → 로비 열림")
+	check(b.profile_path == P_PATH and b.run_path == R_PATH, "UI: 테스트 저장 경로 사용")
+	check(b.find_button("새 원정 시작") != null and b.find_button("1막 클래식") != null and b.find_button("2막 체험") != null, "UI: 로비 `새 원정 시작` · `1막 클래식` · `2막 체험` 버튼")
+	check(b.find_button("이어서 하기") == null and b.find_button("포기") == null, "UI: 진행 중 런이 없으면 `이어서 하기`·`포기` 없음")
+	check(texts_have(b, "서리 조각 0") and b.buy_buttons.size() == 6, "UI: 서리 조각 0 · 영구 성장 카드 6장")
+	var all_off := true
+	for id in b.buy_buttons.keys():
+		if not b.buy_buttons[id].disabled:
+			all_off = false
+	check(all_off, "UI: 조각 0 이면 구매 버튼 전부 비활성")
+	check(texts_have(b, "랭크 0/5") and texts_have(b, "다음 비용 8") and texts_have(b, "서리 조각이 모자라요 (8 필요)") and texts_have(b, "다음 비용 20"), "UI: 랭크·다음 비용·부족 이유 표시")
+	check(texts_have(b, "시작 후보 3명 → 4명") and texts_have(b, "+5%p") and texts_have(b, "+8%p"), "UI: 효과 한 줄(데이터 수치 기반)")
+	scan(b, "로비")
+	buttons_in_bounds(b, "로비")
+	# 3) 구매
+	b.profile["shard"] = 40
+	b.show_lobby()
+	check(not b.buy_buttons["meta_hp"].disabled and texts_have(b, "서리 조각 40"), "UI: 조각 40 이면 구매 가능")
+	b.buy_buttons["meta_hp"].pressed.emit()
+	check(int(b.profile["shard"]) == 32 and rr.upgrade_rank(b.profile, "meta_hp") == 1 and texts_have(b, "랭크 1/5") and texts_have(b, "서리 조각 32") and texts_have(b, "다음 비용 14"), "UI: 구매 반영(조각 32 · 랭크 1/5 · 다음 비용 14)")
+	check(rr.load_state(P_PATH, R_PATH)["profile"]["shard"] == 32, "UI: 구매 직후 저장됨")
+	b.buy_buttons["unlock_start4"].pressed.emit()
+	check(int(b.profile["shard"]) == 22 and texts_have(b, "최대 랭크") and b.buy_buttons["unlock_start4"].disabled, "UI: 해금 구매 후 `최대 랭크` · 버튼 비활성")
+	# 4) 새 원정 → 시작 후보(해금으로 4장)
+	var wseed: int = _winning_seed()
+	check(wseed > 0, "UI: 첫 전투를 이기는 시드 탐색 (%d)" % wseed)
+	b.profile["upgrades"]["unlock_start4"] = 0   # 3장 확인용으로 되돌림(시드 탐색은 해금 없는 프로필 기준)
+	b.show_lobby()
+	check(b.new_button.text == "새 원정 시작" and not b.new_button.disabled, "UI: `새 원정 시작` 활성")
+	check(b.start_new_run(wseed) and b.screen == "DRAFT", "UI: 새 원정 → 시작 후보 화면")
+	check(b.cand_buttons.size() == 3 and b.confirm_button.disabled and b.find_button("선택 확정") != null, "UI: 시작 후보 3장 · 선택 전 `선택 확정` 비활성")
+	check(b.rr.start_run(rr.new_profile(), 1) != null and texts_have(b, "함께 시작할 동료를 골라요") and texts_have(b, "성향 ") and texts_have(b, "기량 0 · 등급 0") and texts_have(b, "장비 "), "UI: 후보 카드에 종족·직업·성향·장비·기량/등급")
+	scan(b, "시작 후보")
+	buttons_in_bounds(b, "시작 후보")
+	check(b.find_button("새 원정 시작") == null, "UI: 시작 후보 화면에는 로비 버튼 없음")
+	b.cand_buttons["cand_1"]["button"].pressed.emit()
+	check(b.cand_selected == "cand_1" and not b.confirm_button.disabled and b.starter_buttons.is_empty(), "UI: 후보 선택 → 확정 가능 (starter 미해금이면 장비 선택 없음)")
+	b.confirm_start()
+	check(b.screen == "PREP" and str(b.run["phase"]) == "PREPARE" and b.run["roster"].size() == 1, "UI: 선택 확정 → 준비 화면")
+	check(rr.load_state(P_PATH, R_PATH)["run"]["phase"] == "PREPARE", "UI: PREPARE 진입 때 자동 저장")
+	# 5) 준비 화면
+	check(texts_have(b, "서리 고개 · 1전투 / 4"), "UI: 진행 표시 `서리 고개 · 1전투 / 4`")
+	check(b.cells.size() == 6 and b.roster_buttons.size() == 1 and b.views.size() >= 2 and not b.preview.is_empty(), "UI: 6칸 전장 · 보유자 카드 · 아군+적 타일")
+	check(b.find_button("자동 추천 배치") != null and b.find_button("⚔ 전투 시작") != null and not b.start_button.disabled, "UI: `자동 추천 배치` · `⚔ 전투 시작`(전원 배치됨 → 활성)")
+	check(texts_have(b, "총 HP 205") and texts_have(b, "적 HP ×100%"), "UI: 위협(적 HP·피해 배율·총 HP) 표시")
+	var eid: String = str(b.run["roster"][0]["entity_id"])
+	b.select_entity(eid)
+	check(b.selected_id == eid and texts_have(b, "경험 0 · 등급 0") and texts_have(b, "최대 HP"), "UI: 보유자 선택 → 상세(종족·직업·성향·장비·등급·xp)")
+	var from_slot: String = rr.slot_of(b.run, eid)
+	var to_slot: String = "B3" if from_slot != "B3" else "B1"
+	b.press_cell(to_slot)
+	check(rr.slot_of(b.run, eid) == to_slot and b.selected_id == "", "UI: 선택 후 빈 칸 클릭 → 이동")
+	b.press_cell(to_slot)
+	check(b.selected_id == eid, "UI: 칸 클릭으로 대원 선택")
+	b.press_cell(to_slot)
+	b.auto_button.pressed.emit()
+	check(rr.all_placed(b.run) and b.selected_id == "", "UI: 자동 추천 배치")
+	scan(b, "준비")
+	buttons_in_bounds(b, "준비")
+	# 6) 전투 재생
+	b.start_button.pressed.emit()
+	check(b.screen == "BATTLE" and b.runner != null and str(b.run["phase"]) == "BATTLE", "UI: 전투 시작 → BATTLE")
+	check(b._speed_buttons.size() == 3 and b.find_button("4×") != null and b.find_button("소리 ON") != null, "UI: 배속 1×/2×/4× · 소리 ON/OFF")
+	b._on_speed(4.0)
+	check(b.speed == 4.0, "UI: 4× 배속")
+	b.advance_ticks(5)
+	check(b.runner.tick == 5 and b.seen_types.has("unit_init") or b.seen_types.size() > 0, "UI: 틱 재생(정수 틱) 시작")
+	b.advance_ticks(4000)
+	check(b.screen == "RESULT" and b.outcome == "WIN" and b.result_text == str(d["ui_text"]["result_WIN"]), "UI: 결과 문구 = ui_text (%s)" % b.result_text)
+	check(b.find_button("보상 받기") != null and b.find_button("정산 보기") == null, "UI: WIN(E1) → `보상 받기`")
+	scan(b, "전투 결과")
+	check(str(b.run["phase"]) == "BATTLE", "UI: 결과 버튼 전에는 런 상태 미반영")
+	b.result_button.pressed.emit()
+	check(b.screen == "REWARD" and str(b.run["reward_step"]) == "LOOT" and b.run["pending_loot"] != null, "UI: `보상 받기` → 전리품(REWARD/LOOT)")
+	check(str(rr.load_state(P_PATH, R_PATH)["run"]["phase"]) == "REWARD", "UI: 보상 진입 시 저장")
+	# 7) 전리품 화면
+	check(b.loot_buttons.size() == 1 and b.find_button("교체") != null and b.find_button("흡수") != null, "UI: 보유자별 `교체`/`흡수` 버튼")
+	check(texts_have(b, "전리품") and texts_have(b, "옵션 +1") and texts_have(b, "스킬 "), "UI: drop 카드(무기·등급·경험·옵션 +1) · 스킬 변경 미리보기")
+	check(b.reroll_button == null and b.greedy_hint == null, "UI: 재추첨 미해금 · 욕심쟁이 없음 → 해당 버튼·안내 없음")
+	scan(b, "전리품")
+	buttons_in_bounds(b, "전리품")
+	var rare: String = b.loot_texts[eid]["absorb"]
+	check(rare.find("흡수 →") >= 0 and rare.find("등급 1") >= 0 and rare.find("경험 1") >= 0, "UI: 흡수 미리보기 = 등급 0→1, 경험 1 (%s)" % rare.replace("\n", " / "))
+	var cnt_before: int = int(b.run["rng_counts"]["recruit"])
+	b.loot_buttons[eid]["absorb"].pressed.emit()
+	check(b.screen == "REWARD" and str(b.run["reward_step"]) == "RECRUIT_OR_TRAIN" and b.run["pending_loot"] == null and int(b.run["rng_counts"]["recruit"]) > cnt_before, "UI: 흡수 확정 → 영입/단련 단계(후보 추첨됨)")
+	check(int(rr.unit_of(b.run, eid)["gear"]["xp"]) == 1, "UI: 흡수 결과 xp 1")
+	# 8) 영입 vs 단련
+	var radd: int = rr.roster_recruit_add(b.run)
+	check(b.recruit_buttons.size() == 3 + radd and b.train_buttons.size() == 1 and b.find_button("영입") != null and b.find_button("단련 +1") != null, "UI: 영입 후보 3 · 단련 대상 1 · `영입`/`단련 +1`")
+	check(texts_have(b, "동료 영입") and texts_have(b, "혼자 단련") and texts_have(b, "기량 0 → 1") and (b.empath_pill != null) == (radd > 0), "UI: 영입/단련 영역 · 스탯 변화 표시")
+	scan(b, "영입/단련")
+	buttons_in_bounds(b, "영입/단련")
+	var saved_pick: Dictionary = rr.load_state(P_PATH, R_PATH)["run"]
+	check(str(saved_pick["reward_step"]) == "RECRUIT_OR_TRAIN" and saved_pick["pending_candidates"].size() == 3 + radd, "UI: 전리품 확정 직후 저장(후보 고정)")
+	var first_cand: String = str(b.run["pending_candidates"][0]["entity_id"])
+	b.recruit_buttons[first_cand].pressed.emit()
+	check(b.screen == "PREP" and b.run["roster"].size() == 2 and int(b.run["e"]) == 2 and texts_have(b, "서리 고개 · 2전투 / 4"), "UI: 영입 → 다음 전투 준비 (2전투)")
+	check(b.start_button.disabled and texts_have(b, "빈 칸을 눌러") and b.roster_buttons.size() == 2, "UI: 신입 미배치 → 전투 시작 불가 + 안내")
+	check(texts_have(b, "미배치") and texts_have(b, "총 HP 384"), "UI: 미배치 표시 · 위협은 전체 인원(n=2) 기준 (총 HP 384)")
+	var newbie: String = rr.unplaced_ids(b.run)[0]
+	b.select_entity(newbie)
+	b.press_cell("B2" if rr.slot_of(b.run, eid) != "B2" else "B3")
+	check(rr.unplaced_ids(b.run).is_empty() and not b.start_button.disabled, "UI: 신입을 빈 칸에 배치 → 전투 시작 가능")
+	b.select_entity(newbie)
+	b.press_cell(rr.slot_of(b.run, eid))
+	check(b.selected_id == "" and rr.slot_of(b.run, newbie) != "" , "UI: 두 대원 맞교환")
+	b.auto_button.pressed.emit()
+	scan(b, "준비2")
+	# 9) 중단 후 이어서 하기
+	main.close_phase2_run()
+	await process_frame
+	check(main._p2run == null and not main._p2run_active, "UI: close_phase2_run → 1막 화면으로")
+	main.open_phase2_run(P_PATH, R_PATH)
+	await process_frame
+	b = main._p2run
+	check(b.screen == "LOBBY" and b.find_button("이어서 하기") != null and b.find_button("포기") != null and b.new_button.disabled, "UI: 진행 중 런이 있으면 `이어서 하기`·`포기` 표시, `새 원정 시작` 비활성")
+	check(texts_have(b, "진행 중인 원정이 있어요"), "UI: 진행 중 런 안내")
+	buttons_in_bounds(b, "로비(진행 중)")
+	check(not b.start_new_run(5), "UI: 진행 중에는 새 원정을 시작할 수 없음")
+	press(b, "이어서 하기")
+	check(b.screen == "PREP" and b.run["roster"].size() == 2 and int(b.run["e"]) == 2, "UI: 이어서 하기 → 저장된 준비 화면")
+	check(b.run["pending_candidates"].is_empty() and b.run["pending_loot"] == null, "UI: 이어하기 후 전리품·후보 중복 없음")
+	# 10) 포기
+	main.close_phase2_run()
+	main.open_phase2_run(P_PATH, R_PATH)
+	await process_frame
+	b = main._p2run
+	var shard_before: int = int(b.profile["shard"])
+	press(b, "포기")
+	check(b.abandon_yes_button != null and texts_have(b, "정말 포기할까요") and b.find_button("포기 확정") != null and b.find_button("취소") != null, "UI: 포기 확인 창")
+	press(b, "취소")
+	check(b.abandon_yes_button == null and rr.has_active_run(b.run), "UI: 취소하면 그대로")
+	press(b, "포기")
+	press(b, "포기 확정")
+	check(not rr.has_active_run(b.run) and int(b.profile["shard"]) == shard_before and str(b.run["outcome"]) == "ABANDON" and b.find_button("이어서 하기") == null and not b.new_button.disabled, "UI: 포기 = 보상 0 · 런 종료 · `새 원정 시작` 다시 활성")
+	scan(b, "포기 후 로비")
+	# 11) 구성한 상태로 보상 화면 세부(욕심쟁이·인싸·재추첨·정원·손실)
+	var ros: Array = [unit("a_0001", "human", "M", "empath", "staff", 0, 3, {"bow": 1, "staff": 1}), unit("a_0002", "dwarf", "W", "greedy", "sword", 1, 2)]
+	var pr: Array = run_at(ros, {"F2": "a_0001", "B2": "a_0002"}, 2, 1, 77, {"unlock_loot_reroll": 1})
+	b.profile = pr[0]
+	b.run = pr[1]
+	rr.begin_battle(b.run)
+	rr.finish_battle(b.profile, b.run, "WIN")
+	b.last_claim = {}
+	b.show_reward()
+	check(b.reroll_button != null and b.find_button("전리품 다시 뽑기") != null, "UI: unlock_loot_reroll 남아 있으면 `전리품 다시 뽑기` 버튼")
+	check(b.greedy_hint != null and texts_have(b, "욕심쟁이가 낼름 뺏을 수 있어요"), "UI: 욕심쟁이가 있으면 안내 문구")
+	check(b.loot_buttons.size() == 2, "UI: 보유자 2명 모두 교체/흡수 줄")
+	scan(b, "전리품(욕심쟁이)")
+	var drop_before: String = jr(b.run["pending_loot"])
+	b.reroll_button.pressed.emit()
+	check(jr(b.run["pending_loot"]) != drop_before and b.reroll_button == null and int(b.run["loot_reroll_remaining"]) == 0, "UI: 다시 뽑기 → 다른 전리품 · 버튼 사라짐")
+	var greedy_xp0: int = int(rr.unit_of(b.run, "a_0002")["gear"]["xp"])
+	b.loot_buttons["a_0001"]["absorb"].pressed.emit()
+	check(b.snatch_label != null and b.snatch_label.text.find("욕심쟁이가 낼름 뺏음!") >= 0 and int(rr.unit_of(b.run, "a_0002")["gear"]["xp"]) == greedy_xp0 + 1, "UI: 욕심쟁이가 가로채면 `욕심쟁이가 낼름 뺏음!` 표시 · 욕심쟁이 xp +1")
+	check(b.empath_pill != null and b.empath_pill.text == "인싸 +1칸" and b.recruit_buttons.size() == 4, "UI: 인싸 +1칸 표시 · 영입 후보 4명")
+	scan(b, "영입(인싸)")
+	buttons_in_bounds(b, "영입(인싸)")
+	b.train_buttons["a_0002"].pressed.emit()
+	check(b.screen == "PREP" and int(rr.unit_of(b.run, "a_0002")["k"]) == 2 and int(rr.unit_of(b.run, "a_0001")["k"]) == 0, "UI: 단련 → 지정한 대원만 k+1")
+	# 손실 경고
+	var ros2: Array = [unit("a_0001", "human", "M", "cautious", "staff", 0, 3, {"bow": 1, "staff": 1})]
+	var pr2: Array = run_at(ros2, {"F2": "a_0001"}, 2, 1, 78)
+	b.profile = pr2[0]
+	b.run = pr2[1]
+	rr.begin_battle(b.run)
+	rr.finish_battle(b.profile, b.run, "WIN")
+	b.run["pending_loot"] = rr.make_drop(2, "shield")
+	b.show_reward()
+	check(texts_have(b, "손실 있음") and texts_have(b, "줄 불리 해제") and texts_have(b, "스킬 지팡이") == false or texts_have(b, "스킬 "), "UI: 교체 손실 경고 `손실 있음` · 방패 교체 `줄 불리 해제`")
+	check(b.loot_texts["a_0001"]["replace"].find("손실 있음") >= 0 and b.loot_texts["a_0001"]["replace"].find("줄 불리 해제") >= 0 and b.loot_texts["a_0001"]["absorb"].find("손실 있음") < 0, "UI: 손실 경고는 교체 쪽에만")
+	b.loot_buttons["a_0001"]["replace"].pressed.emit()
+	check(str(rr.unit_of(b.run, "a_0001")["gear"]["weapon_id"]) == "shield", "UI: 교체 확정")
+	# 파티 정원
+	var ros4: Array = [unit("a_0001", "human", "W", "coward"), unit("a_0002", "elf", "M", "cautious", "staff"), unit("a_0003", "dwarf", "R", "impulsive", "bow"), unit("a_0004", "goblin", "H", "sociopath", "shield")]
+	var pr4: Array = run_at(ros4, {"F1": "a_0001", "F3": "a_0002", "B1": "a_0003", "B3": "a_0004"}, 3, 2, 79)
+	b.profile = pr4[0]
+	b.run = pr4[1]
+	rr.begin_battle(b.run)
+	rr.finish_battle(b.profile, b.run, "WIN")
+	b.last_claim = {}
+	b.show_reward()
+	b.loot_buttons["a_0003"]["absorb"].pressed.emit()
+	check(b.party_full_label != null and b.recruit_buttons.is_empty() and b.train_buttons.size() == 4 and texts_have(b, "파티가 가득 찼어요"), "UI: 정원(4) → 영입 불가 안내 · 단련만 가능")
+	scan(b, "정원")
+	# 12) 정산: 패배 · 탈출 · 승리
+	var bosses: Array = [unit("a_0001", "human", "W", "empath", "sword")]
+	var pr5: Array = run_at(bosses, {"F2": "a_0001"}, 4, 3, 80)
+	b.profile = pr5[0]
+	b.run = pr5[1]
+	b.show_prep()
+	check(texts_have(b, "서리 고개 · 4전투 / 4") and texts_have(b, "총 HP 980"), "UI: E4 보스 n=1 총 HP 980 표시")
+	b.start_battle()
+	b.advance_ticks(4000)
+	check(b.screen == "RESULT" and b.find_button("정산 보기") != null, "UI: E4 결과 → `정산 보기`")
+	var res: String = b.outcome
+	b.result_button.pressed.emit()
+	check(b.screen == "SETTLE" and bool(b.run["settled"]), "UI: `정산 보기` → 정산 화면 (%s)" % res)
+	var expect_total: int = int(b.profile["shard"])
+	check(texts_have(b, str(d["ui_text"]["result_" + res])) and texts_have(b, "클리어 %d전투" % int(b.run["cleared_count"])) and texts_have(b, "보유 서리 조각 %d" % expect_total) and texts_have(b, "획득 서리 조각 기본"), "UI: 정산 화면 결과 문구·클리어 수·획득·보유 합계")
+	scan(b, "정산")
+	buttons_in_bounds(b, "정산")
+	b.lobby_button.pressed.emit()
+	check(b.screen == "LOBBY" and texts_have(b, "서리 조각 %d" % expect_total), "UI: `로비로 돌아가기` → 로비에 조각 반영")
+	# 승리 18 / 탈출 표시(구성 상태)
+	var pw: Array = run_at([unit("a_0001", "human", "W", "empath")], {"F2": "a_0001"}, 4, 3, 81)
+	b.profile = pw[0]
+	b.run = pw[1]
+	rr.begin_battle(b.run)
+	rr.finish_battle(b.profile, b.run, "WIN")
+	b.show_settle()
+	check(texts_have(b, "승리!") and texts_have(b, "클리어 4전투") and texts_have(b, "기본 6 + 클리어 4×3 = 18") and texts_have(b, "보유 서리 조각 18"), "UI: E4 승리 정산 18 (6 + 4×3)")
+	var pe: Array = run_at([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 3, 2, 82)
+	b.profile = pe[0]
+	b.run = pe[1]
+	rr.begin_battle(b.run)
+	rr.finish_battle(b.profile, b.run, "ESCAPE", [{"event_type": "tactical_escape", "payload": {"shard_bonus": 1}}])
+	b.show_settle()
+	check(texts_have(b, "전술 탈출") and texts_have(b, "장비는 그대로") and texts_have(b, "탈출 보너스 1") and texts_have(b, "클리어 2전투") and texts_have(b, "= 10") and int(b.run["shard_gained"]) == 10, "UI: ESCAPE 정산 = 패배 공식 3+3×2 + 보너스 1 = 10")
+	scan(b, "정산(탈출)")
+	# 로비에서 구매 반영
+	b.lobby_button.pressed.emit()
+	b.profile["shard"] = 50
+	b.show_lobby()
+	b.buy_buttons["meta_atk"].pressed.emit()
+	check(int(b.profile["shard"]) == 42 and rr.upgrade_rank(b.profile, "meta_atk") == 1, "UI: 정산 후 로비에서 구매 가능")
+	# 13) 보조 버튼
+	b.preview_button.pressed.emit()
+	await process_frame
+	check(main._p2 != null and main._p2.mode == "PREP" and main._p2.roster.size() == 6, "UI: `2막 체험` → 샘플 6인 미리보기 열림(PR2 보드 그대로)")
+	main._p2.exit_button.pressed.emit()
+	await process_frame
+	check(main._p2 == null and main._p2run_active and main._p2run.screen == "LOBBY", "UI: 체험 닫으면 원정 로비로 복귀")
+	b.classic_button.pressed.emit()
+	await process_frame
+	check(main._p2run == null and not main._p2run_active and main._phase == "PREP", "UI: `1막 클래식` → 오버레이 닫히고 1막 화면")
+	# 타일 상태 문구는 HP 바와 겹치지 않는다
+	var uv = main._unit_views.values()[0]
+	check(uv._solo_label.position.y + 18.0 <= uv._hp_bar.position.y - 4.0, "UI: 타일 상태 문구가 HP 바 위에 여백을 두고 놓임 (%.0f+18 ≤ %.0f)" % [uv._solo_label.position.y, uv._hp_bar.position.y])
+	# 수집한 모든 화면 글자 중 금지 항목 없음
+	var forbidden := false
+	for s in _seen_texts.keys():
+		if str(s).find("✕") >= 0:
+			forbidden = true
+	check(not forbidden and _seen_texts.size() > 60, "UI: 모든 화면 글자에 ✕ 없음 (수집 %d종)" % _seen_texts.size())
+	main.queue_free()

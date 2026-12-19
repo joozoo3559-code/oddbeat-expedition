@@ -179,3 +179,16 @@ Phase 1 규칙(위 전부)은 그대로다. Phase 2 는 `data/phase2_data.json` 
 - **자동 추천 배치**: 6칸 순열 전수, 정책 P 점수 최대(빨간 간선 최소가 항상 보장되지는 않음).
 - **화면**: 상단 `2막 미리보기` 버튼으로 오버레이를 열고 `원정으로 돌아가기` 로 닫는다. Phase 1 흐름·첫 화면·상단 바 높이는 그대로. 번들 폰트에 있는 글리프만 사용(✕ 등은 Line2D 로 그림), 화면 흔들림/섬광 없음.
 - **테스트**: `tests/phase2_pr2_test.gd`(조합 규칙·성향 6종·미리보기·자동 배치·UI) — Phase 1 3종과 함께 모두 0 failed 여야 한다.
+
+## 8. Phase 2 PR3 — 런 루프·보상·서리 조각·저장 규칙
+
+위 규칙은 모두 그대로다. PR3 는 `phase1_*`·`combat_engine/relay_system/expedition/data_loader` 를 건드리지 않고 `data/phase2_data.json`(키만 추가, schema 2 · `phase2_proposal_09` 유지)에 `ui_text` 를 더한다. 새 `ui_text` 키는 검증기 `UI_TEXT_KEYS` 에 함께 등록한다.
+
+- **코어** `scripts/core/phase2_run.gd`(`RunRules`, RefCounted): 프로필(서리 조각·영구 성장 6종 랭크)·런(`START_DRAFT → PREPARE → BATTLE → REWARD(LOOT → RECRUIT_OR_TRAIN) → PREPARE … → END`)·배치·전투·정산·전리품·영입/단련·저장/복원 규칙은 전부 여기. UI 는 호출만 한다.
+- **정산**: 승리 `6 + 3×클리어`, 패배/시간 초과 `3 + 3×클리어`, 탈출 = 패배식 + `tactical_escape` payload `shard_bonus`(클리어 수 불변), 포기 0. 한 번만 지급(`run.settled` + `profile.last_settled_run_id` + 조각 증가를 같은 저장에 묶는다).
+- **RNG**: 시작/영입/전리품 xorshift32 3줄기(초기값 `seed ^ salt`), 후보 풀 = 종족4×직업4×활성 성향 6×무기4 = 384(비활성 4종 절대 불포함). 전투 씨앗 `(seed ^ (e*2654435761)) & 0xFFFFFFFF`, 0 이면 1.
+- **전리품**: 낙하 등급 구간 E1~3 → 0, E4~7 → 1, E8~11 → 2. 흡수 `xp = min(15, xp+1+d)` · 옵션 `min(3, +1)`, 교체는 장비 통째 덮어쓰기, 다시 뽑기는 현재 무기 제외·구간 유지·1회. 욕심쟁이는 `Synergy.greedy_snatch`. 영입 후보는 전리품 확정 직후 한 번만 뽑고(정원 4 미만일 때), 수 = 3 + 시작 해금 + 인싸 `recruit_candidate_add`. 단련은 k+1(최대 11).
+- **저장** `user://oddbeat_p2_profile.json` · `oddbeat_p2_run.json`(테스트는 경로 주입). 자동 저장은 단계 경계에서만, 개정 불일치는 `REPLAY_REV_MISMATCH`. 불러올 때 이미 정산된 런은 이중 지급하지 않고, `BATTLE` 은 `PREPARE` 로 되돌린다.
+- **화면** `scripts/ui/phase2_run_board.gd`: 로비 → 시작 후보 → 준비 → 전투 재생 → 결과/보상 → 정산. 규칙 하드코딩 금지(코어 호출·`ui_text` 만). `battle_board.gd` 는 비헤드리스일 때만 `open_phase2_run()` 으로 자동 오픈하고, 헤드리스는 1막 준비 화면이 첫 화면이다. 오버레이가 열려 있으면 1막 `_process`/입력은 멈춘다. `2막 미리보기` 버튼(PR2)은 그대로이며 로비의 `2막 체험` 도 같은 오버레이를 연다.
+- **테스트**: `godot --headless --path . --script res://tests/phase2_pr3_test.gd` → `PASS: 461 checks, 0 failed`. 기존 4종(858 / 364 / 764 / 396)과 함께 모두 0 failed.
+- **알려진 한계**: 소시오패스 단련 +1칸은 명세·데이터에 없어 제외. 100시드 밸런스 고정은 별도 작업. 12전투 전체 UI·아트 교체·신규 효과음은 범위 밖.
