@@ -1414,9 +1414,10 @@ func _build_loot() -> void:
 		y += step
 	# 판매
 	var price: int = rr.sell_price(run, drop)
-	sell_button = _button(_content, T("tavern_btn_sell"), Vector2(40, 530), Vector2(120, 40), 19, sell_loot)
-	sell_price_label = _label(_content, T("tavern_sell_gain", {"n": price}), 20, GOLD, Vector2(172, 538), 140)
-	_label(_content, T("tavern_sell_note"), 12, DIM_INK, Vector2(320, 532), 420, 36)
+	var sy: float = minf(y + 8.0, 530.0)
+	sell_button = _button(_content, T("tavern_btn_sell"), Vector2(40, sy), Vector2(120, 40), 19, sell_loot)
+	sell_price_label = _label(_content, T("tavern_sell_gain", {"n": price}), 20, GOLD, Vector2(172, sy + 8.0), 140)
+	_label(_content, T("tavern_sell_note"), 12, DIM_INK, Vector2(320, sy + 2.0), 420, 36)
 	# 오른쪽: 동료 후보는 전리품을 정한 뒤에 나온다
 	_cand_area_title()
 	_label(_content, T("tavern_loot_note"), 15, DIM_INK, Vector2(770, 140), 470, 44)
