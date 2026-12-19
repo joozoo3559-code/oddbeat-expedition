@@ -18,6 +18,7 @@ const P_PATH: String = "user://test_p4a_profile.json"
 const R_PATH: String = "user://test_p4a_run.json"
 const NODE_IDS: Array = ["meta_hp", "unlock_recruit4", "unlock_party5", "meta_atk", "unlock_start4", "solo_train_boost", "unlock_starter",
 	"tavern_start_coin", "tavern_sell_bonus", "tavern_reroll_discount", "unlock_loot_reroll"]
+const B_CLEAR_MIN_PCT: int = 40   # PR5: 노드+시너지 E8 클리어율 하한(PR5 밸런스 리포트 값에서 여유를 둔 기준)
 const OLD_IDS: Array = ["meta_hp", "meta_atk", "unlock_start4", "unlock_recruit4", "unlock_loot_reroll", "unlock_starter"]
 
 var _pass: int = 0
@@ -164,21 +165,22 @@ func _t_sim() -> void:
 	var a: Dictionary = _sim(24, {}, false)
 	var ra: Array = a["reach"]
 	var wa: Array = a["win"]
-	print("  [A 0노드·무작위 파티·초보 배치] n=24 E1 %d/%d E2 %d/%d E3 %d/%d E4 %d/%d CLEAR %d" % [wa[0], ra[0], wa[1], ra[1], wa[2], ra[2], wa[3], ra[3], a["clear"]])
+	print("  [A 0노드·무작위 파티·초보 배치] n=24 E1 %d/%d E2 %d/%d E3 %d/%d E4 %d/%d E5 %d/%d E6 %d/%d E7 %d/%d E8 %d/%d CLEAR(E8) %d" % [wa[0], ra[0], wa[1], ra[1], wa[2], ra[2], wa[3], ra[3], wa[4], ra[4], wa[5], ra[5], wa[6], ra[6], wa[7], ra[7], a["clear"]])
 	check(wa[0] == ra[0] and ra[0] == 24, "시뮬 A: E1 24/24 승리")
-	check(a["clear"] * 100 <= 24 * 20, "시뮬 A: 0노드 무작위 파티 4전투 클리어율 ≤ 20%% (%d/24)" % a["clear"])
-	check(ra[3] < 24 or wa[3] * 100 <= ra[3] * 25, "시뮬 A: 보스 승률 낮음")
+	check(a["clear"] * 100 <= 24 * 20, "시뮬 A: 0노드 무작위 파티 8전투(E8) 클리어율 ≤ 20%% (%d/24) — PR5: 4→8전투" % a["clear"])
+	check(ra[3] < 24 or wa[3] * 100 <= ra[3] * 25, "시뮬 A: 중간 보스(E4) 승률 낮음")
 	var nodes: Dictionary = {"upgrades": {"meta_hp": 3, "meta_atk": 3, "unlock_recruit4": 1, "unlock_start4": 1},
 		"node_ranks": {"unlock_party5": 1, "tavern_start_coin": 1, "tavern_sell_bonus": 1, "tavern_reroll_discount": 1}}
 	var b: Dictionary = _sim(12, nodes, true)
-	print("  [B 노드+시너지 배치] n=12 E4 %d/%d CLEAR %d" % [b["win"][3], b["reach"][3], b["clear"]])
-	check(b["clear"] * 100 >= 12 * 60, "시뮬 B: 노드+시너지 4전투 클리어율 ≥ 60%% (%d/12)" % b["clear"])
+	print("  [B 노드+시너지 배치] n=12 E4 %d/%d E8 %d/%d CLEAR(E8) %d" % [b["win"][3], b["reach"][3], b["win"][7], b["reach"][7], b["clear"]])
+	check(b["win"][3] * 100 >= 12 * 60, "시뮬 B: 노드+시너지 E4(중간 보스) 통과율 ≥ 60%% (%d/12) — PR4a 기준 유지" % b["win"][3])
+	check(b["clear"] * 100 >= 12 * B_CLEAR_MIN_PCT, "시뮬 B: 노드+시너지 8전투(E8) 클리어율 ≥ %d%% (%d/12) — PR5 신규" % [B_CLEAR_MIN_PCT, b["clear"]])
 	check(b["clear"] > a["clear"] * 12 / 24, "시뮬 B 클리어율 > 시뮬 A")
 
 
 func _sim(n: int, ranks: Dictionary, smart: bool) -> Dictionary:
-	var reach: Array = [0, 0, 0, 0]
-	var win: Array = [0, 0, 0, 0]
+	var reach: Array = [0, 0, 0, 0, 0, 0, 0, 0]   # PR5: 데모 8전투
+	var win: Array = [0, 0, 0, 0, 0, 0, 0, 0]
 	var clear: int = 0
 	for i in range(n):
 		var seed_in: int = 1000 + i * 7919
@@ -187,7 +189,7 @@ func _sim(n: int, ranks: Dictionary, smart: bool) -> Dictionary:
 			reach[e] += 1
 			if res[e] == "WIN":
 				win[e] += 1
-		if res.size() == 4 and res[3] == "WIN":
+		if res.size() == 8 and res[7] == "WIN":
 			clear += 1
 	return {"reach": reach, "win": win, "clear": clear}
 
@@ -212,7 +214,7 @@ func _play(seed_in: int, ranks: Dictionary, smart: bool) -> Array:
 	_draft_all(run)
 	var res: Array = []
 	var guard: int = 0
-	while str(run["phase"]) != "END" and guard < 10:
+	while str(run["phase"]) != "END" and guard < 12:
 		guard += 1
 		if smart:
 			var r: Dictionary = pv.auto_place(run["roster"], rr.meta_args(run), "")

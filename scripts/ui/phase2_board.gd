@@ -263,11 +263,13 @@ func _make_ally_view(eid: String, sid: String) -> UnitView:
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var cls: String = str(r["class_id"])
 	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
+	var race_sprite: String = UnitView.race_sprite_path_for(str(r["race_id"]))
 	v.configure({"id": eid, "is_enemy": false, "slot": sid,
 		"body_color": RACE_COLOR.get(str(r["race_id"]), "#8fb4ff"),
-		"sprite": UnitView.sprite_path_for(false, sprite_cls, str(r["personality_id"]), ""),
+		"sprite": race_sprite if race_sprite != "" else UnitView.sprite_path_for(false, sprite_cls, str(r["personality_id"]), ""),   # PR5: 종족 도트 우선
 		"name": "%s %s" % [_label_of("races", str(r["race_id"])), _label_of("classes", cls)],
-		"weapon_icon": _weapon_icon(str(r["gear"]["weapon_id"]))})
+		"weapon_icon": _weapon_icon(str(r["gear"]["weapon_id"])),
+		"class_id": cls, "class_icon": _label_of("classes", cls).substr(0, 1)})
 	views[eid] = v
 	return v
 

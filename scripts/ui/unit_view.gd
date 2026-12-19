@@ -10,6 +10,10 @@ const ENEMY_SPRITES := {"wolf": "enemy_wolf.png", "hunter": "enemy_hunter.png", 
 ## 원본이 오른쪽을 보는 적만 뒤집는다(적은 왼쪽을 봐야 함). 늑대·경비병·보스는 원본이 이미 왼쪽.
 const ENEMY_FLIP_H := {"hunter": true}
 const SOCIO_RANGER_SPRITE := "sociopath_ranger.png"
+## PR5: 2막(Phase 2) 아군은 종족 대표 도트를 우선 쓴다(직업 도트 CLASS_SPRITES 는 1막 클래식·폴백용으로 그대로).
+const RACE_SPRITES := {"human": "race_human.png", "dwarf": "race_dwarf.png", "goblin": "race_goblin.png", "elf": "race_elf.png"}
+## PR5: 직업 배지 색(전사=적동 · 마법사=보라 · 정찰자=초록 · 힐러=금/민트). 글자는 호출자가 `classes[].label` 첫 글자로 넘긴다.
+const CLASS_BADGE_COLORS := {"W": "#e0894a", "M": "#b48cff", "R": "#6fe3a1", "H": "#ffe08a"}
 ## 스프라이트 표시 영역: 높이 160px (6차 134px → 7차 160px, 256×256 원본 비율 유지).
 ## 위쪽 NAME_H 만큼은 이름 머리글 영역이라 스프라이트와 겹치지 않는다.
 const NAME_H := 18.0
@@ -49,6 +53,9 @@ var _flash_tween: Tween = null
 var _weapon_label: Label
 var _weapon_badge: Panel
 var _weapon_style: StyleBoxFlat
+var _class_badge: Panel
+var _class_label: Label
+var _class_style: StyleBoxFlat
 var _solo_label: Label
 var _platform: Panel
 var _platform_style: StyleBoxFlat
@@ -88,6 +95,15 @@ static func sprite_path_for(is_enemy: bool, class_id: String, personality_id: St
 	if class_id == "R" and personality_id == "sociopath":
 		return SPRITE_DIR + SOCIO_RANGER_SPRITE
 	return SPRITE_DIR + str(CLASS_SPRITES[class_id]) if CLASS_SPRITES.has(class_id) else ""
+
+
+## 종족 id → 종족 대표 도트 경로. 모르는 종족이면 "".
+static func race_sprite_path_for(race_id: String) -> String:
+	return SPRITE_DIR + str(RACE_SPRITES[race_id]) if RACE_SPRITES.has(race_id) else ""
+
+
+static func class_badge_color_for(class_id: String) -> Color:
+	return Color(str(CLASS_BADGE_COLORS.get(class_id, "#9fb3d9")))
 
 
 ## 좌우 반전 여부. 아군은 원본이 오른쪽이라 항상 false.
@@ -186,6 +202,12 @@ func configure(info: Dictionary) -> void:
 	_name_label.text = str(info.get("name", ""))
 	_weapon_label.text = str(info.get("weapon_icon", ""))
 	_weapon_badge.visible = _weapon_label.text != ""
+	var class_icon: String = str(info.get("class_icon", ""))
+	var ccol: Color = class_badge_color_for(str(info.get("class_id", "")))
+	_class_label.text = class_icon
+	_class_badge.visible = class_icon != ""
+	_class_style.border_color = ccol
+	_class_label.add_theme_color_override("font_color", ccol)
 	var is_variation: bool = bool(info.get("weapon_variation", false))
 	var wcol: Color = Color("#ffb347") if is_variation else Color("#9fb3d9")
 	_weapon_style.border_color = wcol
@@ -327,6 +349,15 @@ func _apply_sprite_state() -> void:
 
 func sprite_path() -> String:
 	return _sprite_path
+
+
+## 테스트 훅: 직업/무기 배지 글자와 보임 여부.
+func class_badge_text() -> String:
+	return _class_label.text if _class_label != null and _class_badge.visible else ""
+
+
+func weapon_badge_text() -> String:
+	return _weapon_label.text if _weapon_label != null and _weapon_badge.visible else ""
 
 
 ## 공격 모션(PR4b): 앞으로 돌진(기본 44px) + 진행 방향으로 살짝 기울기(±7°) → 제자리·0° 복귀. 연출 전용.
@@ -566,6 +597,27 @@ func _ensure_built() -> void:
 	_weapon_label.add_theme_font_size_override("font_size", 15)
 	_weapon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_weapon_badge.add_child(_weapon_label)
+
+	# 직업 배지(PR5) — 무기 배지 바로 위. 종족 도트만으로는 직업을 알 수 없어 1글자 pill 로 병기한다.
+	_class_badge = Panel.new()
+	_class_badge.position = Vector2(TILE_W - 36.0, 120)
+	_class_badge.size = Vector2(28, 24)
+	_class_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_class_style = StyleBoxFlat.new()
+	_class_style.bg_color = Color(0.04, 0.06, 0.11, 0.8)
+	_class_style.border_color = Color("#9fb3d9")
+	_class_style.set_border_width_all(2)
+	_class_style.set_corner_radius_all(7)
+	_class_badge.add_theme_stylebox_override("panel", _class_style)
+	_class_badge.visible = false
+	add_child(_class_badge)
+	_class_label = Label.new()
+	_class_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_class_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_class_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_class_label.add_theme_font_size_override("font_size", 13)
+	_class_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_class_badge.add_child(_class_label)
 
 	_hit_overlay = ColorRect.new()
 	_hit_overlay.size = Vector2(TILE_W, TILE_H)

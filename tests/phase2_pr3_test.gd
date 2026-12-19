@@ -251,8 +251,10 @@ func _t_settlement() -> void:
 	check(c["p"]["last_settled_run_id"] == c["run"]["run_id"], "정산 시 last_settled_run_id 기록")
 	c = _settle_case("LOSS", 4, 3)
 	check(int(c["p"]["shard"]) == 12 and int(c["run"]["cleared_count"]) == 3, "3승 후 E4 패배 = 12")
+	c = _settle_case("WIN", 8, 7)   # PR5: 데모 8전투 — 마지막 전투는 E8
+	check(c["f"]["next"] == "SETTLE" and int(c["run"]["cleared_count"]) == 8 and int(c["p"]["shard"]) == 30 and c["run"]["pending_loot"] == null, "E8 승리(8승) = 30(6+3×8), 보상 없이 정산")
 	c = _settle_case("WIN", 4, 3)
-	check(c["f"]["next"] == "SETTLE" and int(c["run"]["cleared_count"]) == 4 and int(c["p"]["shard"]) == 18 and c["run"]["pending_loot"] == null, "E4 승리(4승) = 18, 보상 없이 정산")
+	check(c["f"]["next"] == "REWARD" and int(c["run"]["cleared_count"]) == 4 and int(c["p"]["shard"]) == 0 and c["run"]["pending_loot"] != null, "E4 중간 보스 승리는 정산이 아니라 보상(여관) (PR5)")
 	c = _settle_case("TIMEOUT", 3, 2)
 	check(int(c["p"]["shard"]) == 3 + 3 * 2, "TIMEOUT = 패배 공식 (3+3×2=9)")
 	var esc_ev: Array = [{"event_type": "tactical_escape", "payload": {"shard_bonus": int(d["personality_balance"]["coward_escape_shard_bonus"])}}]
@@ -788,10 +790,14 @@ func drive(seed_in: int, ranks: Dictionary = {}, force_win: bool = false, shard0
 func _t_full_loop() -> void:
 	var fw: Dictionary = drive(42, {}, true)
 	var run: Dictionary = fw["run"]
-	check(fw["results"] == ["WIN", "WIN", "WIN", "WIN"], "E1→E4 완주(WIN 4연속): %s" % str(fw["results"]))
-	check(int(run["cleared_count"]) == 4 and bool(run["settled"]) and str(run["phase"]) == "END" and int(fw["p"]["shard"]) == 18 and int(run["shard_gained"]) == 18, "E4 승리 → 정산 18, 클리어 4, END")
-	check(fw["phases"] == ["START_DRAFT", "PREPARE", "BATTLE", "REWARD", "PREPARE", "BATTLE", "REWARD", "PREPARE", "BATTLE", "REWARD", "PREPARE", "BATTLE", "END"], "phase 전이: START_DRAFT→PREPARE→BATTLE→REWARD→PREPARE…→END (%s)" % str(fw["phases"]))
-	check(run["roster"].size() == 4 and int(run["e"]) == 4, "3회 영입으로 4인 · e=4 (정원 4)")
+	check(fw["results"] == ["WIN", "WIN", "WIN", "WIN", "WIN", "WIN", "WIN", "WIN"], "E1→E8 완주(WIN 8연속): %s" % str(fw["results"]))
+	check(int(run["cleared_count"]) == 8 and bool(run["settled"]) and str(run["phase"]) == "END" and int(fw["p"]["shard"]) == 30 and int(run["shard_gained"]) == 30, "E8 승리 → 정산 30(6+3×8), 클리어 8, END")
+	var want_phases: Array = ["START_DRAFT", "PREPARE"]
+	for _i in range(7):
+		want_phases.append_array(["BATTLE", "REWARD", "PREPARE"])
+	want_phases.append_array(["BATTLE", "END"])
+	check(fw["phases"] == want_phases, "phase 전이: START_DRAFT→PREPARE→(BATTLE→REWARD→PREPARE)×7→BATTLE→END (%s)" % str(fw["phases"]))
+	check(run["roster"].size() == 4 and int(run["e"]) == 8, "3회 영입으로 4인(정원 4) · 나머지는 단련 · e=8")
 	check(rr.validate_run(run).is_empty() and rr.validate_profile(fw["p"]).is_empty(), "완주 후 런·프로필 검증 통과")
 	var ids: Array = []
 	for u in run["roster"]:
@@ -827,10 +833,10 @@ func _t_full_loop() -> void:
 	var bs: Dictionary = rr.begin_battle(pr2[1])
 	check(not bs["ok"], "보상 단계에서는 전투 시작 불가")
 	# 보상은 E1~E3 WIN 에서만
-	var pr3: Array = run_at([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 4, 3)
+	var pr3: Array = run_at([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 8, 7)
 	rr.begin_battle(pr3[1])
 	var fin: Dictionary = rr.finish_battle(pr3[0], pr3[1], "WIN")
-	check(fin["next"] == "SETTLE" and pr3[1]["pending_loot"] == null and str(pr3[1]["reward_step"]) == "NONE", "E4 승리는 보상 없이 정산")
+	check(fin["next"] == "SETTLE" and pr3[1]["pending_loot"] == null and str(pr3[1]["reward_step"]) == "NONE", "E8(마지막) 승리는 보상 없이 정산 (PR5: E4→E8)")
 
 
 # ───────────────────────── 12. 결정론 ─────────────────────────
@@ -1116,7 +1122,7 @@ func _t_ui() -> void:
 	check(b.screen == "PREP" and str(b.run["phase"]) == "PREPARE" and b.run["roster"].size() == 1, "UI: 선택 확정 → 준비 화면")
 	check(rr.load_state(P_PATH, R_PATH)["run"]["phase"] == "PREPARE", "UI: PREPARE 진입 때 자동 저장")
 	# 5) 준비 화면
-	check(texts_have(b, "서리 고개 · 1전투 / 4"), "UI: 진행 표시 `서리 고개 · 1전투 / 4`")
+	check(texts_have(b, "서리 고개 · 1전투 / 8"), "UI: 진행 표시 `서리 고개 · 1전투 / 8` (PR5: 8전투)")
 	check(b.cells.size() == 6 and b.roster_buttons.size() == 1 and b.views.size() >= 2 and not b.preview.is_empty(), "UI: 6칸 전장 · 보유자 카드 · 아군+적 타일")
 	check(b.find_button("자동 추천 배치") != null and b.find_button("⚔ 전투 시작") != null and not b.start_button.disabled, "UI: `자동 추천 배치` · `⚔ 전투 시작`(전원 배치됨 → 활성)")
 	check(texts_have(b, "총 HP 205") and texts_have(b, "적 HP ×100%"), "UI: 위협(적 HP·피해 배율·총 HP) 표시")
@@ -1172,7 +1178,7 @@ func _t_ui() -> void:
 	check(str(saved_pick["reward_step"]) == "RECRUIT_OR_TRAIN" and saved_pick["pending_candidates"].size() == 3 + radd, "UI: 전리품 확정 직후 저장(후보 고정)")
 	var first_cand: String = str(b.run["pending_candidates"][0]["entity_id"])
 	b.recruit_buttons[first_cand].pressed.emit()
-	check(b.screen == "PREP" and b.run["roster"].size() == 2 and int(b.run["e"]) == 2 and texts_have(b, "서리 고개 · 2전투 / 4"), "UI: 영입 → 다음 전투 준비 (2전투)")
+	check(b.screen == "PREP" and b.run["roster"].size() == 2 and int(b.run["e"]) == 2 and texts_have(b, "서리 고개 · 2전투 / 8"), "UI: 영입 → 다음 전투 준비 (2전투)")
 	check(b.start_button.disabled and texts_have(b, "빈 칸을 눌러") and b.roster_buttons.size() == 2, "UI: 신입 미배치 → 전투 시작 불가 + 안내")
 	check(texts_have(b, "미배치") and texts_have(b, "총 HP 826"), "UI: 미배치 표시 · 위협은 전체 인원(n=2) 기준 (총 HP 826)")
 	var newbie: String = rr.unplaced_ids(b.run)[0]
@@ -1267,7 +1273,7 @@ func _t_ui() -> void:
 	b.profile = pr5[0]
 	b.run = pr5[1]
 	b.show_prep()
-	check(texts_have(b, "서리 고개 · 4전투 / 4") and texts_have(b, "총 HP 1060"), "UI: E4 보스 n=1 총 HP 1060 표시")
+	check(texts_have(b, "서리 고개 · 4전투 / 8") and texts_have(b, "총 HP 1060"), "UI: E4 보스 n=1 총 HP 1060 표시")
 	b.start_battle()
 	b.advance_ticks(4000)
 	check(b.screen == "RESULT" and b.find_button("정산 보기") != null, "UI: E4 결과 → `정산 보기`")
@@ -1280,14 +1286,14 @@ func _t_ui() -> void:
 	buttons_in_bounds(b, "정산")
 	b.lobby_button.pressed.emit()
 	check(b.screen == "LOBBY" and texts_have(b, "서리 조각 %d" % expect_total), "UI: `로비로 돌아가기` → 로비에 조각 반영")
-	# 승리 18 / 탈출 표시(구성 상태)
-	var pw: Array = run_at([unit("a_0001", "human", "W", "empath")], {"F2": "a_0001"}, 4, 3, 81)
+	# 승리 30(E8) / 탈출 표시(구성 상태)
+	var pw: Array = run_at([unit("a_0001", "human", "W", "empath")], {"F2": "a_0001"}, 8, 7, 81)   # PR5: 마지막 전투 E8
 	b.profile = pw[0]
 	b.run = pw[1]
 	rr.begin_battle(b.run)
 	rr.finish_battle(b.profile, b.run, "WIN")
 	b.show_settle()
-	check(texts_have(b, "승리!") and texts_have(b, "클리어 4전투") and texts_have(b, "기본 6 + 클리어 4×3 = 18") and texts_have(b, "보유 서리 조각 18"), "UI: E4 승리 정산 18 (6 + 4×3)")
+	check(texts_have(b, "승리!") and texts_have(b, "클리어 8전투") and texts_have(b, "기본 6 + 클리어 8×3 = 30") and texts_have(b, "보유 서리 조각 30"), "UI: E8 승리 정산 30 (6 + 8×3)")
 	var pe: Array = run_at([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 3, 2, 82)
 	b.profile = pe[0]
 	b.run = pe[1]

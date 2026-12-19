@@ -59,6 +59,17 @@ const PANEL_FILL := Color(0.055, 0.075, 0.14, 0.94)
 const PANEL_BORDER := Color("#a9783a")      # 청동(카드 기본 테두리)
 const SOUND_X_BATTLE := 1018.0
 const SOUND_X_OTHER := 870.0
+## ── PR5 배경 · 타이틀 (연출 매핑 — 규칙 아님. 현재 지역은 코어 `region_id_for(run)` 에서 읽는다)
+const BG_TITLE := "res://assets/bg/title_bg.png"
+const BG_DEFAULT := "res://assets/bg/frost_pass_bg.png"        # 런 밖 화면(로비·시작 후보·정산) 기본
+const REGION_BG := {"frost_pass": "res://assets/bg/frost_pass_bg.png", "ash_mine": "res://assets/bg/ember_forest_bg.png"}
+const DIM_ALPHA := 0.62          # 기본 어둡게(글자·버튼이 읽히는 정도)
+const DIM_ALPHA_TITLE := 0.10    # 타이틀은 일러스트가 그대로 보이게 아주 옅게
+const SOUND_X_TITLE := 1176.0    # 타이틀: 우측 상단
+const TITLE_LOGO_FONT := 88
+const TITLE_LOGO_Y := 150.0
+const TITLE_BTN_SIZE := Vector2(320, 64)
+const TITLE_BTN_Y := 450.0
 const RACE_COLOR := {"human": "#8fb4ff", "dwarf": "#d9a066", "goblin": "#8fd36a", "elf": "#c79cff"}
 
 var d: Dictionary = {}
@@ -69,7 +80,7 @@ var profile: Dictionary = {}
 var run = null                           # Dictionary | null
 var profile_path: String = DEFAULT_PROFILE_PATH
 var run_path: String = DEFAULT_RUN_PATH
-var screen: String = ""                  # LOBBY / DRAFT / PREP / BATTLE / RESULT / REWARD / SETTLE
+var screen: String = ""                  # TITLE / LOBBY / DRAFT / PREP / BATTLE / RESULT / REWARD / SETTLE
 var speed: float = 1.0
 var message: String = ""                 # 화면 아래쪽 한 줄 안내(오류·확인)
 var load_error: String = ""
@@ -93,6 +104,9 @@ var abandon_no_button: Button
 var _abandon_panel: Control
 var classic_button: Button
 var preview_button: Button
+var title_button: Button                 # 로비 `타이틀로`(LOBBY 에서만 보임)
+var start_game_button: Button            # 타이틀 `게임 시작`
+var title_logo: Label                    # 타이틀 로고 `오프클래스`
 # 준비·전투
 var selected_id: String = ""
 var runner = null
@@ -144,6 +158,9 @@ var _audio: Node = null
 var _acc: float = 0.0
 var _tick_len: float = 0.05
 var _bg: TextureRect
+var _dim: ColorRect
+var _bar_panel: Panel
+var _bar_style: StyleBox
 var _content: Control
 var _field: Control
 var _line_layer: Control
@@ -339,17 +356,19 @@ func _build_frame() -> void:
 	_bg.stretch_mode = TextureRect.STRETCH_SCALE
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_bg)
-	var dim := ColorRect.new()
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.03, 0.05, 0.1, 0.62)
-	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(dim)
+	_dim = ColorRect.new()
+	_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dim.color = Color(0.03, 0.05, 0.1, DIM_ALPHA)
+	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_dim)
 	_content = Control.new()
 	_content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_content)
 	var bar: Panel = _bar(self, Vector2.ZERO, Vector2(1280, 48), true)
 	bar.z_index = 5
+	_bar_panel = bar
+	_bar_style = bar.get_theme_stylebox("panel")
 	_title_lbl = _label(bar, T("run_title"), 20, TH_GOLD_BRIGHT, Vector2(14, 8))
 	_progress_lbl = _label(bar, "", 20, GOLD, Vector2(250, 8), 340)
 	_shard_lbl = _label(bar, "", 18, Color("#bfe6ff"), Vector2(640, 10), 220)
@@ -361,6 +380,7 @@ func _build_frame() -> void:
 		_speed_buttons[sp] = sb
 		x += 48.0
 	_sound_button = _button(bar, T("run_sound_on"), Vector2(x + 4, 6), Vector2(90, 36), 14, _on_sound)
+	title_button = _button(bar, T("run_btn_to_title"), Vector2(250, 6), Vector2(100, 36), 14, show_title_pressed)
 	classic_button = _button(bar, T("run_btn_classic"), Vector2(1010, 6), Vector2(120, 36), 14, func(): classic_requested.emit())
 	preview_button = _button(bar, T("run_btn_preview"), Vector2(1140, 6), Vector2(120, 36), 14, func(): preview_requested.emit())
 	_banner = _label(self, "", 15, Color("#dfe8ff"), Vector2(14, 52), 1250)
@@ -390,6 +410,8 @@ func _clear_content() -> void:
 	bubble_labels.clear()
 	settle_lines.clear()
 	confirm_button = null
+	start_game_button = null
+	title_logo = null
 	new_button = null
 	continue_button = null
 	abandon_button = null
@@ -433,8 +455,14 @@ func _topbar(mode: String) -> void:
 		_speed_buttons[k].visible = in_battle
 	# 소리 토글은 모든 화면에서 보인다. 전투에선 배속 버튼(x 870~1010) 오른쪽, 그 밖에선 배속 자리(x 870)에 놓는다
 	# (LOBBY 의 `1막 클래식`(x 1010~)·`2막 미리보기` 와 겹치지 않음).
+	var on_title: bool = mode == "TITLE"
+	_title_lbl.visible = not on_title
+	_progress_lbl.visible = not on_title
+	_shard_lbl.visible = not on_title
+	_bar_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if on_title else _bar_style)   # 타이틀은 바 판을 감춰 일러스트를 가리지 않는다
+	title_button.visible = mode == "LOBBY"
 	_sound_button.visible = true
-	_sound_button.position = Vector2(SOUND_X_BATTLE if in_battle else SOUND_X_OTHER, 6)
+	_sound_button.position = Vector2(SOUND_X_TITLE if on_title else (SOUND_X_BATTLE if in_battle else SOUND_X_OTHER), 6)
 	_sound_button.text = T("run_sound_off") if _audio != null and _audio.has_method("is_muted") and _audio.is_muted() else T("run_sound_on")
 	classic_button.visible = mode == "LOBBY"
 	preview_button.visible = mode == "LOBBY"
@@ -442,7 +470,24 @@ func _topbar(mode: String) -> void:
 	if run != null and (mode == "PREP" or mode == "BATTLE" or mode == "RESULT" or mode == "REWARD"):
 		_progress_lbl.text = T("run_progress", {"region": rr.region_label_for(run), "e": int(run["e"]), "n": rr.final_battle_no(run)})
 	_shard_lbl.text = T("run_shard", {"n": int(profile["shard"])})
-	_banner.text = message
+	_banner.text = "" if on_title else message
+	_apply_region_theme(mode)
+
+
+## 배경·어둡게를 한 곳에서 정한다. 타이틀 = title_bg, 전투 지역 화면(준비·전투·결과·여관) = 현재 전투의 지역 배경,
+## 그 밖(로비·시작 후보·정산) = 서리 고개. 현재 지역은 코어(`region_id_for`)에서 읽고 UI 는 그림만 고른다.
+func _apply_region_theme(mode: String) -> void:
+	var path: String = BG_DEFAULT
+	var alpha: float = DIM_ALPHA
+	if mode == "TITLE":
+		path = BG_TITLE
+		alpha = DIM_ALPHA_TITLE
+	elif run != null and (mode == "PREP" or mode == "BATTLE" or mode == "RESULT" or mode == "REWARD"):
+		path = str(REGION_BG.get(rr.region_id_for(run), BG_DEFAULT))
+	var tex: Texture2D = UnitView.load_sprite(path)
+	if tex != null and _bg.texture != tex:
+		_bg.texture = tex
+	_dim.color = Color(_dim.color.r, _dim.color.g, _dim.color.b, alpha)
 
 
 func _save() -> bool:
@@ -482,6 +527,46 @@ func all_texts(node: Node = null) -> Array:
 	for c in n.get_children():
 		out.append_array(all_texts(c))
 	return out
+
+
+# ───────────────────────── 타이틀 ─────────────────────────
+
+## 첫 화면(비헤드리스 첫 진입) · 로비 `타이틀로`. profile/run 은 건드리지 않는다(불러온 값 유지).
+## 배경 일러스트 위 빈 하늘 자리에 로고, 그 아래 `게임 시작`. 상단 바는 `소리 ON/OFF` 만 남긴다.
+func show_title() -> void:
+	screen = "TITLE"
+	message = ""
+	_clear_content()
+	_topbar("TITLE")
+	# 로고 뒤 반투명 판(일러스트 위에서도 묻히지 않게) + 그림자·어두운 테두리 글자
+	var plate := Panel.new()
+	plate.position = Vector2(300, TITLE_LOGO_Y - 14.0)
+	plate.size = Vector2(680, 150)
+	plate.add_theme_stylebox_override("panel", _box(Color(0.03, 0.05, 0.1, 0.38), Color(TH_GOLD_EDGE.r, TH_GOLD_EDGE.g, TH_GOLD_EDGE.b, 0.55), 2, 14))
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_child(plate)
+	title_logo = _label(_content, T("run_title_logo"), TITLE_LOGO_FONT, TH_GOLD_BRIGHT, Vector2(0, TITLE_LOGO_Y), 1280.0, 122.0)
+	title_logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_logo.add_theme_color_override("font_outline_color", Color(0.08, 0.04, 0.02, 0.95))
+	title_logo.add_theme_constant_override("outline_size", 14)
+	title_logo.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
+	title_logo.add_theme_constant_override("shadow_offset_x", 4)
+	title_logo.add_theme_constant_override("shadow_offset_y", 5)
+	start_game_button = _button(_content, T("run_btn_start_game"), Vector2((1280.0 - TITLE_BTN_SIZE.x) * 0.5, TITLE_BTN_Y), TITLE_BTN_SIZE, 26, start_game)
+
+
+func start_game() -> void:
+	if screen != "TITLE":
+		return
+	_sfx("click")
+	show_lobby()
+
+
+func show_title_pressed() -> void:
+	if screen != "LOBBY":
+		return
+	_sfx("click")
+	show_title()
 
 
 # ───────────────────────── 로비 ─────────────────────────
@@ -707,6 +792,52 @@ func show_draft() -> void:
 	_refresh_draft()
 
 
+## Phase 2 아군 스프라이트: 종족 대표 도트 우선, 없으면 직업 도트(기존 매핑)로 폴백.
+func _ally_sprite_path(u: Dictionary) -> String:
+	var rp: String = UnitView.race_sprite_path_for(str(u["race_id"]))
+	if rp != "":
+		return rp
+	var cls: String = str(u["class_id"])
+	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
+	return UnitView.sprite_path_for(false, sprite_cls, str(u["personality_id"]), "")
+
+
+## 직업/장비 배지 글자(1글자). `classes[]`·`weapons[]` 의 label 첫 글자만 쓴다(새 문구 없음).
+func _class_icon(class_id: String) -> String:
+	return _label_of("classes", class_id).substr(0, 1)
+
+
+func _weapon_icon(weapon_id: String) -> String:
+	return _label_of("weapons", weapon_id).substr(0, 1)
+
+
+## 카드용 작은 pill 배지(테두리+배경+1글자). 노드 이름으로 테스트가 찾는다.
+func _badge_pill(parent: Node, text: String, color: Color, pos: Vector2, sz: Vector2, font: int, node_name: String) -> Panel:
+	var pill := Panel.new()
+	pill.name = node_name
+	pill.position = pos
+	pill.size = sz
+	pill.add_theme_stylebox_override("panel", _box(Color(0.04, 0.06, 0.11, 0.82), color, 2, 7))
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(pill)
+	var l := Label.new()
+	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", font)
+	l.add_theme_color_override("font_color", color)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.add_child(l)
+	return pill
+
+
+func _card_badges(card: Control, u: Dictionary, class_pos: Vector2, weapon_pos: Vector2, sz: Vector2, font: int) -> void:
+	var cls: String = str(u["class_id"])
+	_badge_pill(card, _class_icon(cls), UnitView.class_badge_color_for(cls), class_pos, sz, font, "ClassBadge")
+	_badge_pill(card, _weapon_icon(str(u["gear"]["weapon_id"])), Color("#9fb3d9"), weapon_pos, sz, font, "WeaponBadge")
+
+
 func _gear_name_line(u: Dictionary) -> String:
 	var g: Dictionary = u["gear"]
 	var sk: Dictionary = rr.rules.skill_for(str(u["class_id"]), str(g["weapon_id"]))
@@ -717,9 +848,8 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 	var cid: String = str(u["entity_id"])
 	var p := _panel(_content, pos, Vector2(w, 330), PANEL_FILL, PANEL_BORDER)
 	var cls: String = str(u["class_id"])
-	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
 	var tr := TextureRect.new()
-	tr.texture = UnitView.load_sprite(UnitView.sprite_path_for(false, sprite_cls, str(u["personality_id"]), ""))
+	tr.texture = UnitView.load_sprite(_ally_sprite_path(u))
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.position = Vector2(w * 0.5 - 70, 10)
@@ -727,6 +857,7 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(tr)
+	_card_badges(p, u, Vector2(12, 14), Vector2(w - 12.0 - 38.0, 14), Vector2(38, 32), 18)
 	_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}), 21, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(14, 158), w - 28)
 	_label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 17, INK, Vector2(14, 194), w - 28)
 	_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 15, INK, Vector2(14, 226), w - 28)
@@ -896,12 +1027,12 @@ func _make_ally_view(eid: String, sid: String) -> UnitView:
 	v.position = _ally_pos(sid)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var cls: String = str(r["class_id"])
-	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
 	v.configure({"id": eid, "is_enemy": false, "slot": sid,
 		"body_color": RACE_COLOR.get(str(r["race_id"]), "#8fb4ff"),
-		"sprite": UnitView.sprite_path_for(false, sprite_cls, str(r["personality_id"]), ""),
+		"sprite": _ally_sprite_path(r),
 		"name": "%s %s" % [_label_of("races", str(r["race_id"])), _label_of("classes", cls)],
-		"weapon_icon": _label_of("weapons", str(r["gear"]["weapon_id"])).substr(0, 1)})
+		"weapon_icon": _weapon_icon(str(r["gear"]["weapon_id"])),
+		"class_id": cls, "class_icon": _class_icon(cls)})
 	views[eid] = v
 	return v
 
@@ -2021,9 +2152,8 @@ func reroll_candidates() -> bool:
 
 func _cand_mini_small(p: Control, u: Dictionary, h: float) -> void:
 	var cls: String = str(u["class_id"])
-	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
 	var tr := TextureRect.new()
-	tr.texture = UnitView.load_sprite(UnitView.sprite_path_for(false, sprite_cls, str(u["personality_id"]), ""))
+	tr.texture = UnitView.load_sprite(_ally_sprite_path(u))
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.position = Vector2(6, 4)
@@ -2031,6 +2161,8 @@ func _cand_mini_small(p: Control, u: Dictionary, h: float) -> void:
 	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(tr)
+	# 직업·장비 배지: 스프라이트 아래쪽 두 모서리(글자 줄은 x ≥ h 에서 시작하므로 겹치지 않는다)
+	_card_badges(p, u, Vector2(2, h - 24.0), Vector2(h - 26.0, h - 24.0), Vector2(24, 20), 12)
 	var x0: float = h
 	_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}) + " · " + T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}),
 		14, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(x0, 4), 300 - x0 + 60, 20)
@@ -2039,9 +2171,8 @@ func _cand_mini_small(p: Control, u: Dictionary, h: float) -> void:
 
 func _cand_mini(p: Control, u: Dictionary) -> void:
 	var cls: String = str(u["class_id"])
-	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
 	var tr := TextureRect.new()
-	tr.texture = UnitView.load_sprite(UnitView.sprite_path_for(false, sprite_cls, str(u["personality_id"]), ""))
+	tr.texture = UnitView.load_sprite(_ally_sprite_path(u))
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.position = Vector2(8, 8)

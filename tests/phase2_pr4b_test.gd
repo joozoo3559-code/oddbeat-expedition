@@ -16,6 +16,9 @@ const P2B = preload("res://scripts/ui/phase2_board.gd")
 
 const HEALER_PNG := "res://assets/sprites/healer.png"
 const MAGE_PNG := "res://assets/sprites/mage.png"
+## PR5: Phase 2 UI 는 종족 도트 우선 — 힐러 유닛의 종족 도트(인간·엘프)를 기대한다
+const RACE_HUMAN_PNG := "res://assets/sprites/race_human.png"
+const RACE_ELF_PNG := "res://assets/sprites/race_elf.png"
 const P_PATH: String = "user://test_p4b_profile.json"
 const R_PATH: String = "user://test_p4b_run.json"
 const NEW_SFX := {"coin_sell": "sfx_coin_sell.ogg", "reroll_shuffle": "sfx_reroll_shuffle.ogg",
@@ -157,10 +160,10 @@ func _textures(n: Node, out: Array) -> void:
 		_textures(c, out)
 
 
-func _uses_healer_texture(n: Node) -> bool:
+func _uses_healer_texture(n: Node, path: String = HEALER_PNG) -> bool:
 	var tex: Array = []
 	_textures(n, tex)
-	var want: Texture2D = UnitView.load_sprite(HEALER_PNG)
+	var want: Texture2D = UnitView.load_sprite(path)
 	return want != null and tex.has(want)
 
 
@@ -456,7 +459,7 @@ func _t_prep_party_cap_and_healer() -> void:
 	b.profile = pr2[0]
 	b.run = run
 	b.show_prep()
-	check(b.views.has("a_h") and b.views["a_h"].sprite_path() == HEALER_PNG, "힐러: 준비 화면 타일 스프라이트 healer.png")
+	check(b.views.has("a_h") and b.views["a_h"].sprite_path() == RACE_HUMAN_PNG, "힐러: 준비 화면 타일 스프라이트 = 종족 도트 race_human.png (PR5)")
 	check(b.views["a_h"].sprite_path() != MAGE_PNG, "힐러: 마법사 도트로 폴백하지 않음")
 	_no_forbidden(b, "준비(힐러)")
 	var dr: Array = started(43)
@@ -469,9 +472,10 @@ func _t_prep_party_cap_and_healer() -> void:
 	b.run = drun2
 	b.show_draft()
 	var card0: Panel = b.cand_buttons[str(cands[0]["entity_id"])]["panel"]
-	check(_uses_healer_texture(card0), "힐러: 시작 후보(드래프트) 카드 스프라이트 healer.png")
+	check(_uses_healer_texture(card0, UnitView.race_sprite_path_for(str(cands[0]["race_id"]))), "힐러: 시작 후보(드래프트) 카드 스프라이트 = 그 후보의 종족 도트 (PR5)")
 	var card1: Panel = b.cand_buttons[str(cands[1]["entity_id"])]["panel"]
 	check(not _uses_healer_texture(card1) or str(cands[1]["class_id"]) == "H", "힐러: 다른 직업 카드는 healer.png 가 아님")
+	check(not _uses_healer_texture(card0), "힐러: 종족 도트 우선이라 카드에 healer.png 직업 도트는 쓰지 않음 (PR5)")
 	# 여관 영입 후보
 	var rw: Array = at_reward(42)
 	rr.sell_loot(rw[1])
@@ -483,9 +487,9 @@ func _t_prep_party_cap_and_healer() -> void:
 	check(b.recruit_buttons.has(first), "힐러: 여관 후보 카드 존재")
 	var shop_ok: bool = false
 	for c in b._content.get_children():
-		if c is Panel and _uses_healer_texture(c):
+		if c is Panel and _uses_healer_texture(c, UnitView.race_sprite_path_for(str(rw[1]["pending_candidates"][0]["race_id"]))):
 			shop_ok = true
-	check(shop_ok, "힐러: 여관 상점 후보 카드 스프라이트 healer.png")
+	check(shop_ok, "힐러: 여관 상점 후보 카드 스프라이트 = 그 후보의 종족 도트 (PR5)")
 	# 2막 체험 보드(phase2_board)도 UnitView 매핑을 공유
 	check(UnitView.sprite_path_for(false, "H", "cautious", "") == HEALER_PNG and P2B.UnitView.CLASS_SPRITES.get("H", "") == "healer.png", "힐러: 2막 체험 보드도 같은 매핑(H → healer.png)")
 	b.queue_free()
@@ -693,7 +697,7 @@ func _t_battle_fx() -> void:
 	b.show_prep()
 	b.start_battle()
 	check(b.screen == "BATTLE" and b.runner != null, "전투: 힐러 포함 파티 전투 시작")
-	check(b.views["a_h"].sprite_path() == HEALER_PNG, "전투: 힐러 타일 스프라이트 healer.png")
+	check(b.views["a_h"].sprite_path() == RACE_ELF_PNG, "전투: 힐러(엘프) 타일 스프라이트 = race_elf.png (PR5)")
 	check(b.find_button("소리 ON") != null and b._speed_buttons.size() == 3, "전투: 배속 3개 + 소리 버튼 표시")
 	var sb: Rect2 = b._sound_button.get_global_rect()
 	var overlap: bool = false
@@ -867,7 +871,7 @@ func _t_battle_fx() -> void:
 	check(casts > 0, "재생: 시전 이벤트 소비 (%d)" % casts)
 	check(max_nodes <= P2R.FX_HARD_CAP, "재생: 이펙트 노드 동시 %d ≤ 절대 상한 %d (시간이 안 흐르는 최악 경우)" % [max_nodes, P2R.FX_HARD_CAP])
 	print("  [재생] 틱 %d · heal %d · 시전 %d · 최대 이펙트 노드 %d · heal_cast 집계 %d" % [steps, heals, casts, max_nodes, audio.get_play_count("heal_cast")])
-	check(b2.views["a_h"].sprite_path() == HEALER_PNG, "재생: 전투 끝까지 힐러 타일 healer.png")
+	check(b2.views["a_h"].sprite_path() == RACE_ELF_PNG, "재생: 전투 끝까지 힐러(엘프) 타일 race_elf.png (PR5)")
 	await create_timer(1.3).timeout
 	check(b2.fx_count() == 0, "정리: 1.3초 뒤 이펙트 노드 자동 해제 (남은 %d)" % b2.fx_count())
 	var wr: String = b2.outcome
