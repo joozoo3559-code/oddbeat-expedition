@@ -665,6 +665,12 @@
     "tavern_jackpot_hint": "{s}에 두면 새 배지와 초록 화살표가 생겨요.",
     "tavern_solo_jackpot": "솔로 잭팟",
     "tavern_loot_note": "전리품은 한 명에게 주거나 팔 수 있어요.",
+    "tavern_forge_title": "장비 강화",
+    "tavern_forge_hint": "동전 {c} → 장비 경험 +{x} (이번 여관 {u}/{l})",
+    "tavern_forge_btn": "{n} 강화",
+    "tavern_forge_done": "{n} 장비 강화! 경험 {a} → {b} (등급 {g})",
+    "tavern_forge_max": "이번 여관 강화를 다 썼어요",
+    "tavern_forge_xp_max": "장비 경험이 최대예요",
     "node_branch_party": "파티 길",
     "node_branch_solo": "솔로 길",
     "node_branch_tavern": "여관 길",
@@ -1611,7 +1617,10 @@
     "sell_option_bonus": 1,
     "standard_weapons": {"W": "sword", "M": "staff", "R": "bow", "H": "staff"},
     "standard_rows": {"W": "F", "R": "F", "M": "B", "H": "B"},
-    "beginner_passes": 2
+    "beginner_passes": 2,
+    "forge_cost": 5,
+    "forge_xp_gain": 1,
+    "forge_limit": 2
   },
   "rng": {
     "algorithm": "xorshift32",

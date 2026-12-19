@@ -12,7 +12,7 @@ extends RefCounted
 ## run:     {run_id, seed, rules_revision, mode_id, e, phase, roster, slots, cleared_count, meta_snapshot,
 ##           rng_states, rng_counts, pending_loot, pending_candidates, reward_step, loot_reroll_remaining, settled,
 ##           (추가) next_unit_serial, combat_seed, outcome, shard_gained,
-##           (PR4a) coins(한정 동전·런 안에서만), rerolls_used(이번 보상 리롤 횟수)}
+##           (PR4a) coins(한정 동전·런 안에서만), rerolls_used(이번 보상 리롤 횟수), (PR6) forge_used(이번 여관 장비 강화 횟수)}
 ## unit:    {entity_id, race_id, class_id, personality_id, k, gear:{weapon_id, xp, options:{sword,bow,staff,shield}}}
 ## profile: {profile_version, shard, upgrades:{…6종}, next_run_serial, last_settled_run_id, (PR4a) node_ranks:{신규 5노드}}
 ##
@@ -391,7 +391,7 @@ func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo") -> D
 		"rng_states": {}, "rng_counts": {}, "pending_loot": null, "pending_candidates": [], "reward_step": "NONE",
 		"loot_reroll_remaining": _sum_effect(snap, "loot_reroll_per_run"), "settled": false,
 		"next_unit_serial": 1, "combat_seed": 0, "outcome": "", "shard_gained": 0,
-		"coins": int(tavern["start_coins"]) + node_effect(snap, "start_coins_add"), "rerolls_used": 0}
+		"coins": int(tavern["start_coins"]) + node_effect(snap, "start_coins_add"), "rerolls_used": 0, "forge_used": 0}
 	var salts: Dictionary = {"start": int(data["rng"]["start_salt"]), "recruit": int(data["rng"]["recruit_salt"]), "loot": int(data["rng"]["loot_salt"])}
 	for name in STREAMS:
 		var r = Rng.new(seed_v, int(salts[name]))
@@ -912,6 +912,63 @@ func reroll_candidates(run: Dictionary) -> Dictionary:
 	return {"ok": true, "errors": [], "cost": int(c["cost"]), "coins": coins_of(run), "candidates": run["pending_candidates"]}
 
 
+# ───────────────────────── 장비 강화(PR6 · 동전 소비처) ─────────────────────────
+## 여관(RECRUIT_OR_TRAIN)에서 동전으로 보유자 장비 경험(xp)을 올린다. 화면·단계는 진행하지 않고 RNG 도 쓰지 않는다.
+## 수치는 전부 data.tavern(forge_cost/forge_xp_gain/forge_limit) · equipment_progression.xp_cap 에서 읽는다.
+
+func forge_cost(_run: Dictionary) -> int:
+	return int(tavern["forge_cost"])
+
+
+func forge_used(run: Dictionary) -> int:
+	return int(run.get("forge_used", 0))   # 구버전 저장본에는 없음 → 0
+
+
+func forge_remaining(run: Dictionary) -> int:
+	return maxi(int(tavern["forge_limit"]) - forge_used(run), 0)
+
+
+## 강화 가능 여부(대상 무관): {ok, code, cost, xp_gain, remaining, reason}.
+func can_forge(run: Dictionary) -> Dictionary:
+	var cost: int = forge_cost(run)
+	var out: Dictionary = {"ok": false, "code": "", "cost": cost, "xp_gain": int(tavern["forge_xp_gain"]), "remaining": forge_remaining(run), "reason": ""}
+	if str(run.get("phase", "")) != "REWARD" or str(run.get("reward_step", "")) != "RECRUIT_OR_TRAIN":
+		out["code"] = "REWARD_ALREADY_CLAIMED"
+	elif forge_used(run) >= int(tavern["forge_limit"]):
+		out["code"] = "DATA_RANGE"
+		out["reason"] = str(ui_text.get("tavern_forge_max", ""))
+	elif coins_of(run) < cost:
+		out["code"] = "COIN_INSUFFICIENT"
+		out["reason"] = str(ui_text.get("tavern_need_coins", "")).replace("{n}", str(cost))
+	else:
+		out["ok"] = true
+	return out
+
+
+## 장비 강화 1회: coins -= forge_cost, gear.xp = min(xp_cap, xp + forge_xp_gain)(등급은 grade_of 가 자동 반영), forge_used += 1.
+## 실패하면 아무것도 바꾸지 않는다.
+func forge_gear(run: Dictionary, entity_id: String) -> Dictionary:
+	var c: Dictionary = can_forge(run)
+	if c["code"] == "REWARD_ALREADY_CLAIMED":
+		return _fail("REWARD_ALREADY_CLAIMED", "reward_step", str(run["run_id"]), "여관에서 강화할 수 있는 단계가 아님")
+	var u: Dictionary = unit_of(run, entity_id)
+	if u.is_empty():
+		return _fail("DATA_MISSING_REF", "entity_id", entity_id, "보유자가 아님")
+	var cap: int = int(data["equipment_progression"]["xp_cap"])
+	var xp_before: int = int(u["gear"]["xp"])
+	if xp_before >= cap:
+		return _fail("DATA_RANGE", "gear.xp", entity_id, str(ui_text.get("tavern_forge_xp_max", "장비 경험이 최대")))
+	if not c["ok"]:
+		return _fail(str(c["code"]), "forge", str(run["run_id"]), str(c["reason"]))
+	var xp_after: int = mini(cap, xp_before + int(tavern["forge_xp_gain"]))
+	run["coins"] = coins_of(run) - int(c["cost"])
+	u["gear"]["xp"] = xp_after
+	run["forge_used"] = forge_used(run) + 1
+	return {"ok": true, "errors": [], "entity_id": entity_id, "xp_before": xp_before, "xp_after": xp_after,
+		"grade_before": rules.grade_of(xp_before), "grade_after": rules.grade_of(xp_after),
+		"cost": int(c["cost"]), "coins": coins_of(run), "remaining": forge_remaining(run)}
+
+
 # ───────────────────────── 잭팟 판정 (PR4a) ─────────────────────────
 
 ## 영입 후보의 잭팟 판정(순수 함수 — UI 는 결과만 그린다).
@@ -1002,6 +1059,7 @@ func _advance(run: Dictionary) -> void:
 	run["reward_step"] = "NONE"
 	run["pending_candidates"] = []
 	run["pending_loot"] = null
+	run["forge_used"] = 0   # PR6: 다음 여관은 새 강화 한도
 
 
 ## 후보 1명 영입: 새 a_번호 부여, 미배치로 roster 에 추가, 다음 전투 준비로.
@@ -1157,6 +1215,8 @@ func validate_run(r) -> Array:
 		errs.append(_err("DATA_RANGE", "run.coins", rid, "동전은 0 이상 정수"))
 	if r.has("rerolls_used") and (typeof(r["rerolls_used"]) != TYPE_INT or int(r["rerolls_used"]) < 0):
 		errs.append(_err("DATA_RANGE", "run.rerolls_used", rid, "0 이상 정수"))
+	if r.has("forge_used") and (typeof(r["forge_used"]) != TYPE_INT or int(r["forge_used"]) < 0 or int(r["forge_used"]) > int(tavern["forge_limit"])):
+		errs.append(_err("DATA_RANGE", "run.forge_used", rid, "강화 횟수는 0..forge_limit 정수"))
 	var snap = r.get("meta_snapshot", null)
 	if typeof(snap) != TYPE_DICTIONARY:
 		errs.append(_err("DATA_RANGE", "run.meta_snapshot", rid, "객체 필요"))

@@ -46,13 +46,16 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"tavern_title", "tavern_coins", "tavern_win_coins", "tavern_btn_sell", "tavern_sell_gain", "tavern_sell_note", "tavern_sold",
 	"tavern_btn_reroll", "tavern_cost", "tavern_free", "tavern_train_cost", "tavern_need_coins", "tavern_reroll_hint",
 	"tavern_jackpot", "tavern_jackpot_hint", "tavern_solo_jackpot", "tavern_loot_note",
+	## PR6: 여관 장비 강화(동전 소비처)
+	"tavern_forge_title", "tavern_forge_hint", "tavern_forge_btn", "tavern_forge_done", "tavern_forge_max", "tavern_forge_xp_max",
 	"node_branch_party", "node_branch_solo", "node_branch_tavern", "node_locked", "node_done",
 	"meta_label_unlock_party5", "meta_desc_unlock_party5", "meta_label_solo_train_boost", "meta_desc_solo_train_boost",
 	"meta_label_tavern_start_coin", "meta_desc_tavern_start_coin", "meta_label_tavern_sell_bonus", "meta_desc_tavern_sell_bonus",
 	"meta_label_tavern_reroll_discount", "meta_desc_tavern_reroll_discount",
 	## PR5: 타이틀 화면
 	"run_title_logo", "run_btn_start_game", "run_btn_to_title"]
-const TAVERN_KEYS: Array = ["start_coins", "win_coins", "recruit_cost", "reroll_cost", "sell_base", "sell_grade_bonus", "sell_option_bonus"]
+const TAVERN_KEYS: Array = ["start_coins", "win_coins", "recruit_cost", "reroll_cost", "sell_base", "sell_grade_bonus", "sell_option_bonus",
+	"forge_cost", "forge_xp_gain", "forge_limit"]
 const NODE_BRANCHES: Array = ["party", "solo", "tavern"]
 const NODE_EFFECT_KEYS: Array = ["party_cap_add", "train_extra", "start_coins_add", "sell_add", "free_rerolls_per_reward"]
 const NODE_COUNT: int = 11
@@ -178,6 +181,13 @@ static func _validate_tavern(d: Dictionary, errs: Array) -> void:
 		_int(tv, k, "tavern", "", errs, 0, 1000)
 	if int(_geti(tv, "recruit_cost", 1)) < 1:
 		errs.append(_e("DATA_RANGE", "tavern.recruit_cost", "", "영입 비용은 1 이상"))
+	if int(_geti(tv, "forge_cost", 1)) < 1:
+		errs.append(_e("DATA_RANGE", "tavern.forge_cost", "", "강화 비용은 1 이상"))
+	if int(_geti(tv, "forge_xp_gain", 1)) < 1:
+		errs.append(_e("DATA_RANGE", "tavern.forge_xp_gain", "", "강화 경험 증가는 1 이상"))
+	var fl: int = int(_geti(tv, "forge_limit", 1))
+	if fl < 1 or fl > 5:
+		errs.append(_e("DATA_RANGE", "tavern.forge_limit", "", "강화 한도는 1~5"))
 	var sw: Dictionary = _obj(tv, "standard_weapons", "tavern", "", errs)
 	for c in EXPECTED_CLASSES:
 		var w: String = _str(sw, c, "tavern.standard_weapons", "", errs)
