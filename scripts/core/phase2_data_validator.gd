@@ -88,7 +88,7 @@ static func _validate_sample_party(d: Dictionary, errs: Array) -> void:
 		weapons[w.get("id", "")] = true
 	var active: Dictionary = {}
 	for p in d.get("personalities", []):
-		if typeof(p) == TYPE_DICTIONARY and p.get("enabled", false) == true:
+		if typeof(p) == TYPE_DICTIONARY and typeof(p.get("enabled", null)) == TYPE_BOOL and p.get("enabled") == true:
 			active[p.get("id", "")] = true
 	var enc_ok: bool = false
 	for e in d.get("encounters", []):

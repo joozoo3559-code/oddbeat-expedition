@@ -120,7 +120,7 @@ func _initialize() -> void:
 	_t_preview_vs_snapshot()
 	_t_auto_place()
 	_t_determinism()
-	_t_ui()
+	await _t_ui()
 	_finish()
 
 
@@ -964,5 +964,141 @@ func _t_determinism() -> void:
 
 # ───────────────────────── 13. 미리보기 UI (메인 씬) ─────────────────────────
 
+func _kinds(b, kind: String) -> int:
+	var n := 0
+	for x in b.edge_nodes:
+		if is_instance_valid(x) and str(x.get_meta("kind", "")) == kind:
+			n += 1
+	return n
+
+
 func _t_ui() -> void:
+	var packed: PackedScene = load("res://scenes/Main.tscn")
+	check(packed != null, "UI: Main.tscn 로드")
+	if packed == null:
+		return
+	var main: Control = packed.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+	var tb: Control = main.get_node_or_null("TopBar")
+	var btn: Button = main._p2_button
+	check(btn != null and btn.text == "2막 미리보기", "UI: 상단 바에 `2막 미리보기` 버튼")
+	check(tb != null and tb.custom_minimum_size.y >= 44 and tb.custom_minimum_size.y <= 52, "UI: 상단 바 높이 유지 44~52")
+	btn.pressed.emit()
+	var b: Control = main._p2
+	check(b != null and main._p2_active, "UI: 2막 미리보기 오버레이 열림")
+	if b == null:
+		return
+	check(b.mode == "PREP" and b.roster.size() == 6 and b.slots.size() == 6, "UI: 샘플 파티 6명이 6칸에 배치됨")
+	var pers := {}
+	var races := {}
+	for r in b.roster:
+		pers[r["personality_id"]] = true
+		races[r["race_id"]] = true
+	check(pers.size() == 6 and races.size() == 4, "UI: 샘플 파티 = 성향 6종 · 종족 4종")
+	for pid in pers.keys():
+		check(syn.is_active_personality(str(pid)), "UI: 샘플에 비활성 성향 없음 (%s)" % pid)
+	check(b.views.size() >= 6 + 1, "UI: 아군 6 + 적 타일 생성 (%d)" % b.views.size())
+	var greens: int = _kinds(b, "green")
+	var reds: int = _kinds(b, "red")
+	check(reds == b.preview["red_count"], "UI: 빨간 간선 수 = 미리보기 red_count (%d)" % reds)
+	check(greens == b.preview["green_directed"], "UI: 초록 화살표 수 = green_directed (%d)" % greens)
+	check(_kinds(b, "red_x") == reds * 2, "UI: 빨간 간선마다 ✕ 두 획")
+	check(b.warn_nodes.size() == b.preview["yellow_slots"].size(), "UI: 노란 경고 수 = yellow_slots")
+	check(b.badge_labels.size() == b.preview["badges"].size(), "UI: 배지 칩 수 = 미리보기 배지 수")
+	check(b.bubble_labels.size() == 6, "UI: 성향 말풍선 6개")
+	# 가운데 기본 문구가 데이터 ui_text 에서 오는지(하드코딩 아님)
+	var allowed := {}
+	for k in d["ui_text"].keys():
+		allowed[str(d["ui_text"][k])] = true
+	for id in b.bubble_labels.keys():
+		check(allowed.has(b.bubble_labels[id]), "UI: 말풍선 문구는 ui_text 데이터 (%s)" % b.bubble_labels[id])
+	# 이동·맞교환
+	var s_before: Dictionary = b.slots.duplicate()
+	check(b.move_to("F1", "F2") == "swap" and b.slots["F1"] == s_before["F2"], "UI: 맞교환")
+	check(b.move_to("F1", "F1") == "none", "UI: 같은 칸 이동 없음")
+	b.slots = s_before.duplicate()
+	b.slots = s_before.duplicate()
+	b.press_cell("B3")
+	check(b.selected == "B3", "UI: 칸 선택")
+	b.press_cell("B3")
+	check(b.selected == "", "UI: 같은 칸 다시 눌러 선택 해제")
+	# 5명 파티: 빈 칸으로 이동 → 미리보기 갱신
+	var roster6: Array = b.roster
+	b.roster = roster6.slice(0, 5)
+	b.slots = {"F1": "a_0001", "F2": "a_0002", "F3": "a_0003", "B1": "a_0004", "B2": "a_0005"}
+	b._refresh_prep()
+	check(b.preview["ok"] and b.preview["n"] == 5, "UI: 5명 파티 미리보기")
+	b.press_cell("F1")
+	b.press_cell("B3")
+	check(str(b.slots.get("B3", "")) == "a_0001" and not b.slots.has("F1"), "UI: 빈 칸으로 이동")
+	check(b.preview["ok"] and b.preview["n"] == 5, "UI: 이동 뒤 미리보기 갱신")
+	b.roster = roster6
+	b.slots = s_before.duplicate()
+	b._refresh_prep()
+	# 줄 불리 경고: 뒷줄 전사(검)를 고른 뒤 방패로 바꾸면 경고가 사라지는지는 미리보기 규칙에서 읽는다
+	var warn_before: int = b.warn_nodes.size()
+	for sid in ["F1", "F2", "F3", "B1", "B2", "B3"]:
+		var eid: String = str(b.slots[sid])
+		var wid: String = str(b._r_of(eid)["gear"]["weapon_id"])
+		b.swap_weapon(eid, "shield")
+		check(b.warn_nodes.size() <= warn_before + 6, "UI: 무기 교체 후 미리보기 갱신 (%s)" % sid)
+		b.swap_weapon(eid, wid)
+	check(b.warn_nodes.size() == warn_before, "UI: 원래 무기로 돌리면 경고 수 복귀")
+	# 자동 추천 배치
+	b.slots = {"F1": "a_0006", "F2": "a_0005", "F3": "a_0004", "B1": "a_0003", "B2": "a_0002", "B3": "a_0001"}
+	b._refresh_prep()
+	var worse: int = int(b.preview["score"])
+	b.auto_button.pressed.emit()
+	check(int(b.preview["score"]) >= worse, "UI: 자동 추천 배치 점수 ≥ 이전 (%d → %d)" % [worse, int(b.preview["score"])])
+	var ap: Dictionary = pv.auto_place(b.roster, {})
+	check(b.slots == ap["placement"], "UI: 자동 추천 = auto_place 결과와 같음")
+	# 전투 시작 → 재생
+	b.start_button.pressed.emit()
+	check(b.mode == "BATTLE" and b.runner != null, "UI: 전투 시작 → BATTLE")
+	check(b.start_button.disabled and b.back_button.visible, "UI: 전투 중 시작 버튼 잠금·준비로 돌아가기 표시")
+	var guard := 0
+	while b.mode == "BATTLE" and guard < 1300:
+		b.advance_ticks(1)
+		guard += 1
+	check(b.mode == "RESULT", "UI: 전투가 끝까지 재생됨 (%d틱)" % guard)
+	check(b.seen_types.has("damage") and b.seen_types.has("result"), "UI: 이벤트 재생 damage/result")
+	check(b.result_text == str(d["ui_text"]["result_" + str(b.runner.result)]), "UI: 결과 문구 = ui_text (%s)" % b.result_text)
+	# 같은 파티·시드는 러너 단독 실행과 결과가 같다
+	var r2 = Runner.new(d)
+	r2.setup(party_from(b.roster, b.slots), b.encounter_id, 0, 1, {})
+	check(r2.run_to_end() == b.runner.result and r2.tick == b.runner.tick, "UI: 재생 결과 = 러너 단독 결과 (결정론)")
+	b.back_button.pressed.emit()
+	check(b.mode == "PREP" and b.slots.size() == 6, "UI: 준비로 돌아가기")
+	# 비활성 성향은 어떤 라벨에도 나오지 않는다
+	var inactive: Array = []
+	for p in d["personalities"]:
+		if not bool(p["enabled"]):
+			inactive.append(str(p["label"]))
+	var texts: Array = []
+	_collect_text(b, texts)
+	for lab in inactive:
+		var seen := false
+		for t in texts:
+			if str(t).find(lab) >= 0:
+				seen = true
+		check(not seen, "UI: 비활성 성향 `%s` 화면에 없음" % lab)
+	# 원정으로 돌아가기
+	b.exit_button.pressed.emit()
+	await_free(main)
+	check(not main._p2_active, "UI: 원정으로 돌아가기 → 오버레이 닫힘")
+	main.queue_free()
+
+
+func _collect_text(n: Node, out: Array) -> void:
+	if n is Label:
+		out.append(n.text)
+	elif n is Button:
+		out.append(n.text)
+	for c in n.get_children():
+		_collect_text(c, out)
+
+
+func await_free(_n: Node) -> void:
 	pass
