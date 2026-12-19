@@ -50,8 +50,10 @@ var cand_buttons: Dictionary = {}
 var starter_buttons: Dictionary = {}
 var confirm_button: Button
 # 로비
-var upgrade_cards: Dictionary = {}       # upgrade id -> {panel, buy:Button, reason:Label}
-var buy_buttons: Dictionary = {}
+var upgrade_cards: Dictionary = {}       # node id -> {panel, buy:Button, reason:Label, state:String}
+var buy_buttons: Dictionary = {}         # 기존 6종 노드 id -> 구매 버튼
+var node_buttons: Dictionary = {}        # 전체 11개 노드 id -> 구매 버튼
+var node_lines: Array = []               # 노드 사이 연결선(Line2D)
 var new_button: Button
 var continue_button: Button
 var abandon_button: Button
@@ -261,6 +263,8 @@ func _clear_content() -> void:
 	starter_buttons.clear()
 	upgrade_cards.clear()
 	buy_buttons.clear()
+	node_buttons.clear()
+	node_lines.clear()
 	loot_buttons.clear()
 	loot_texts.clear()
 	recruit_buttons.clear()
@@ -350,62 +354,106 @@ func all_texts(node: Node = null) -> Array:
 
 # ───────────────────────── 로비 ─────────────────────────
 
+const NODE_X0 := 40.0
+const NODE_DX := 410.0
+const NODE_Y0 := 132.0
+const NODE_DY := 106.0
+const NODE_W := 380.0
+const NODE_H := 98.0
+const NODE_STATE_COLOR := {"done": Color("#4be38a"), "buyable": Color("#ffd166"), "short": Color("#8fb4ff"), "locked": Color("#6c7488")}
+
+
 func show_lobby() -> void:
 	screen = "LOBBY"
 	_clear_content()
 	_topbar("LOBBY")
-	_label(_content, T("run_lobby_hint"), 15, Color("#dfe8ff"), Vector2(40, 76), 1200)
-	_label(_content, T("run_shard", {"n": int(profile["shard"])}), 30, Color("#bfe6ff"), Vector2(40, 104), 500)
-	var x0: float = 40.0
-	var y0: float = 156.0
-	for i in range(rr.upgrades.size()):
-		var u: Dictionary = rr.upgrades[i]
-		_build_upgrade_card(u, Vector2(x0 + float(i % 3) * 415.0, y0 + float(i / 3) * 180.0))
+	_label(_content, T("run_lobby_hint"), 15, Color("#dfe8ff"), Vector2(40, 72), 800)
+	_label(_content, T("run_shard", {"n": int(profile["shard"])}), 24, Color("#bfe6ff"), Vector2(900, 66), 340)
+	for br in d["meta"]["node_tree"]["branches"]:
+		_label(_content, T("node_branch_" + str(br["id"])), 17, GOLD, Vector2(NODE_X0 + float(br["col"]) * NODE_DX, 102), 300)
+	# 연결선은 카드 뒤에 먼저 그린다
+	for nd in rr.node_defs:
+		for rid in nd["requires"]:
+			_node_line(str(rid), str(nd["id"]))
+	for nd in rr.node_defs:
+		_build_node_card(nd)
 	var active: bool = rr.has_active_run(run)
 	if active:
 		var info: String = T("run_active_run")
-		_label(_content, info, 14, YELLOW, Vector2(40, 528), 1200)
+		_label(_content, info, 14, YELLOW, Vector2(40, 556), 1200)
 	if load_error != "":
-		_label(_content, load_error, 14, RED, Vector2(40, 552), 1200)
-	new_button = _button(_content, T("run_btn_new"), Vector2(40, 592), Vector2(300, 68), 24, start_new_run)
+		_label(_content, load_error, 14, RED, Vector2(40, 574), 1200)
+	new_button = _button(_content, T("run_btn_new"), Vector2(40, 600), Vector2(300, 64), 24, start_new_run)
 	new_button.disabled = active
-	continue_button = _button(_content, T("run_btn_continue"), Vector2(360, 592), Vector2(260, 68), 22, continue_run)
+	continue_button = _button(_content, T("run_btn_continue"), Vector2(360, 600), Vector2(260, 64), 22, continue_run)
 	continue_button.visible = active
-	abandon_button = _button(_content, T("run_btn_abandon"), Vector2(640, 592), Vector2(140, 68), 20, ask_abandon)
+	abandon_button = _button(_content, T("run_btn_abandon"), Vector2(640, 600), Vector2(140, 64), 20, ask_abandon)
 	abandon_button.visible = active
 	if run != null and bool(run.get("settled", false)) and str(run.get("outcome", "")) == "ABANDON":
-		_label(_content, T("run_gain_zero"), 15, DIM_INK, Vector2(820, 614), 420)
+		_label(_content, T("run_gain_zero"), 15, DIM_INK, Vector2(820, 620), 420)
 	_banner.text = message
 
 
-func _build_upgrade_card(u: Dictionary, pos: Vector2) -> void:
-	var id: String = str(u["id"])
-	var rank: int = rr.upgrade_rank(profile, id)
-	var mx: int = int(u["max_rank"])
-	var p := _panel(_content, pos, Vector2(390, 164), Color(0.07, 0.1, 0.18, 0.88), Color(0.5, 0.7, 1.0, 0.45))
-	_label(p, T("meta_label_" + id), 19, Color("#f2f6ff"), Vector2(12, 8), 250)
-	_label(p, T("run_rank", {"a": rank, "b": mx}), 15, GOLD, Vector2(268, 10), 112)
-	_label(p, _upgrade_desc(u), 14, INK, Vector2(12, 44), 366, 40)
-	var cost: int = rr.next_cost(profile, id)
+func _node_pos(id: String) -> Vector2:
+	var nd: Dictionary = rr.node_by_id[id]
+	return Vector2(NODE_X0 + float(nd["col"]) * NODE_DX, NODE_Y0 + float(nd["row"]) * NODE_DY)
+
+
+func _node_line(from_id: String, to_id: String) -> void:
+	var a: Vector2 = _node_pos(from_id) + Vector2(NODE_W * 0.5, NODE_H)
+	var b: Vector2 = _node_pos(to_id) + Vector2(NODE_W * 0.5, 0.0)
+	var st: String = rr.node_state(profile, to_id)
+	var unlocked: bool = rr.node_rank(profile, from_id) >= 1
+	var ln := Line2D.new()
+	ln.width = 4.0
+	ln.default_color = Color("#4be38a") if unlocked else Color("#6c7488")
+	if unlocked and st == "buyable":
+		ln.default_color = GOLD
+	ln.add_point(a)
+	ln.add_point(b)
+	_content.add_child(ln)
+	node_lines.append({"from": from_id, "to": to_id, "node": ln, "unlocked": unlocked})
+
+
+func _build_node_card(nd: Dictionary) -> void:
+	var id: String = str(nd["id"])
+	var rank: int = rr.node_rank(profile, id)
+	var mx: int = int(nd["max_rank"])
+	var st: String = rr.node_state(profile, id)
+	var col: Color = NODE_STATE_COLOR[st]
+	var p := _panel(_content, _node_pos(id), Vector2(NODE_W, NODE_H), Color(0.07, 0.1, 0.18, 0.92), col, 3 if st == "buyable" else 2)
+	_label(p, T("meta_label_" + id), 17, Color("#f2f6ff"), Vector2(10, 4), 250)
+	var rank_txt: String = T("run_rank", {"a": rank, "b": mx})
+	if st == "done":
+		rank_txt = rank_txt + " ✓"
+	_label(p, rank_txt, 14, GOLD, Vector2(262, 6), 112)
+	_label(p, _node_desc(id), 13, INK, Vector2(10, 28), 360, 34)
+	var cost: int = rr.node_next_cost(profile, id)
 	var cost_text: String = T("run_max_rank") if cost < 0 else T("run_next_cost", {"n": cost})
-	_label(p, cost_text, 15, Color("#bfe6ff"), Vector2(12, 92), 250)
-	var reason := _label(p, "", 13, YELLOW, Vector2(12, 122), 260, 36)
+	_label(p, cost_text, 14, Color("#bfe6ff"), Vector2(10, 74), 130)
+	var reason := _label(p, "", 12, YELLOW, Vector2(10, 60), 270, 16)
+	var c: Dictionary = rr.can_buy_node(profile, id, false)
 	var b := Button.new()
 	b.text = T("run_btn_buy")
-	b.position = Vector2(284, 112)
-	b.size = Vector2(94, 40)
-	b.add_theme_font_size_override("font_size", 16)
+	b.position = Vector2(286, 58)
+	b.size = Vector2(86, 34)
+	b.add_theme_font_size_override("font_size", 15)
 	b.pressed.connect(buy.bind(id))
 	p.add_child(b)
-	var c: Dictionary = rr.can_buy(profile, id, false)
 	b.disabled = not c["ok"]
 	if not c["ok"]:
 		if cost < 0:
-			reason.text = T("run_max_rank")
+			reason.text = T("node_done")
+		elif str(c["code"]) == "NODE_LOCKED":
+			reason.text = str(c["reason"])
+			if int(profile["shard"]) < cost:
+				_label(p, T("run_short", {"n": cost}), 12, DIM_INK, Vector2(130, 76), 150, 16)
 		else:
 			reason.text = T("run_short", {"n": cost})
-	buy_buttons[id] = b
-	upgrade_cards[id] = {"panel": p, "buy": b, "reason": reason}
+	node_buttons[id] = b
+	if rr.upgrade_by_id.has(id):
+		buy_buttons[id] = b
+	upgrade_cards[id] = {"panel": p, "buy": b, "reason": reason, "state": st}
 
 
 func _upgrade_desc(u: Dictionary) -> String:
@@ -415,8 +463,19 @@ func _upgrade_desc(u: Dictionary) -> String:
 		"a": def, "b": def + int(u["start_candidate_add"]) + int(u["recruit_candidate_add"])})
 
 
+func _node_desc(id: String) -> String:
+	if rr.upgrade_by_id.has(id):
+		return _upgrade_desc(rr.upgrade_by_id[id])
+	var ef: Dictionary = rr.node_by_id[id]["effect"]
+	var n: int = 0
+	for k in ef.keys():
+		n = int(ef[k])
+	var cap: int = int(d["modes"][0]["party_cap"])
+	return T("meta_desc_" + id, {"n": n, "a": cap, "b": cap + n})
+
+
 func buy(id: String) -> bool:
-	var r: Dictionary = rr.buy_upgrade(profile, id, false)
+	var r: Dictionary = rr.buy_node(profile, id, false)
 	if not r["ok"]:
 		_set_message(str(r["errors"][0]["message"]))
 		return false

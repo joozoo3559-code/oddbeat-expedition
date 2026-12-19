@@ -1092,7 +1092,11 @@ func _t_ui() -> void:
 	b.buy_buttons["meta_hp"].pressed.emit()
 	check(int(b.profile["shard"]) == 32 and rr.upgrade_rank(b.profile, "meta_hp") == 1 and texts_have(b, "랭크 1/5") and texts_have(b, "서리 조각 32") and texts_have(b, "다음 비용 14"), "UI: 구매 반영(조각 32 · 랭크 1/5 · 다음 비용 14)")
 	check(rr.load_state(P_PATH, R_PATH)["profile"]["shard"] == 32, "UI: 구매 직후 저장됨")
+	# PR4a: 시작 후보 해금은 선행(공격·회복 강화)이 필요 — 선행 랭크만 임시로 채워 구매 흐름을 검사한다
+	b.profile["upgrades"]["meta_atk"] = 1
+	b.show_lobby()
 	b.buy_buttons["unlock_start4"].pressed.emit()
+	b.profile["upgrades"]["meta_atk"] = 0
 	check(int(b.profile["shard"]) == 22 and texts_have(b, "최대 랭크") and b.buy_buttons["unlock_start4"].disabled, "UI: 해금 구매 후 `최대 랭크` · 버튼 비활성")
 	# 4) 새 원정 → 시작 후보(해금으로 4장)
 	var wseed: int = _winning_seed()
