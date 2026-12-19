@@ -621,6 +621,7 @@
     "run_train_title": "혼자 단련",
     "run_btn_recruit": "영입",
     "run_btn_train": "단련 +1",
+    "run_party_cap": "최대 인원 {n}명",
     "run_party_full": "파티가 가득 찼어요 — 이번에는 단련만 할 수 있어요.",
     "run_empath_plus": "인싸 +{n}칸",
     "run_cand_count": "후보 {n}명",

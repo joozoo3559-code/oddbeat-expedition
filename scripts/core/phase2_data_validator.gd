@@ -34,7 +34,7 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"meta_desc_unlock_start4", "meta_desc_unlock_recruit4", "meta_desc_unlock_loot_reroll",
 	"meta_desc_unlock_starter", "run_draft_title", "run_draft_title_multi", "run_draft_confirm", "run_starter_title", "run_unit_line",
 	"run_unit_pers", "run_unit_weapon", "run_unit_grade", "run_progress", "run_prep_hint", "run_place_hint",
-	"run_need_place", "run_auto", "run_start", "run_battling", "run_sound_on", "run_sound_off",
+	"run_need_place", "run_party_cap", "run_auto", "run_start", "run_battling", "run_sound_on", "run_sound_off",
 	"run_btn_reward", "run_btn_settle", "run_loot_title", "run_drop_line", "run_btn_replace", "run_btn_absorb",
 	"run_loss", "run_no_change", "run_reroll", "greedy_snatch_hint", "run_gear_line", "run_skill_same",
 	"run_skill_change", "run_row_warn_gone", "run_row_warn_keep", "run_row_warn_new", "run_recruit_title",

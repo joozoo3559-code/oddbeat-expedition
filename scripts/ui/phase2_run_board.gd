@@ -38,6 +38,7 @@ const PROJECTILE_SEC := 0.16
 const RANGED_RECOIL := 14.0         # 원거리 시전 반동(px)
 const RANGED_TILT_DEG := 3.0
 const FX_NODE_CAP := 48            # _fx_layer 동시 노드 상한(넘으면 장식 이펙트는 건너뜀)
+const FX_HARD_CAP := 64            # 절대 상한(떠오르는 글자 포함) — 넘으면 가장 오래된 노드부터 정리
 const PARTICLE_CAP := 8            # 화면 동시 파티클(작은 점) 상한
 const HEAL_PARTICLES := 5
 const FX_MINT := Color("#7dffc4")
@@ -56,6 +57,8 @@ const TH_TEXT := Color("#f6ead0")           # 밝은 크림
 const TH_TEXT_OFF := Color("#7d89a3")
 const PANEL_FILL := Color(0.055, 0.075, 0.14, 0.94)
 const PANEL_BORDER := Color("#a9783a")      # 청동(카드 기본 테두리)
+const SOUND_X_BATTLE := 1018.0
+const SOUND_X_OTHER := 870.0
 const RACE_COLOR := {"human": "#8fb4ff", "dwarf": "#d9a066", "goblin": "#8fd36a", "elf": "#c79cff"}
 
 var d: Dictionary = {}
@@ -126,6 +129,10 @@ var recruit_buttons: Dictionary = {}     # cand id -> Button
 var train_buttons: Dictionary = {}       # entity id -> Button
 var last_claim: Dictionary = {}
 var greedy_hint: Label
+var loot_title_label: Label              # 전리품 부제(`전리품 — 누구에게 줄까요?`)
+var loot_card: Panel                     # 전리품 카드(부제와 겹치지 않게 아래로)
+var loot_preview_labels: Dictionary = {} # entity_id -> {replace: Label, absorb: Label} (겹침 검사용)
+var party_cap_label: Label               # 준비 화면 `최대 인원 N명`
 var snatch_label: Label
 var empath_pill: Label
 var party_full_label: Label
@@ -210,6 +217,7 @@ func _label(parent: Node, text: String, size: int, color: Color, pos: Vector2 = 
 	l.position = pos
 	if w > 0.0:
 		l.size = Vector2(w, h if h > 0.0 else size + 10)
+		l.set_meta("want_size", Vector2(w, h if h > 0.0 else size + 10))   # 요청한 크기(헤드리스는 폰트 높이가 부풀려 측정되므로 레이아웃 검사는 이 값을 쓴다)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
@@ -403,6 +411,10 @@ func _clear_content() -> void:
 	train_cost_labels.clear()
 	lobby_button = null
 	greedy_hint = null
+	loot_title_label = null
+	loot_card = null
+	loot_preview_labels.clear()
+	party_cap_label = null
 	snatch_label = null
 	empath_pill = null
 	party_full_label = null
@@ -419,7 +431,11 @@ func _topbar(mode: String) -> void:
 	var in_battle: bool = mode == "BATTLE"
 	for k in _speed_buttons.keys():
 		_speed_buttons[k].visible = in_battle
-	_sound_button.visible = in_battle
+	# 소리 토글은 모든 화면에서 보인다. 전투에선 배속 버튼(x 870~1010) 오른쪽, 그 밖에선 배속 자리(x 870)에 놓는다
+	# (LOBBY 의 `1막 클래식`(x 1010~)·`2막 미리보기` 와 겹치지 않음).
+	_sound_button.visible = true
+	_sound_button.position = Vector2(SOUND_X_BATTLE if in_battle else SOUND_X_OTHER, 6)
+	_sound_button.text = T("run_sound_off") if _audio != null and _audio.has_method("is_muted") and _audio.is_muted() else T("run_sound_on")
 	classic_button.visible = mode == "LOBBY"
 	preview_button.visible = mode == "LOBBY"
 	_progress_lbl.text = ""
@@ -844,6 +860,7 @@ func show_prep() -> void:
 	result_button = _button(_content, "", Vector2(640, 646), Vector2(340, 56), 22, apply_result)
 	result_button.visible = false
 	_threat = _label(_content, "", 13, Color("#b8c8e8"), Vector2(990, 646), 285, 66)
+	party_cap_label = _label(_content, "", 14, GOLD, Vector2(1164, 98), 112, 24)
 	_info = _label(_content, "", 14, INK, Vector2(520, 340), 240, 290)
 	_result_label = _label(_content, "", 30, GOLD, Vector2(515, 300), 250, 120)
 	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -966,6 +983,7 @@ func _refresh_prep() -> void:
 	_draw_badges()
 	_update_roster_panel()
 	_update_threat()
+	_update_party_cap()
 	_update_prep_buttons()
 	if not rr.unplaced_ids(run).is_empty():
 		_banner.text = T("run_place_hint") + "  " + T("run_need_place")
@@ -1145,6 +1163,11 @@ func _update_threat() -> void:
 		int(t["total_hp"]), "·".join(hps), "·".join(basics), "·".join(specials)]
 
 
+func _update_party_cap() -> void:
+	if party_cap_label != null:
+		party_cap_label.text = T("run_party_cap", {"n": rr.party_cap(run)})
+
+
 func _update_prep_buttons() -> void:
 	var ready: bool = rr.all_placed(run)
 	auto_button.disabled = false
@@ -1246,6 +1269,8 @@ func start_battle() -> void:
 	roster_buttons.clear()
 	start_button.visible = false
 	auto_button.visible = false
+	if party_cap_label != null:
+		party_cap_label.visible = false   # 최대 인원은 준비 화면 전용
 	_info.text = ""
 	_banner.text = T("run_battling")
 	_sfx("click")
@@ -1429,6 +1454,7 @@ func apply_result() -> void:
 func _float(text: String, pos: Vector2, color: Color, size: int) -> void:
 	if _fx_layer == null:
 		return
+	_fx_trim()
 	var l := _label(_fx_layer, text, size, color, pos - Vector2(40, 0), 120)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var tw := l.create_tween()
@@ -1440,6 +1466,7 @@ func _float(text: String, pos: Vector2, color: Color, size: int) -> void:
 func _beam(from_id: String, to_id: String, color: Color) -> void:
 	if _fx_layer == null:
 		return
+	_fx_trim()
 	var l := Line2D.new()
 	l.add_point(_tile_center(from_id))
 	l.add_point(_tile_center(to_id))
@@ -1460,6 +1487,17 @@ func fx_count() -> int:
 
 func _fx_ok() -> bool:
 	return _fx_layer != null and _fx_layer.get_child_count() < FX_NODE_CAP
+
+
+## 절대 상한: 오래된 이펙트부터 정리(재생을 오래 틀어도 노드가 누적되지 않는다).
+func _fx_trim() -> void:
+	if _fx_layer == null:
+		return
+	while _fx_layer.get_child_count() >= FX_HARD_CAP:
+		var old: Node = _fx_layer.get_child(0)
+		if old.has_meta("particle"):
+			_particles_live = maxi(_particles_live - 1, 0)
+		_free_node(old)
 
 
 ## 이펙트 노드의 수명: delay 뒤에 alpha 1→0 으로 fade_sec 동안 사라지고 해제된다.
@@ -1621,6 +1659,7 @@ func _fx_heal(target_id: String, healed: int) -> void:
 		var dot := Polygon2D.new()
 		var r: float = 3.0 + float(i % 2)
 		dot.polygon = PackedVector2Array([Vector2(-r, -r), Vector2(r, -r), Vector2(r, r), Vector2(-r, r)])
+		dot.set_meta("particle", true)
 		dot.color = FX_MINT if i % 2 == 0 else FX_HEAL_GOLD
 		dot.position = c + Vector2(float(offs[i % offs.size()]), 30.0 + float(i % 3) * 8.0)
 		_fx_layer.add_child(dot)
@@ -1633,6 +1672,7 @@ func _fx_heal(target_id: String, healed: int) -> void:
 			_particles_live = maxi(_particles_live - 1, 0)
 			dot.queue_free()
 		)
+	_fx_trim()
 	if healed > 0:
 		var l := _label(_fx_layer, "+%d" % healed, 26, Color("#9dffc8"), c + Vector2(-60, -52), 120)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1708,7 +1748,7 @@ func show_reward() -> void:
 
 ## 여관 상점 — 한 화면. 왼쪽: 전리품(교체/흡수/판매) 또는 혼자 단련 · 오른쪽: 동료 후보(영입/리롤).
 func _build_tavern() -> void:
-	_label(_content, T("tavern_title"), 26, TH_GOLD_BRIGHT, Vector2(40, 70), 300)
+	_label(_content, T("tavern_title"), 24, TH_GOLD_BRIGHT, Vector2(40, 68), 300, 30)
 	coins_label = _label(_content, T("tavern_coins", {"n": rr.coins_of(run)}), 22, GOLD, Vector2(900, 72), 340)
 	_label(_content, T("tavern_win_coins", {"n": int(rr.tavern["win_coins"])}), 14, DIM_INK, Vector2(400, 80), 400)
 	if str(run["reward_step"]) == "LOOT":
@@ -1718,9 +1758,9 @@ func _build_tavern() -> void:
 
 
 func _cand_area_title() -> void:
-	_label(_content, T("run_recruit_title"), 22, Color("#f2f6ff"), Vector2(770, 100), 250)
+	_label(_content, T("run_recruit_title"), 22, Color("#f2f6ff"), Vector2(770, 94), 250, 32)
 	if rr.roster_recruit_add(run) > 0:
-		empath_pill = _label(_content, T("run_empath_plus", {"n": rr.roster_recruit_add(run)}), 15, GOLD, Vector2(1010, 104), 200)
+		empath_pill = _label(_content, T("run_empath_plus", {"n": rr.roster_recruit_add(run)}), 15, GOLD, Vector2(1010, 100), 200)
 
 
 func _gear_line(class_id: String, gear: Dictionary) -> String:
@@ -1751,48 +1791,72 @@ func _preview_text(u: Dictionary, lp: Dictionary, verb: String) -> String:
 	return "\n".join(lines)
 
 
+const LOOT_TITLE_Y := 104.0
+const LOOT_CARD_Y := 138.0          # 부제(y 104~134)와 카드 사이 10px 확보(PR4a 겹침 수정)
+const LOOT_ROW_STEP := 84.0         # 보유자 1~5명 모두 같은 행 높이(80)
+const LOOT_ROW_H := 80.0
+## 행 안 배치(가로): 미리보기 텍스트(3줄까지) 바로 옆에 버튼을 둬서, 줄이 늘어도 버튼과 세로로 겹칠 수 없다.
+const LOOT_TXT_W := 190.0
+const LOOT_BTN_W := 80.0
+const LOOT_BTN_H := 32.0
+const LOOT_COL_X := [144.0, 422.0]  # 교체 열 · 흡수 열의 시작 x
+
+
 func _build_loot() -> void:
 	var drop: Dictionary = run["pending_loot"]
-	_label(_content, T("run_loot_title"), 20, Color("#f2f6ff"), Vector2(40, 100), 700)
-	var card := _panel(_content, Vector2(40, 126), Vector2(700, 42), Color(0.12, 0.15, 0.25, 0.96), GOLD, 2)
+	loot_title_label = _label(_content, T("run_loot_title"), 20, Color("#f2f6ff"), Vector2(40, LOOT_TITLE_Y), 700, 30)
+	loot_card = _panel(_content, Vector2(40, LOOT_CARD_Y), Vector2(700, 42), Color(0.12, 0.15, 0.25, 0.96), GOLD, 2)
+	var card: Panel = loot_card
 	var dgrade: int = rr.rules.grade_of(int(drop["xp"]))
 	_label(card, T("run_drop_line", {"w": _label_of("weapons", str(drop["weapon_id"])), "d": dgrade, "xp": int(drop["xp"]),
 		"o": int(drop["options"][str(drop["weapon_id"])])}), 19, GOLD, Vector2(14, 7), 500)
 	if int(run["loot_reroll_remaining"]) > 0:
 		reroll_button = _button(card, T("run_reroll"), Vector2(528, 4), Vector2(164, 34), 14, reroll_loot)
+	var y: float = LOOT_CARD_Y + 42.0 + 6.0
 	if rr.has_greedy(run):
-		greedy_hint = _label(_content, T("greedy_snatch_hint"), 13, YELLOW, Vector2(40, 172), 700, 18)
-	var n: int = run["roster"].size()
-	var step: float = minf(84.0, 336.0 / float(maxi(n, 1)))
-	var y: float = 194.0
+		greedy_hint = _label(_content, T("greedy_snatch_hint"), 13, YELLOW, Vector2(40, y), 700, 18)
+		y += 22.0
+	loot_preview_labels.clear()
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
-		var row := _panel(_content, Vector2(40, y), Vector2(700, step - 4.0), PANEL_FILL, PANEL_BORDER)
+		var row := _panel(_content, Vector2(40, y), Vector2(700, LOOT_ROW_H), PANEL_FILL, PANEL_BORDER)
 		var sid: String = rr.slot_of(run, eid)
 		_label(row, "%s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(8, 4), 130)
 		_label(row, _label_of("personalities", str(u["personality_id"])) + " · " + _slot_display(sid), 12, INK, Vector2(8, 26), 130, 16)
-		_label(row, _gear_line(str(u["class_id"]), u["gear"]), 11, DIM_INK, Vector2(8, 44), 130, 32)
+		_label(row, _gear_line(str(u["class_id"]), u["gear"]), 10, DIM_INK, Vector2(8, 44), 132, 32)
 		var rep: Dictionary = rr.loot_preview(run, eid, "replace")
 		var abs_: Dictionary = rr.loot_preview(run, eid, "absorb")
 		var rt: String = _preview_text(u, rep, T("run_btn_replace"))
 		var at: String = _preview_text(u, abs_, T("run_btn_absorb"))
-		_label(row, rt, 12, RED if bool(rep["loss"]) else INK, Vector2(144, 2), 270, 46)
-		_label(row, at, 12, INK, Vector2(422, 2), 270, 46)
-		var by: float = step - 4.0 - 32.0
-		var br := _button(row, T("run_btn_replace"), Vector2(144, by), Vector2(80, 28), 15, claim.bind(eid, "replace"))
-		var ba := _button(row, T("run_btn_absorb"), Vector2(422, by), Vector2(80, 28), 15, claim.bind(eid, "absorb"))
+		var lr: Label = _loot_preview_label(row, rt, RED if bool(rep["loss"]) else INK, float(LOOT_COL_X[0]))
+		var la: Label = _loot_preview_label(row, at, RED if bool(abs_["loss"]) else INK, float(LOOT_COL_X[1]))
+		loot_preview_labels[eid] = {"replace": lr, "absorb": la}
+		var by: float = (LOOT_ROW_H - LOOT_BTN_H) * 0.5
+		var br := _button(row, T("run_btn_replace"), Vector2(float(LOOT_COL_X[0]) + LOOT_TXT_W + 4.0, by), Vector2(LOOT_BTN_W, LOOT_BTN_H), 15, claim.bind(eid, "replace"))
+		var ba := _button(row, T("run_btn_absorb"), Vector2(float(LOOT_COL_X[1]) + LOOT_TXT_W + 4.0, by), Vector2(LOOT_BTN_W, LOOT_BTN_H), 15, claim.bind(eid, "absorb"))
 		loot_buttons[eid] = {"replace": br, "absorb": ba}
 		loot_texts[eid] = {"replace": rt, "absorb": at}
-		y += step
-	# 판매
+		y += LOOT_ROW_STEP
+	# 판매 (보유자 5명이어도 y ≤ 640 → 버튼 아래 끝 ≤ 680)
 	var price: int = rr.sell_price(run, drop)
-	var sy: float = minf(y + 8.0, 530.0)
+	var sy: float = minf(y + 4.0, 640.0)
 	sell_button = _button(_content, T("tavern_btn_sell"), Vector2(40, sy), Vector2(120, 40), 19, sell_loot)
 	sell_price_label = _label(_content, T("tavern_sell_gain", {"n": price}), 20, GOLD, Vector2(172, sy + 8.0), 140)
 	_label(_content, T("tavern_sell_note"), 12, DIM_INK, Vector2(320, sy + 2.0), 420, 36)
 	# 오른쪽: 동료 후보는 전리품을 정한 뒤에 나온다
 	_cand_area_title()
 	_label(_content, T("tavern_loot_note"), 15, DIM_INK, Vector2(770, 140), 470, 44)
+
+
+## 전리품 미리보기 한 칸: 줄바꿈 없이(문구의 `\n` 만 줄 구분) 영역에 맞춰 자르고, 넘치면 …로 줄인다.
+func _loot_preview_label(row: Control, text: String, color: Color, x: float) -> Label:
+	var l: Label = _label(row, text, 11, color, Vector2(x, 4), LOOT_TXT_W, LOOT_ROW_H - 8.0)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l.add_theme_constant_override("line_separation", 1)
+	l.size = Vector2(LOOT_TXT_W, LOOT_ROW_H - 8.0)   # 줄바꿈을 끈 뒤 크기를 다시 고정(처음 만들 때 커진 폭이 남지 않게)
+	return l
 
 
 func sell_loot() -> bool:
@@ -1836,22 +1900,22 @@ func claim(eid: String, mode: String) -> bool:
 
 
 func _build_pick() -> void:
-	var step_y: float = 150.0
-	_label(_content, T("run_train_title"), 20, Color("#f2f6ff"), Vector2(40, 100), 400)
+	var step_y: float = 160.0
+	_label(_content, T("run_train_title"), 20, Color("#f2f6ff"), Vector2(40, 104), 400, 30)
 	if not last_claim.is_empty():
 		var msg: String
 		if bool(last_claim.get("sold", false)):
 			msg = T("tavern_sold", {"n": int(last_claim["price"])})
-			_label(_content, msg, 14, GOLD, Vector2(40, 126), 700, 20)
+			_label(_content, msg, 14, GOLD, Vector2(40, 134), 700, 22)
 		elif bool(last_claim["snatched"]):
 			msg = "%s  (%s)" % [str(last_claim["text"]), T("run_snatch_detail")]
-			snatch_label = _label(_content, msg, 16, Color("#ff9a4a"), Vector2(40, 124), 700, 22)
+			snatch_label = _label(_content, msg, 16, Color("#ff9a4a"), Vector2(40, 134), 700, 22)
 		else:
 			var who: Dictionary = rr.unit_of(run, str(last_claim["recipient_id"]))
 			msg = T("run_claimed", {"n": "%s %s" % [_label_of("races", str(who["race_id"])), _label_of("classes", str(who["class_id"]))]})
-			_label(_content, msg, 14, DIM_INK, Vector2(40, 126), 700, 20)
+			_label(_content, msg, 14, DIM_INK, Vector2(40, 134), 700, 22)
 	var n: int = run["roster"].size()
-	var rstep: float = minf(80.0, 360.0 / float(maxi(n, 1)))
+	var rstep: float = minf(80.0, 470.0 / float(maxi(n, 1)))
 	var y2: float = step_y
 	var pts: int = rr.train_points(run)
 	for u in run["roster"]:
@@ -1876,10 +1940,10 @@ func _build_pick() -> void:
 		party_full_label = _label(_content, T("run_party_full"), 15, YELLOW, Vector2(770, 140), 470, 60)
 		return
 	var cands: Array = run["pending_candidates"]
-	_label(_content, T("run_cand_count", {"n": cands.size()}), 13, DIM_INK, Vector2(770, 128), 470, 18)
-	var cy: float = 150.0
+	_label(_content, T("run_cand_count", {"n": cands.size()}), 13, DIM_INK, Vector2(770, 130), 470, 18)
+	var cy: float = 154.0
 	var any_jackpot: bool = false
-	var cstep: float = minf(68.0, 330.0 / float(maxi(cands.size(), 1)))
+	var cstep: float = minf(68.0, 326.0 / float(maxi(cands.size(), 1)))
 	for c in cands:
 		var cid: String = str(c["entity_id"])
 		var jp: Dictionary = rr.jackpot_info(run, c)
