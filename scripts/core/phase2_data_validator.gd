@@ -1,0 +1,742 @@
+extends RefCounted
+## Phase 2 데이터 로드·검증기 (PHASE2-CORE-RULES-SPEC §9.1, §9.3)
+##
+## 실패 시 {ok:false, errors:[{code,path,id,message}]}. 조용히 기본값으로 진행하지 않는다.
+## 오류 코드: DATA_DUP_ID · DATA_MISSING_REF · DATA_BAD_ENUM · DATA_RANGE · DATA_COUNT
+##   (필수 필드 누락·타입 오류·float/문자열 수치는 DATA_RANGE 로 보고)
+
+const DEFAULT_PATH: String = "res://data/phase2_data.json"
+const ID_REGEX: String = "^[A-Za-z0-9_:-]+$"
+const BIG: int = 4294967295
+
+const CONSTANT_KEYS: Array = ["tick_ms", "max_ticks", "max_party", "reaction_cd", "max_depth", "shield_duration",
+	"min_basic_ticks", "max_basic_ticks", "min_skill_ticks", "max_skill_ticks", "min_atk_pct", "max_atk_pct",
+	"min_incoming_pct", "max_incoming_pct", "max_hp_pct", "collision_atk_cap", "collision_period_cap",
+	"personality_edge_atk", "personality_edge_period", "default_candidates"]
+const TARGET_MODES: Array = ["FRONT", "BACK", "FRONT_ALL"]
+const WEAPON_SUFFIX: Dictionary = {"sword": "S", "bow": "B", "staff": "T", "shield": "D"}
+const EXPECTED_TAGS: Array = ["N", "C", "T", "P", "W"]
+const EXPECTED_WEAPONS: Array = ["sword", "bow", "staff", "shield"]
+const EXPECTED_CLASSES: Array = ["W", "M", "R", "H"]
+
+# ───────────────────────── 로드 ─────────────────────────
+
+## JSON 숫자는 float 로 들어오므로 정수값이면 int 로 바꾼다. 소수는 float 로 남겨 검증기가 거부한다.
+static func ints_only(v):
+	match typeof(v):
+		TYPE_FLOAT:
+			if v == floor(v) and absf(v) < 9007199254740992.0:
+				return int(v)
+			return v
+		TYPE_DICTIONARY:
+			var out: Dictionary = {}
+			for k in v.keys():
+				out[k] = ints_only(v[k])
+			return out
+		TYPE_ARRAY:
+			var arr: Array = []
+			for x in v:
+				arr.append(ints_only(x))
+			return arr
+	return v
+
+
+## 파일을 읽고 정수 정규화 + 검증한다. 반환 {ok, data, errors}
+static func load_file(path: String = DEFAULT_PATH) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"ok": false, "data": {}, "errors": [_e("DATA_MISSING_REF", path, "", "데이터 파일이 없습니다")]}
+	var text: String = FileAccess.get_file_as_string(path)
+	var parsed = JSON.parse_string(text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return {"ok": false, "data": {}, "errors": [_e("DATA_RANGE", path, "", "JSON 파싱 실패 또는 최상위가 객체가 아님")]}
+	var d: Dictionary = ints_only(parsed)
+	var res: Dictionary = validate(d)
+	return {"ok": res["ok"], "data": d, "errors": res["errors"]}
+
+
+static func _e(code: String, path: String, id: String, msg: String) -> Dictionary:
+	return {"code": code, "path": path, "id": id, "message": msg}
+
+
+static func has_code(res: Dictionary, code: String) -> bool:
+	for e in res["errors"]:
+		if e["code"] == code:
+			return true
+	return false
+
+
+# ───────────────────────── 필드 도우미 ─────────────────────────
+
+static func _int(rec: Dictionary, key: String, path: String, id: String, errs: Array, lo: int = -BIG, hi: int = BIG) -> int:
+	var p: String = "%s.%s" % [path, key]
+	if not rec.has(key):
+		errs.append(_e("DATA_RANGE", p, id, "필수 필드 누락"))
+		return lo if lo > -BIG else 0
+	var v = rec[key]
+	if typeof(v) != TYPE_INT:
+		errs.append(_e("DATA_RANGE", p, id, "정수가 아님(소수·문자열·null 금지): %s" % str(v)))
+		return lo if lo > -BIG else 0
+	if v < lo or v > hi:
+		errs.append(_e("DATA_RANGE", p, id, "범위 밖 %d (허용 %d..%d)" % [v, lo, hi]))
+	return v
+
+
+static func _str(rec: Dictionary, key: String, path: String, id: String, errs: Array, id_format: bool = false) -> String:
+	var p: String = "%s.%s" % [path, key]
+	if not rec.has(key) or typeof(rec[key]) != TYPE_STRING or String(rec[key]) == "":
+		errs.append(_e("DATA_RANGE", p, id, "필수 문자열 누락 또는 타입 오류"))
+		return ""
+	var s: String = rec[key]
+	if id_format:
+		var re := RegEx.new()
+		re.compile(ID_REGEX)
+		if re.search(s) == null:
+			errs.append(_e("DATA_RANGE", p, id, "ID 형식 위반: %s" % s))
+	return s
+
+
+static func _bool(rec: Dictionary, key: String, path: String, id: String, errs: Array) -> bool:
+	var p: String = "%s.%s" % [path, key]
+	if not rec.has(key) or typeof(rec[key]) != TYPE_BOOL:
+		errs.append(_e("DATA_RANGE", p, id, "필수 bool 누락 또는 타입 오류"))
+		return false
+	return rec[key]
+
+
+static func _enum(rec: Dictionary, key: String, allowed: Array, path: String, id: String, errs: Array) -> String:
+	var p: String = "%s.%s" % [path, key]
+	if not rec.has(key) or typeof(rec[key]) != TYPE_STRING:
+		errs.append(_e("DATA_BAD_ENUM", p, id, "enum 값 누락 또는 타입 오류"))
+		return ""
+	if not (rec[key] in allowed):
+		errs.append(_e("DATA_BAD_ENUM", p, id, "허용되지 않는 값 '%s' (허용 %s)" % [str(rec[key]), str(allowed)]))
+	return rec[key]
+
+
+static func _obj(rec: Dictionary, key: String, path: String, id: String, errs: Array) -> Dictionary:
+	if not rec.has(key) or typeof(rec[key]) != TYPE_DICTIONARY:
+		errs.append(_e("DATA_RANGE", "%s.%s" % [path, key], id, "필수 객체 누락 또는 타입 오류"))
+		return {}
+	return rec[key]
+
+
+## 최상위 배열을 가져와 정확 개수를 검사한다. 레코드가 객체가 아니면 건너뛴다.
+static func _coll(d: Dictionary, key: String, count: int, errs: Array) -> Array:
+	if not d.has(key) or typeof(d[key]) != TYPE_ARRAY:
+		errs.append(_e("DATA_COUNT", key, "", "필수 배열 누락 또는 타입 오류"))
+		return []
+	var arr: Array = d[key]
+	if count >= 0 and arr.size() != count:
+		errs.append(_e("DATA_COUNT", key, "", "개수 %d (정확히 %d 필요)" % [arr.size(), count]))
+	return arr
+
+
+## id → 레코드 색인을 만들며 중복 ID 를 보고한다.
+static func _index(arr: Array, key: String, errs: Array) -> Dictionary:
+	var idx: Dictionary = {}
+	for i in range(arr.size()):
+		var path: String = "%s[%d]" % [key, i]
+		if typeof(arr[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", path, "", "레코드가 객체가 아님"))
+			continue
+		var id: String = _str(arr[i], "id", path, "", errs, true)
+		if id == "":
+			continue
+		if idx.has(id):
+			errs.append(_e("DATA_DUP_ID", "%s.id" % path, id, "컬렉션 내 ID 중복"))
+		else:
+			idx[id] = arr[i]
+	return idx
+
+
+static func _ref(id: String, pool: Dictionary, path: String, owner: String, errs: Array) -> void:
+	if id != "" and not pool.has(id):
+		errs.append(_e("DATA_MISSING_REF", path, owner, "참조 대상 없음: %s" % id))
+
+
+## 정수가 아니거나 없으면 기본값(검증은 _int 가 따로 보고한다).
+static func _geti(rec: Dictionary, key: String, default_value: int) -> int:
+	if rec.has(key) and typeof(rec[key]) == TYPE_INT:
+		return rec[key]
+	return default_value
+
+
+static func _scan_floats(v, path: String, errs: Array) -> void:
+	match typeof(v):
+		TYPE_FLOAT:
+			errs.append(_e("DATA_RANGE", path, "", "소수/비정수 수치 금지: %s" % str(v)))
+		TYPE_DICTIONARY:
+			for k in v.keys():
+				_scan_floats(v[k], "%s.%s" % [path, str(k)] if path != "" else str(k), errs)
+		TYPE_ARRAY:
+			for i in range(v.size()):
+				_scan_floats(v[i], "%s[%d]" % [path, i], errs)
+
+
+# ───────────────────────── 검증 본체 ─────────────────────────
+
+static func validate(d: Dictionary) -> Dictionary:
+	var errs: Array = []
+	_scan_floats(d, "", errs)
+
+	# 최상위 스칼라
+	if not d.has("schema_version") or typeof(d["schema_version"]) != TYPE_INT or d["schema_version"] != 2:
+		errs.append(_e("DATA_RANGE", "schema_version", "", "schema_version 은 정수 2 여야 함"))
+	if not d.has("rules_revision") or typeof(d["rules_revision"]) != TYPE_STRING or String(d["rules_revision"]) == "":
+		errs.append(_e("DATA_RANGE", "rules_revision", "", "rules_revision 문자열 필요"))
+
+	# constants
+	var consts: Dictionary = _obj(d, "constants", "", "", errs)
+	for k in CONSTANT_KEYS:
+		_int(consts, k, "constants", "", errs, 0, BIG)
+	var max_ticks: int = _geti(consts, "max_ticks", 1200)
+	var min_skill: int = _geti(consts, "min_skill_ticks", 0)
+	var max_skill: int = _geti(consts, "max_skill_ticks", BIG)
+	var min_basic: int = _geti(consts, "min_basic_ticks", 0)
+	var max_basic: int = _geti(consts, "max_basic_ticks", BIG)
+	if min_basic > max_basic:
+		errs.append(_e("DATA_RANGE", "constants.min_basic_ticks", "", "min_basic_ticks > max_basic_ticks"))
+	if min_skill > max_skill:
+		errs.append(_e("DATA_RANGE", "constants.min_skill_ticks", "", "min_skill_ticks > max_skill_ticks"))
+
+	# 컬렉션 정확 개수 + ID 색인
+	var slots_a: Array = _coll(d, "slots", 6, errs)
+	var classes_a: Array = _coll(d, "classes", 4, errs)
+	var races_a: Array = _coll(d, "races", 4, errs)
+	var rc_a: Array = _coll(d, "race_conflicts", -1, errs)
+	var badges_a: Array = _coll(d, "badges", 8, errs)
+	var pers_a: Array = _coll(d, "personalities", 10, errs)
+	var pairs_a: Array = _coll(d, "personality_pairs", 5, errs)
+	var tags_a: Array = _coll(d, "tags", 5, errs)
+	var weapons_a: Array = _coll(d, "weapons", 4, errs)
+	var skills_a: Array = _coll(d, "skills", 16, errs)
+	var opts_a: Array = _coll(d, "option_defs", 4, errs)
+	var scaling_a: Array = _coll(d, "party_scaling", 6, errs)
+	var enemies_a: Array = _coll(d, "enemies", 4, errs)
+	var envs_a: Array = _coll(d, "environments", 2, errs)
+	var regions_a: Array = _coll(d, "regions", 3, errs)
+	var enc_a: Array = _coll(d, "encounters", 12, errs)
+	var modes_a: Array = _coll(d, "modes", 2, errs)
+	var fx_a: Array = _coll(d, "qa_fixtures", -1, errs)
+
+	var slots: Dictionary = _index(slots_a, "slots", errs)
+	var classes: Dictionary = _index(classes_a, "classes", errs)
+	var races: Dictionary = _index(races_a, "races", errs)
+	var badges: Dictionary = _index(badges_a, "badges", errs)
+	var pers: Dictionary = _index(pers_a, "personalities", errs)
+	var pairs: Dictionary = _index(pairs_a, "personality_pairs", errs)
+	var tags: Dictionary = _index(tags_a, "tags", errs)
+	var weapons: Dictionary = _index(weapons_a, "weapons", errs)
+	var skills: Dictionary = _index(skills_a, "skills", errs)
+	var opts: Dictionary = _index(opts_a, "option_defs", errs)
+	var enemies: Dictionary = _index(enemies_a, "enemies", errs)
+	var envs: Dictionary = _index(envs_a, "environments", errs)
+	var regions: Dictionary = _index(regions_a, "regions", errs)
+	var encs: Dictionary = _index(enc_a, "encounters", errs)
+	var modes: Dictionary = _index(modes_a, "modes", errs)
+	_index(fx_a, "qa_fixtures", errs)
+
+	# slots
+	var seen_idx: Dictionary = {}
+	var seen_cell: Dictionary = {}
+	for i in range(slots_a.size()):
+		if typeof(slots_a[i]) != TYPE_DICTIONARY:
+			continue
+		var s: Dictionary = slots_a[i]
+		var p: String = "slots[%d]" % i
+		var id: String = str(s.get("id", ""))
+		var idx: int = _int(s, "index", p, id, errs, 0, 5)
+		var col: int = _int(s, "col", p, id, errs, 0, 1)
+		var row: int = _int(s, "row", p, id, errs, 0, 2)
+		if idx != i:
+			errs.append(_e("DATA_RANGE", p + ".index", id, "index 는 배열 순서(0..5)와 같아야 함"))
+		if seen_idx.has(idx):
+			errs.append(_e("DATA_DUP_ID", p + ".index", id, "slot index 중복"))
+		seen_idx[idx] = true
+		var cell: String = "%d,%d" % [col, row]
+		if seen_cell.has(cell):
+			errs.append(_e("DATA_DUP_ID", p + ".col", id, "(col,row) 중복"))
+		seen_cell[cell] = true
+
+	# tags
+	for tid in tags.keys():
+		if not (tid in EXPECTED_TAGS):
+			errs.append(_e("DATA_BAD_ENUM", "tags", tid, "사건 태그는 N,C,T,P,W 5개 고정"))
+	for i in range(tags_a.size()):
+		if typeof(tags_a[i]) == TYPE_DICTIONARY:
+			_str(tags_a[i], "label", "tags[%d]" % i, str(tags_a[i].get("id", "")), errs)
+
+	# classes
+	for i in range(classes_a.size()):
+		if typeof(classes_a[i]) != TYPE_DICTIONARY:
+			continue
+		var cl: Dictionary = classes_a[i]
+		var p: String = "classes[%d]" % i
+		var id: String = str(cl.get("id", ""))
+		if not (id in EXPECTED_CLASSES):
+			errs.append(_e("DATA_BAD_ENUM", p + ".id", id, "직업 ID 는 W,M,R,H"))
+		_str(cl, "label", p, id, errs)
+		_int(cl, "hp", p, id, errs, 1, BIG)
+		_int(cl, "atk", p, id, errs, 1, BIG)
+		_int(cl, "basic_ticks", p, id, errs, min_basic, max_basic)
+		_enum(cl, "basic_target", TARGET_MODES, p, id, errs)
+		var rms = cl.get("row_mods", null)
+		if typeof(rms) != TYPE_ARRAY or rms.size() != 2:
+			errs.append(_e("DATA_COUNT", p + ".row_mods", id, "row_mods 는 F,B 2개"))
+		else:
+			var want: Array = ["F", "B"]
+			for j in range(2):
+				if typeof(rms[j]) != TYPE_DICTIONARY:
+					errs.append(_e("DATA_RANGE", "%s.row_mods[%d]" % [p, j], id, "객체 아님"))
+					continue
+				var rp: String = "%s.row_mods[%d]" % [p, j]
+				var rr: String = _enum(rms[j], "row", want, rp, id, errs)
+				if rr != "" and rr != want[j]:
+					errs.append(_e("DATA_BAD_ENUM", rp + ".row", id, "row 순서는 F,B"))
+				_int(rms[j], "out_pct", rp, id, errs, 1, 300)
+				_int(rms[j], "incoming_pct_add", rp, id, errs, 0, 160)
+				_int(rms[j], "period_add", rp, id, errs, -90, 90)
+				_bool(rms[j], "shield_removes_negative", rp, id, errs)
+
+	# races / race_conflicts
+	for i in range(races_a.size()):
+		if typeof(races_a[i]) != TYPE_DICTIONARY:
+			continue
+		var r: Dictionary = races_a[i]
+		var p: String = "races[%d]" % i
+		var id: String = str(r.get("id", ""))
+		_str(r, "label", p, id, errs)
+		_int(r, "hp_pct_add", p, id, errs, 0, 400)
+		_int(r, "atk_pct_add", p, id, errs, 0, 350)
+		_int(r, "basic_ticks_add", p, id, errs, -90, 90)
+	var seen_pairs: Dictionary = {}
+	for i in range(rc_a.size()):
+		if typeof(rc_a[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", "race_conflicts[%d]" % i, "", "객체 아님"))
+			continue
+		var rc: Dictionary = rc_a[i]
+		var p: String = "race_conflicts[%d]" % i
+		var a: String = _str(rc, "a", p, "", errs)
+		var b: String = _str(rc, "b", p, "", errs)
+		_ref(a, races, p + ".a", "", errs)
+		_ref(b, races, p + ".b", "", errs)
+		if a == b and a != "":
+			errs.append(_e("DATA_RANGE", p, a, "종족 상극 쌍은 서로 달라야 함"))
+		_int(rc, "atk_penalty", p, a + "|" + b, errs, 1, 100)
+		var key: String = (a + "|" + b) if a < b else (b + "|" + a)
+		if seen_pairs.has(key):
+			errs.append(_e("DATA_DUP_ID", p, key, "무순서 종족 상극 쌍 중복"))
+		seen_pairs[key] = true
+
+	# badges
+	for i in range(badges_a.size()):
+		if typeof(badges_a[i]) != TYPE_DICTIONARY:
+			continue
+		var bd: Dictionary = badges_a[i]
+		var p: String = "badges[%d]" % i
+		var id: String = str(bd.get("id", ""))
+		var axis: String = _enum(bd, "axis", ["race", "class"], p, id, errs)
+		var mid: String = _str(bd, "member_id", p, id, errs)
+		if axis == "race":
+			_ref(mid, races, p + ".member_id", id, errs)
+		elif axis == "class":
+			_ref(mid, classes, p + ".member_id", id, errs)
+		_int(bd, "min_count", p, id, errs, 2, 2)
+		_int(bd, "max_stacks", p, id, errs, 1, 1)
+		_int(bd, "hp_pct_add", p, id, errs, 0, 400)
+		_int(bd, "atk_pct_add", p, id, errs, 0, 350)
+		_int(bd, "damage_reduction_pct", p, id, errs, 0, 100)
+		_int(bd, "skill_atk_pct_add", p, id, errs, 0, 350)
+		_int(bd, "basic_ticks_add", p, id, errs, -90, 90)
+		_int(bd, "skill_ticks_add", p, id, errs, -200, 200)
+		_int(bd, "heal_pct_add", p, id, errs, 0, 400)
+
+	# weapons / option_defs
+	for wid in weapons.keys():
+		if not (wid in EXPECTED_WEAPONS):
+			errs.append(_e("DATA_BAD_ENUM", "weapons", wid, "장비 ID 는 sword,bow,staff,shield"))
+	for i in range(weapons_a.size()):
+		if typeof(weapons_a[i]) != TYPE_DICTIONARY:
+			continue
+		var w: Dictionary = weapons_a[i]
+		var p: String = "weapons[%d]" % i
+		var id: String = str(w.get("id", ""))
+		_str(w, "label", p, id, errs)
+		_int(w, "hp_pct_add", p, id, errs, 0, 400)
+		_int(w, "atk_pct_add", p, id, errs, 0, 350)
+		_int(w, "basic_ticks_add", p, id, errs, -90, 90)
+		_int(w, "skill_ticks_add", p, id, errs, -200, 200)
+		_int(w, "damage_reduction_pct", p, id, errs, 0, 100)
+		var oid: String = _str(w, "option_id", p, id, errs)
+		_ref(oid, opts, p + ".option_id", id, errs)
+		if oid != "" and oid != id:
+			errs.append(_e("DATA_RANGE", p + ".option_id", id, "option_id 는 장비 ID 와 같아야 함"))
+	for i in range(opts_a.size()):
+		if typeof(opts_a[i]) != TYPE_DICTIONARY:
+			continue
+		var o: Dictionary = opts_a[i]
+		var p: String = "option_defs[%d]" % i
+		var id: String = str(o.get("id", ""))
+		_ref(id, weapons, p + ".id", id, errs)
+		_enum(o, "stat", ["atk_pct_add", "basic_ticks_add", "skill_atk_pct_add", "hp_pct_add"], p, id, errs)
+		var pp: int = _int(o, "per_point", p, id, errs, -100, 100)
+		if pp == 0:
+			errs.append(_e("DATA_RANGE", p + ".per_point", id, "per_point 는 0 이 될 수 없음"))
+		_int(o, "max_points", p, id, errs, 1, 3)
+
+	# equipment_progression / training
+	var prog: Dictionary = _obj(d, "equipment_progression", "", "", errs)
+	var th = prog.get("grade_thresholds", null)
+	if typeof(th) != TYPE_ARRAY or th.size() != 6:
+		errs.append(_e("DATA_COUNT", "equipment_progression.grade_thresholds", "", "등급 임계값은 6개(g0..g5)"))
+	else:
+		for i in range(th.size()):
+			if typeof(th[i]) != TYPE_INT or th[i] < 0 or th[i] > 15 or (i > 0 and typeof(th[i - 1]) == TYPE_INT and th[i] <= th[i - 1]):
+				errs.append(_e("DATA_RANGE", "equipment_progression.grade_thresholds[%d]" % i, "", "0..15 엄격 증가 정수여야 함"))
+		if typeof(th[0]) == TYPE_INT and th[0] != 0:
+			errs.append(_e("DATA_RANGE", "equipment_progression.grade_thresholds[0]", "", "g0 임계값은 0"))
+	_int(prog, "grade_hp_pct", "equipment_progression", "", errs, 0, 100)
+	_int(prog, "grade_atk_pct", "equipment_progression", "", errs, 0, 100)
+	_int(prog, "xp_cap", "equipment_progression", "", errs, 1, 15)
+	_int(prog, "absorb_base_xp", "equipment_progression", "", errs, 0, 15)
+	_int(prog, "drop_option_points", "equipment_progression", "", errs, 0, 3)
+	var bands = prog.get("drop_bands", null)
+	if typeof(bands) != TYPE_ARRAY or bands.size() == 0:
+		errs.append(_e("DATA_COUNT", "equipment_progression.drop_bands", "", "drop_bands 필요"))
+	else:
+		for i in range(bands.size()):
+			if typeof(bands[i]) != TYPE_DICTIONARY:
+				errs.append(_e("DATA_RANGE", "equipment_progression.drop_bands[%d]" % i, "", "객체 아님"))
+				continue
+			var bp: String = "equipment_progression.drop_bands[%d]" % i
+			var f: int = _int(bands[i], "from", bp, "", errs, 1, 12)
+			var t2: int = _int(bands[i], "to", bp, "", errs, 1, 12)
+			if f > t2:
+				errs.append(_e("DATA_RANGE", bp, "", "from > to"))
+			_int(bands[i], "grade", bp, "", errs, 0, 5)
+	var tr: Dictionary = _obj(d, "training", "", "", errs)
+	_int(tr, "max_k", "training", "", errs, 1, 11)
+	_int(tr, "hp_pct_per_k", "training", "", errs, 1, 100)
+	_int(tr, "atk_pct_per_k", "training", "", errs, 1, 100)
+	_int(tr, "per_win_points", "training", "", errs, 1, 10)
+
+	# personality_balance
+	var pb: Dictionary = _obj(d, "personality_balance", "", "", errs)
+	_int(pb, "isolated_atk", "personality_balance", "", errs, 0, 350)
+	_int(pb, "isolated_period", "personality_balance", "", errs, -90, 0)
+	_int(pb, "crowd_factor", "personality_balance", "", errs, 1, 100)
+	_int(pb, "frenzy_hp_pct", "personality_balance", "", errs, 1, 100)
+	_int(pb, "frenzy_atk", "personality_balance", "", errs, 0, 350)
+	_int(pb, "frenzy_reduction", "personality_balance", "", errs, 0, 100)
+	_int(pb, "greedy_atk_per_grade", "personality_balance", "", errs, 0, 100)
+
+	# personalities / pairs (PR1: 스키마·ID·기본 데이터만)
+	for i in range(pers_a.size()):
+		if typeof(pers_a[i]) != TYPE_DICTIONARY:
+			continue
+		var ps: Dictionary = pers_a[i]
+		var p: String = "personalities[%d]" % i
+		var id: String = str(ps.get("id", ""))
+		_str(ps, "label", p, id, errs)
+		_str(ps, "icon", p, id, errs)
+		_str(ps, "short_desc", p, id, errs)
+		var pid: String = _str(ps, "pair_id", p, id, errs)
+		_ref(pid, pairs, p + ".pair_id", id, errs)
+		if pid != "" and pairs.has(pid) and typeof(pairs[pid]) == TYPE_DICTIONARY:
+			if pairs[pid].get("a", "") != id and pairs[pid].get("b", "") != id:
+				errs.append(_e("DATA_RANGE", p + ".pair_id", id, "pair_id 쌍에 이 성향이 속하지 않음"))
+		var it: String = _str(ps, "input_tag", p, id, errs)
+		var ot: String = _str(ps, "output_tag", p, id, errs)
+		_ref(it, tags, p + ".input_tag", id, errs)
+		_ref(ot, tags, p + ".output_tag", id, errs)
+		var ef: Dictionary = _obj(ps, "effect", p, id, errs)
+		var etype: String = _enum(ef, "type", ["fixed_damage", "grant_shield", "attack_buff"], p + ".effect", id, errs)
+		_int(ef, "amount", p + ".effect", id, errs, 1, 1000)
+		_enum(ef, "target", ["enemy", "self", "origin"], p + ".effect", id, errs)
+		var dur: int = _int(ef, "duration_ticks", p + ".effect", id, errs, 0, max_ticks)
+		if etype == "fixed_damage" and dur != 0:
+			errs.append(_e("DATA_RANGE", p + ".effect.duration_ticks", id, "피해 효과 duration 은 0"))
+		if (etype == "grant_shield" or etype == "attack_buff") and dur <= 0:
+			errs.append(_e("DATA_RANGE", p + ".effect.duration_ticks", id, "보호막/버프 duration 은 양수"))
+		_enum(ps, "passive_id", ["sociopath", "greedy", "none"], p, id, errs)
+	var covered: Dictionary = {}
+	for i in range(pairs_a.size()):
+		if typeof(pairs_a[i]) != TYPE_DICTIONARY:
+			continue
+		var pr: Dictionary = pairs_a[i]
+		var p: String = "personality_pairs[%d]" % i
+		var id: String = str(pr.get("id", ""))
+		var a: String = _str(pr, "a", p, id, errs)
+		var b: String = _str(pr, "b", p, id, errs)
+		_ref(a, pers, p + ".a", id, errs)
+		_ref(b, pers, p + ".b", id, errs)
+		if a == b and a != "":
+			errs.append(_e("DATA_RANGE", p, id, "쌍의 양쪽이 같은 성향"))
+		for m in [a, b]:
+			if m == "":
+				continue
+			if covered.has(m):
+				errs.append(_e("DATA_DUP_ID", p, m, "성향이 두 쌍 이상에 속함"))
+			covered[m] = true
+	for pid2 in pers.keys():
+		if not covered.has(pid2):
+			errs.append(_e("DATA_COUNT", "personality_pairs", pid2, "성향이 어느 쌍에도 속하지 않음(10종을 5쌍으로 분할해야 함)"))
+
+	# skills
+	var combos: Dictionary = {}
+	for i in range(skills_a.size()):
+		if typeof(skills_a[i]) != TYPE_DICTIONARY:
+			continue
+		var sk: Dictionary = skills_a[i]
+		var p: String = "skills[%d]" % i
+		var id: String = str(sk.get("id", ""))
+		var cid: String = _str(sk, "class_id", p, id, errs)
+		var wid: String = _str(sk, "weapon_id", p, id, errs)
+		_str(sk, "label", p, id, errs)
+		_ref(cid, classes, p + ".class_id", id, errs)
+		_ref(wid, weapons, p + ".weapon_id", id, errs)
+		if classes.has(cid) and weapons.has(wid):
+			var want_id: String = "%s-%s" % [cid, WEAPON_SUFFIX.get(wid, "?")]
+			if id != want_id:
+				errs.append(_e("DATA_BAD_ENUM", p + ".id", id, "스킬 ID 는 직업-장비접미(S/B/T/D) 규칙: %s" % want_id))
+			var ck: String = cid + "|" + wid
+			combos[ck] = int(combos.get(ck, 0)) + 1
+		_int(sk, "damage_coeff", p, id, errs, 1, 1000)
+		_int(sk, "hit_count", p, id, errs, 1, 10)
+		_enum(sk, "target", TARGET_MODES, p, id, errs)
+		_int(sk, "cd_ticks", p, id, errs, min_skill, max_skill)
+		var hc: int = _int(sk, "heal_coeff", p, id, errs, 0, 1000)
+		var ht: String = _enum(sk, "heal_target", ["NONE", "LOW_HP_RATIO"], p, id, errs)
+		if ht != "" and ((hc == 0) != (ht == "NONE")):
+			errs.append(_e("DATA_RANGE", p + ".heal_target", id, "heal_coeff 0 ↔ heal_target NONE 이어야 함"))
+		var sa: int = _int(sk, "shield_amount", p, id, errs, 0, 1000)
+		var st: int = _int(sk, "shield_ticks", p, id, errs, 0, max_ticks)
+		if (sa == 0) != (st == 0):
+			errs.append(_e("DATA_RANGE", p + ".shield_ticks", id, "shield_amount 0 ↔ shield_ticks 0 이어야 함"))
+		var ot2: String = _str(sk, "output_tag", p, id, errs)
+		_ref(ot2, tags, p + ".output_tag", id, errs)
+	for cid2 in classes.keys():
+		for wid2 in weapons.keys():
+			var n: int = int(combos.get(cid2 + "|" + wid2, 0))
+			if n != 1:
+				errs.append(_e("DATA_COUNT", "skills", "%s|%s" % [cid2, wid2], "직업×장비 조합당 정확히 1스킬 필요(현재 %d)" % n))
+
+	# party_scaling
+	var prev_h: int = 0
+	var prev_d: int = 0
+	for i in range(scaling_a.size()):
+		if typeof(scaling_a[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", "party_scaling[%d]" % i, "", "객체 아님"))
+			continue
+		var p: String = "party_scaling[%d]" % i
+		var n2: int = _int(scaling_a[i], "n", p, "", errs, 1, 6)
+		if n2 != i + 1:
+			errs.append(_e("DATA_RANGE", p + ".n", "", "n 은 1..6 오름차순"))
+		var h: int = _int(scaling_a[i], "enemy_hp_pct", p, "", errs, 100, 400)
+		var dm: int = _int(scaling_a[i], "enemy_damage_pct", p, "", errs, 100, 400)
+		if h < prev_h or dm < prev_d:
+			errs.append(_e("DATA_RANGE", p, "", "party_scaling 은 n 에 대해 비감소여야 함"))
+		prev_h = h
+		prev_d = dm
+
+	# enemies
+	for i in range(enemies_a.size()):
+		if typeof(enemies_a[i]) != TYPE_DICTIONARY:
+			continue
+		var en: Dictionary = enemies_a[i]
+		var p: String = "enemies[%d]" % i
+		var id: String = str(en.get("id", ""))
+		_str(en, "label", p, id, errs)
+		_int(en, "hp", p, id, errs, 1, 100000)
+		_int(en, "basic_damage", p, id, errs, 1, 10000)
+		_int(en, "basic_ticks", p, id, errs, 1, max_ticks)
+		_enum(en, "basic_target", TARGET_MODES, p, id, errs)
+		var sp: Dictionary = _obj(en, "special", p, id, errs)
+		var sp_p: String = p + ".special"
+		var start: int = _int(sp, "start_tick", sp_p, id, errs, 1, max_ticks)
+		var period: int = _int(sp, "period_ticks", sp_p, id, errs, 1, max_ticks)
+		var warn: int = _int(sp, "warn_ticks", sp_p, id, errs, 1, max_ticks)
+		if warn >= start:
+			errs.append(_e("DATA_RANGE", sp_p + ".warn_ticks", id, "예고 틱은 첫 타격 틱보다 작아야 함"))
+		if warn >= period:
+			errs.append(_e("DATA_RANGE", sp_p + ".warn_ticks", id, "예고 틱은 반복 주기보다 작아야 함"))
+		_int(sp, "damage", sp_p, id, errs, 1, 10000)
+		_enum(sp, "target", TARGET_MODES, sp_p, id, errs)
+		var p2s: int = _int(sp, "phase2_start_tick", sp_p, id, errs, 0, max_ticks)
+		var p2d: int = _int(sp, "phase2_damage", sp_p, id, errs, 0, 10000)
+		var p2t: String = _enum(sp, "phase2_target", TARGET_MODES + ["NONE"], sp_p, id, errs)
+		if p2s == 0:
+			if p2d != 0 or p2t != "NONE":
+				errs.append(_e("DATA_RANGE", sp_p + ".phase2_start_tick", id, "phase2_start_tick=0 이면 phase2_damage=0, phase2_target=NONE"))
+		else:
+			if p2d <= 0 or p2t == "NONE":
+				errs.append(_e("DATA_RANGE", sp_p + ".phase2_damage", id, "2페이즈가 있으면 damage>0, target 유효"))
+
+	# environments
+	for i in range(envs_a.size()):
+		if typeof(envs_a[i]) != TYPE_DICTIONARY:
+			continue
+		var ev: Dictionary = envs_a[i]
+		var p: String = "environments[%d]" % i
+		var id: String = str(ev.get("id", ""))
+		var dmg: int = _int(ev, "damage", p, id, errs, 0, 10000)
+		var warn2: int = _int(ev, "warn_ticks", p, id, errs, 0, max_ticks)
+		var tgt: String = _enum(ev, "target", ["NONE", "RANDOM_COLUMN"], p, id, errs)
+		var hts = ev.get("hit_ticks", null)
+		if typeof(hts) != TYPE_ARRAY:
+			errs.append(_e("DATA_RANGE", p + ".hit_ticks", id, "hit_ticks 배열 필요"))
+			continue
+		var last: int = 0
+		for j in range(hts.size()):
+			if typeof(hts[j]) != TYPE_INT or hts[j] < 1 or hts[j] > max_ticks or hts[j] <= last:
+				errs.append(_e("DATA_RANGE", "%s.hit_ticks[%d]" % [p, j], id, "1..max_ticks 엄격 증가 정수여야 함"))
+			else:
+				last = hts[j]
+				if warn2 >= hts[j]:
+					errs.append(_e("DATA_RANGE", "%s.warn_ticks" % p, id, "예고 틱은 타격 틱보다 작아야 함"))
+		if hts.size() == 0:
+			if dmg != 0 or warn2 != 0 or tgt != "NONE":
+				errs.append(_e("DATA_RANGE", p, id, "예약 없는 환경은 damage 0, warn_ticks 0, target NONE"))
+		else:
+			if dmg <= 0 or warn2 <= 0 or tgt != "RANDOM_COLUMN":
+				errs.append(_e("DATA_RANGE", p, id, "예약 있는 환경은 damage>0, warn_ticks>0, target RANDOM_COLUMN"))
+
+	# regions / encounters
+	for i in range(regions_a.size()):
+		if typeof(regions_a[i]) != TYPE_DICTIONARY:
+			continue
+		var rg: Dictionary = regions_a[i]
+		var p: String = "regions[%d]" % i
+		var id: String = str(rg.get("id", ""))
+		_str(rg, "label", p, id, errs)
+		_int(rg, "hp_pct", p, id, errs, 100, 400)
+		_int(rg, "damage_pct", p, id, errs, 100, 400)
+		var eid: String = _str(rg, "environment_id", p, id, errs)
+		_ref(eid, envs, p + ".environment_id", id, errs)
+		var eids = rg.get("encounter_ids", null)
+		if typeof(eids) != TYPE_ARRAY or eids.size() == 0:
+			errs.append(_e("DATA_COUNT", p + ".encounter_ids", id, "encounter_ids 필요"))
+			continue
+		for j in range(eids.size()):
+			var ref_id: String = str(eids[j])
+			_ref(ref_id, encs, "%s.encounter_ids[%d]" % [p, j], id, errs)
+			if encs.has(ref_id) and typeof(encs[ref_id]) == TYPE_DICTIONARY and encs[ref_id].get("region_id", "") != id:
+				errs.append(_e("DATA_MISSING_REF", "%s.encounter_ids[%d]" % [p, j], id, "전투 %s 의 region_id 가 이 지역이 아님(양방향 불일치)" % ref_id))
+	for i in range(enc_a.size()):
+		if typeof(enc_a[i]) != TYPE_DICTIONARY:
+			continue
+		var ec: Dictionary = enc_a[i]
+		var p: String = "encounters[%d]" % i
+		var id: String = str(ec.get("id", ""))
+		var en_no: int = _int(ec, "e", p, id, errs, 1, 12)
+		if en_no != i + 1:
+			errs.append(_e("DATA_RANGE", p + ".e", id, "e 는 1..12 연속(배열 순서)이어야 함"))
+		var rid: String = _str(ec, "region_id", p, id, errs)
+		_ref(rid, regions, p + ".region_id", id, errs)
+		if regions.has(rid) and typeof(regions[rid]) == TYPE_DICTIONARY:
+			var listed = regions[rid].get("encounter_ids", [])
+			if typeof(listed) == TYPE_ARRAY and not (id in listed):
+				errs.append(_e("DATA_MISSING_REF", p + ".region_id", id, "지역 %s 의 encounter_ids 에 이 전투가 없음(양방향 불일치)" % rid))
+		_bool(ec, "boss", p, id, errs)
+		var es = ec.get("enemies", null)
+		if typeof(es) != TYPE_ARRAY or es.size() == 0 or es.size() > 6:
+			errs.append(_e("DATA_COUNT", p + ".enemies", id, "적 1..6 필요"))
+			continue
+		var used: Dictionary = {}
+		for j in range(es.size()):
+			if typeof(es[j]) != TYPE_DICTIONARY:
+				errs.append(_e("DATA_RANGE", "%s.enemies[%d]" % [p, j], id, "객체 아님"))
+				continue
+			var ep: String = "%s.enemies[%d]" % [p, j]
+			var enid: String = _str(es[j], "enemy_id", ep, id, errs)
+			var slid: String = _str(es[j], "slot_id", ep, id, errs)
+			_ref(enid, enemies, ep + ".enemy_id", id, errs)
+			_ref(slid, slots, ep + ".slot_id", id, errs)
+			_int(es[j], "hp_override", ep, id, errs, 1, 100000)
+			if slid != "":
+				if used.has(slid):
+					errs.append(_e("DATA_DUP_ID", ep + ".slot_id", id, "같은 전투 안 적 슬롯 중복: %s" % slid))
+				used[slid] = true
+
+	# modes
+	var all_ids: Array = []
+	for r in enc_a:
+		if typeof(r) == TYPE_DICTIONARY:
+			all_ids.append(str(r.get("id", "")))
+	for i in range(modes_a.size()):
+		if typeof(modes_a[i]) != TYPE_DICTIONARY:
+			continue
+		var md: Dictionary = modes_a[i]
+		var p: String = "modes[%d]" % i
+		var id: String = str(md.get("id", ""))
+		var cap: int = _int(md, "party_cap", p, id, errs, 1, _geti(consts, "max_party", 6))
+		var mids = md.get("encounter_ids", null)
+		if typeof(mids) != TYPE_ARRAY:
+			errs.append(_e("DATA_RANGE", p + ".encounter_ids", id, "배열 필요"))
+			continue
+		for j in range(mids.size()):
+			_ref(str(mids[j]), encs, "%s.encounter_ids[%d]" % [p, j], id, errs)
+		if id == "demo" and (mids.size() != 4 or mids != all_ids.slice(0, 4)):
+			errs.append(_e("DATA_COUNT", p + ".encounter_ids", id, "demo 는 정확히 첫 4전투(e1..4)"))
+		if id == "full" and mids != all_ids:
+			errs.append(_e("DATA_COUNT", p + ".encounter_ids", id, "full 은 e1..12 전체(순서대로)"))
+		if cap == 0:
+			pass
+	for need in ["demo", "full"]:
+		if not modes.has(need):
+			errs.append(_e("DATA_MISSING_REF", "modes", need, "필수 모드 없음"))
+
+	# meta
+	var meta: Dictionary = _obj(d, "meta", "", "", errs)
+	_str(meta, "currency_id", "meta", "", errs)
+	_int(meta, "loss_base", "meta", "", errs, 0, 1000)
+	_int(meta, "win_base", "meta", "", errs, 0, 1000)
+	_int(meta, "per_clear", "meta", "", errs, 0, 1000)
+	var ups = meta.get("upgrades", null)
+	if typeof(ups) != TYPE_ARRAY or ups.size() != 6:
+		errs.append(_e("DATA_COUNT", "meta.upgrades", "", "영구 강화 6종 필요"))
+	if typeof(ups) == TYPE_ARRAY:
+		var seen_up: Dictionary = {}
+		for i in range(ups.size()):
+			if typeof(ups[i]) != TYPE_DICTIONARY:
+				errs.append(_e("DATA_RANGE", "meta.upgrades[%d]" % i, "", "객체 아님"))
+				continue
+			var p: String = "meta.upgrades[%d]" % i
+			var id: String = _str(ups[i], "id", p, "", errs, true)
+			if seen_up.has(id):
+				errs.append(_e("DATA_DUP_ID", p + ".id", id, "영구 강화 ID 중복"))
+			seen_up[id] = true
+			var mr: int = _int(ups[i], "max_rank", p, id, errs, 1, 10)
+			var costs = ups[i].get("costs", null)
+			if typeof(costs) != TYPE_ARRAY or costs.size() != mr:
+				errs.append(_e("DATA_COUNT", p + ".costs", id, "costs 개수는 max_rank 와 같아야 함"))
+			else:
+				for j in range(costs.size()):
+					if typeof(costs[j]) != TYPE_INT or costs[j] <= 0:
+						errs.append(_e("DATA_RANGE", "%s.costs[%d]" % [p, j], id, "가격은 양의 정수"))
+			_int(ups[i], "hp_pct_per_rank", p, id, errs, 0, 100)
+			_int(ups[i], "atk_pct_per_rank", p, id, errs, 0, 100)
+			_int(ups[i], "start_candidate_add", p, id, errs, 0, 3)
+			_int(ups[i], "recruit_candidate_add", p, id, errs, 0, 3)
+			_int(ups[i], "loot_reroll_per_run", p, id, errs, 0, 3)
+			_bool(ups[i], "starter_choice", p, id, errs)
+		for need2 in ["meta_hp", "meta_atk"]:
+			if not seen_up.has(need2):
+				errs.append(_e("DATA_MISSING_REF", "meta.upgrades", need2, "필수 영구 강화 없음"))
+
+	# rng
+	var rng: Dictionary = _obj(d, "rng", "", "", errs)
+	_enum(rng, "algorithm", ["xorshift32"], "rng", "", errs)
+	for k in ["start_salt", "recruit_salt", "loot_salt", "environment_salt"]:
+		_int(rng, k, "rng", "", errs, 0, BIG)
+
+	# qa_fixtures 스키마
+	for i in range(fx_a.size()):
+		if typeof(fx_a[i]) != TYPE_DICTIONARY:
+			continue
+		var p: String = "qa_fixtures[%d]" % i
+		var id: String = str(fx_a[i].get("id", ""))
+		_obj(fx_a[i], "inputs", p, id, errs)
+		_obj(fx_a[i], "expected", p, id, errs)
+
+	return {"ok": errs.is_empty(), "errors": errs}

@@ -1,0 +1,1814 @@
+{
+  "schema_version": 2,
+  "rules_revision": "phase2_proposal_09",
+  "constants": {
+    "tick_ms": 50,
+    "max_ticks": 1200,
+    "max_party": 6,
+    "reaction_cd": 80,
+    "max_depth": 3,
+    "shield_duration": 60,
+    "min_basic_ticks": 12,
+    "max_basic_ticks": 90,
+    "min_skill_ticks": 50,
+    "max_skill_ticks": 200,
+    "min_atk_pct": 50,
+    "max_atk_pct": 350,
+    "min_incoming_pct": 40,
+    "max_incoming_pct": 160,
+    "max_hp_pct": 400,
+    "collision_atk_cap": 30,
+    "collision_period_cap": 6,
+    "personality_edge_atk": 8,
+    "personality_edge_period": 2,
+    "default_candidates": 3
+  },
+  "slots": [
+    {
+      "id": "F1",
+      "index": 0,
+      "col": 0,
+      "row": 0
+    },
+    {
+      "id": "F2",
+      "index": 1,
+      "col": 0,
+      "row": 1
+    },
+    {
+      "id": "F3",
+      "index": 2,
+      "col": 0,
+      "row": 2
+    },
+    {
+      "id": "B1",
+      "index": 3,
+      "col": 1,
+      "row": 0
+    },
+    {
+      "id": "B2",
+      "index": 4,
+      "col": 1,
+      "row": 1
+    },
+    {
+      "id": "B3",
+      "index": 5,
+      "col": 1,
+      "row": 2
+    }
+  ],
+  "classes": [
+    {
+      "id": "W",
+      "label": "전사",
+      "hp": 100,
+      "atk": 10,
+      "basic_ticks": 30,
+      "basic_target": "FRONT",
+      "row_mods": [
+        {
+          "row": "F",
+          "out_pct": 100,
+          "incoming_pct_add": 0,
+          "period_add": 0,
+          "shield_removes_negative": false
+        },
+        {
+          "row": "B",
+          "out_pct": 80,
+          "incoming_pct_add": 0,
+          "period_add": 0,
+          "shield_removes_negative": true
+        }
+      ]
+    },
+    {
+      "id": "M",
+      "label": "마법사",
+      "hp": 82,
+      "atk": 8,
+      "basic_ticks": 28,
+      "basic_target": "FRONT",
+      "row_mods": [
+        {
+          "row": "F",
+          "out_pct": 100,
+          "incoming_pct_add": 25,
+          "period_add": 0,
+          "shield_removes_negative": true
+        },
+        {
+          "row": "B",
+          "out_pct": 100,
+          "incoming_pct_add": 0,
+          "period_add": 0,
+          "shield_removes_negative": false
+        }
+      ]
+    },
+    {
+      "id": "R",
+      "label": "정찰자",
+      "hp": 90,
+      "atk": 7,
+      "basic_ticks": 24,
+      "basic_target": "FRONT",
+      "row_mods": [
+        {
+          "row": "F",
+          "out_pct": 108,
+          "incoming_pct_add": 10,
+          "period_add": 0,
+          "shield_removes_negative": true
+        },
+        {
+          "row": "B",
+          "out_pct": 100,
+          "incoming_pct_add": 0,
+          "period_add": -2,
+          "shield_removes_negative": false
+        }
+      ]
+    },
+    {
+      "id": "H",
+      "label": "힐러",
+      "hp": 92,
+      "atk": 7,
+      "basic_ticks": 28,
+      "basic_target": "FRONT",
+      "row_mods": [
+        {
+          "row": "F",
+          "out_pct": 100,
+          "incoming_pct_add": 20,
+          "period_add": 0,
+          "shield_removes_negative": true
+        },
+        {
+          "row": "B",
+          "out_pct": 100,
+          "incoming_pct_add": 0,
+          "period_add": 0,
+          "shield_removes_negative": false
+        }
+      ]
+    }
+  ],
+  "races": [
+    {
+      "id": "human",
+      "label": "인간",
+      "hp_pct_add": 5,
+      "atk_pct_add": 0,
+      "basic_ticks_add": 0
+    },
+    {
+      "id": "dwarf",
+      "label": "드워프",
+      "hp_pct_add": 12,
+      "atk_pct_add": 0,
+      "basic_ticks_add": 0
+    },
+    {
+      "id": "goblin",
+      "label": "고블린",
+      "hp_pct_add": 0,
+      "atk_pct_add": 0,
+      "basic_ticks_add": -2
+    },
+    {
+      "id": "elf",
+      "label": "엘프",
+      "hp_pct_add": 0,
+      "atk_pct_add": 6,
+      "basic_ticks_add": 0
+    }
+  ],
+  "race_conflicts": [
+    {
+      "a": "goblin",
+      "b": "elf",
+      "atk_penalty": 10
+    }
+  ],
+  "badges": [
+    {
+      "id": "race_human_2",
+      "axis": "race",
+      "member_id": "human",
+      "min_count": 2,
+      "max_stacks": 1,
+      "hp_pct_add": 6,
+      "atk_pct_add": 6,
+      "damage_reduction_pct": 0,
+      "skill_atk_pct_add": 0,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": 0,
+      "heal_pct_add": 0
+    },
+    {
+      "id": "race_dwarf_2",
+      "axis": "race",
+      "member_id": "dwarf",
+      "min_count": 2,
+      "max_stacks": 1,
+      "hp_pct_add": 0,
+      "atk_pct_add": 0,
+      "damage_reduction_pct": 8,
+      "skill_atk_pct_add": 0,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": 0,
+      "heal_pct_add": 0
+    },
+    {
+      "id": "race_goblin_2",
+      "axis": "race",
+      "member_id": "goblin",
+      "min_count": 2,
+      "max_stacks": 1,
+      "hp_pct_add": 0,
+      "atk_pct_add": 0,
+      "damage_reduction_pct": 0,
+      "skill_atk_pct_add": 0,
+      "basic_ticks_add": -2,
+      "skill_ticks_add": 0,
+      "heal_pct_add": 0
+    },
+    {
+      "id": "race_elf_2",
+      "axis": "race",
+      "member_id": "elf",
+      "min_count": 2,
+      "max_stacks": 1,
+      "hp_pct_add": 0,
+      "atk_pct_add": 0,
+      "damage_reduction_pct": 0,
+      "skill_atk_pct_add": 0,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": -10,
+      "heal_pct_add": 0
+    },
+    {
+      "id": "class_W_2",
+      "axis": "class",
+      "member_id": "W",
+      "min_count": 2,
+      "max_stacks": 1,
+      "hp_pct_add": 8,
+      "atk_pct_add": 0,
+      "damage_reduction_pct": 0,
+      "skill_atk_pct_add": 0,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": 0,
+      "heal_pct_add": 0
+    },
+    {
+      "id": "class_M_2",
+      "axis": "class",
+      "member_id": "M",
+      "min_count": 2,
+      "max_stacks": 1,
+      "hp_pct_add": 0,
+      "atk_pct_add": 0,
+      "damage_reduction_pct": 0,
+      "skill_atk_pct_add": 8,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": 0,
+      "heal_pct_add": 0
+    },
+    {
+      "id": "class_R_2",
+      "axis": "class",
+      "member_id": "R",
+      "min_count": 2,
+      "max_stacks": 1,
+      "hp_pct_add": 0,
+      "atk_pct_add": 0,
+      "damage_reduction_pct": 0,
+      "skill_atk_pct_add": 0,
+      "basic_ticks_add": -2,
+      "skill_ticks_add": 0,
+      "heal_pct_add": 0
+    },
+    {
+      "id": "class_H_2",
+      "axis": "class",
+      "member_id": "H",
+      "min_count": 2,
+      "max_stacks": 1,
+      "hp_pct_add": 0,
+      "atk_pct_add": 0,
+      "damage_reduction_pct": 0,
+      "skill_atk_pct_add": 0,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": 0,
+      "heal_pct_add": 10
+    }
+  ],
+  "personalities": [
+    {
+      "id": "sociopath",
+      "label": "소시오패스",
+      "icon": "🕶",
+      "short_desc": "내가 혼자 끝내지.",
+      "pair_id": "pair_01",
+      "input_tag": "N",
+      "output_tag": "T",
+      "effect": {
+        "type": "fixed_damage",
+        "amount": 16,
+        "target": "enemy",
+        "duration_ticks": 0
+      },
+      "passive_id": "sociopath"
+    },
+    {
+      "id": "empath",
+      "label": "인싸",
+      "icon": "🤝",
+      "short_desc": "옆 사람부터 지킬게.",
+      "pair_id": "pair_01",
+      "input_tag": "P",
+      "output_tag": "C",
+      "effect": {
+        "type": "grant_shield",
+        "amount": 12,
+        "target": "origin",
+        "duration_ticks": 60
+      },
+      "passive_id": "none"
+    },
+    {
+      "id": "coward",
+      "label": "겁쟁이",
+      "icon": "🐇",
+      "short_desc": "일단 뒤로 숨을래.",
+      "pair_id": "pair_02",
+      "input_tag": "W",
+      "output_tag": "P",
+      "effect": {
+        "type": "grant_shield",
+        "amount": 16,
+        "target": "self",
+        "duration_ticks": 60
+      },
+      "passive_id": "none"
+    },
+    {
+      "id": "fearless",
+      "label": "겁 없는 자",
+      "icon": "🦁",
+      "short_desc": "빈틈은 내가 파고들지.",
+      "pair_id": "pair_02",
+      "input_tag": "T",
+      "output_tag": "N",
+      "effect": {
+        "type": "fixed_damage",
+        "amount": 14,
+        "target": "enemy",
+        "duration_ticks": 0
+      },
+      "passive_id": "none"
+    },
+    {
+      "id": "greedy",
+      "label": "욕심쟁이",
+      "icon": "💰",
+      "short_desc": "좋은 건 전부 내 거야.",
+      "pair_id": "pair_03",
+      "input_tag": "C",
+      "output_tag": "T",
+      "effect": {
+        "type": "fixed_damage",
+        "amount": 12,
+        "target": "enemy",
+        "duration_ticks": 0
+      },
+      "passive_id": "greedy"
+    },
+    {
+      "id": "giver",
+      "label": "나눔쟁이",
+      "icon": "🎁",
+      "short_desc": "내 힘도 나눠 줄게.",
+      "pair_id": "pair_03",
+      "input_tag": "C",
+      "output_tag": "P",
+      "effect": {
+        "type": "grant_shield",
+        "amount": 14,
+        "target": "origin",
+        "duration_ticks": 60
+      },
+      "passive_id": "none"
+    },
+    {
+      "id": "impulsive",
+      "label": "다혈질",
+      "icon": "⚡",
+      "short_desc": "생각은 나중에!",
+      "pair_id": "pair_04",
+      "input_tag": "N",
+      "output_tag": "C",
+      "effect": {
+        "type": "fixed_damage",
+        "amount": 13,
+        "target": "enemy",
+        "duration_ticks": 0
+      },
+      "passive_id": "none"
+    },
+    {
+      "id": "cautious",
+      "label": "침착함",
+      "icon": "🧠",
+      "short_desc": "먼저 막고 빈틈을 만들자.",
+      "pair_id": "pair_04",
+      "input_tag": "W",
+      "output_tag": "C",
+      "effect": {
+        "type": "grant_shield",
+        "amount": 10,
+        "target": "self",
+        "duration_ticks": 60
+      },
+      "passive_id": "none"
+    },
+    {
+      "id": "optimist",
+      "label": "긍정왕",
+      "icon": "☀",
+      "short_desc": "이 정도면 이길 수 있어!",
+      "pair_id": "pair_05",
+      "input_tag": "T",
+      "output_tag": "W",
+      "effect": {
+        "type": "attack_buff",
+        "amount": 12,
+        "target": "origin",
+        "duration_ticks": 60
+      },
+      "passive_id": "none"
+    },
+    {
+      "id": "pessimist",
+      "label": "걱정꾼",
+      "icon": "☁",
+      "short_desc": "만약을 대비해야 해.",
+      "pair_id": "pair_05",
+      "input_tag": "P",
+      "output_tag": "W",
+      "effect": {
+        "type": "grant_shield",
+        "amount": 12,
+        "target": "self",
+        "duration_ticks": 60
+      },
+      "passive_id": "none"
+    }
+  ],
+  "personality_pairs": [
+    {
+      "id": "pair_01",
+      "a": "sociopath",
+      "b": "empath"
+    },
+    {
+      "id": "pair_02",
+      "a": "coward",
+      "b": "fearless"
+    },
+    {
+      "id": "pair_03",
+      "a": "greedy",
+      "b": "giver"
+    },
+    {
+      "id": "pair_04",
+      "a": "impulsive",
+      "b": "cautious"
+    },
+    {
+      "id": "pair_05",
+      "a": "optimist",
+      "b": "pessimist"
+    }
+  ],
+  "personality_balance": {
+    "isolated_atk": 20,
+    "isolated_period": -4,
+    "crowd_factor": 70,
+    "frenzy_hp_pct": 25,
+    "frenzy_atk": 60,
+    "frenzy_reduction": 30,
+    "greedy_atk_per_grade": 4
+  },
+  "tags": [
+    {
+      "id": "N",
+      "label": "노출"
+    },
+    {
+      "id": "C",
+      "label": "공명"
+    },
+    {
+      "id": "T",
+      "label": "추격"
+    },
+    {
+      "id": "P",
+      "label": "보호"
+    },
+    {
+      "id": "W",
+      "label": "경고"
+    }
+  ],
+  "weapons": [
+    {
+      "id": "sword",
+      "label": "검",
+      "hp_pct_add": 0,
+      "atk_pct_add": 10,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": 0,
+      "damage_reduction_pct": 0,
+      "option_id": "sword"
+    },
+    {
+      "id": "bow",
+      "label": "활",
+      "hp_pct_add": 0,
+      "atk_pct_add": 5,
+      "basic_ticks_add": -2,
+      "skill_ticks_add": 0,
+      "damage_reduction_pct": 0,
+      "option_id": "bow"
+    },
+    {
+      "id": "staff",
+      "label": "지팡이",
+      "hp_pct_add": 0,
+      "atk_pct_add": 8,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": -8,
+      "damage_reduction_pct": 0,
+      "option_id": "staff"
+    },
+    {
+      "id": "shield",
+      "label": "방패",
+      "hp_pct_add": 20,
+      "atk_pct_add": 0,
+      "basic_ticks_add": 0,
+      "skill_ticks_add": 0,
+      "damage_reduction_pct": 15,
+      "option_id": "shield"
+    }
+  ],
+  "skills": [
+    {
+      "id": "W-S",
+      "class_id": "W",
+      "weapon_id": "sword",
+      "label": "힘으로 베기",
+      "damage_coeff": 200,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 100,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 6,
+      "shield_ticks": 60,
+      "output_tag": "T"
+    },
+    {
+      "id": "W-B",
+      "class_id": "W",
+      "weapon_id": "bow",
+      "label": "활대 강타",
+      "damage_coeff": 260,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 100,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 0,
+      "shield_ticks": 0,
+      "output_tag": "N"
+    },
+    {
+      "id": "W-T",
+      "class_id": "W",
+      "weapon_id": "staff",
+      "label": "깨부수기",
+      "damage_coeff": 180,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 90,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 12,
+      "shield_ticks": 60,
+      "output_tag": "P"
+    },
+    {
+      "id": "W-D",
+      "class_id": "W",
+      "weapon_id": "shield",
+      "label": "방패 돌진",
+      "damage_coeff": 180,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 90,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 18,
+      "shield_ticks": 60,
+      "output_tag": "P"
+    },
+    {
+      "id": "M-S",
+      "class_id": "M",
+      "weapon_id": "sword",
+      "label": "마력 칼날",
+      "damage_coeff": 250,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 120,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 6,
+      "shield_ticks": 60,
+      "output_tag": "C"
+    },
+    {
+      "id": "M-B",
+      "class_id": "M",
+      "weapon_id": "bow",
+      "label": "마력 저격",
+      "damage_coeff": 300,
+      "hit_count": 1,
+      "target": "BACK",
+      "cd_ticks": 120,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 0,
+      "shield_ticks": 0,
+      "output_tag": "N"
+    },
+    {
+      "id": "M-T",
+      "class_id": "M",
+      "weapon_id": "staff",
+      "label": "공명 탄환",
+      "damage_coeff": 225,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 100,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 0,
+      "shield_ticks": 0,
+      "output_tag": "C"
+    },
+    {
+      "id": "M-D",
+      "class_id": "M",
+      "weapon_id": "shield",
+      "label": "마력 방벽",
+      "damage_coeff": 190,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 100,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 14,
+      "shield_ticks": 60,
+      "output_tag": "P"
+    },
+    {
+      "id": "R-S",
+      "class_id": "R",
+      "weapon_id": "sword",
+      "label": "연격",
+      "damage_coeff": 120,
+      "hit_count": 2,
+      "target": "FRONT",
+      "cd_ticks": 80,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 0,
+      "shield_ticks": 0,
+      "output_tag": "T"
+    },
+    {
+      "id": "R-B",
+      "class_id": "R",
+      "weapon_id": "bow",
+      "label": "정밀 사격",
+      "damage_coeff": 300,
+      "hit_count": 1,
+      "target": "BACK",
+      "cd_ticks": 110,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 0,
+      "shield_ticks": 0,
+      "output_tag": "N"
+    },
+    {
+      "id": "R-T",
+      "class_id": "R",
+      "weapon_id": "staff",
+      "label": "표식 광선",
+      "damage_coeff": 200,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 80,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 6,
+      "shield_ticks": 60,
+      "output_tag": "T"
+    },
+    {
+      "id": "R-D",
+      "class_id": "R",
+      "weapon_id": "shield",
+      "label": "재빠른 방어",
+      "damage_coeff": 170,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 80,
+      "heal_coeff": 0,
+      "heal_target": "NONE",
+      "shield_amount": 10,
+      "shield_ticks": 60,
+      "output_tag": "P"
+    },
+    {
+      "id": "H-S",
+      "class_id": "H",
+      "weapon_id": "sword",
+      "label": "치유의 칼끝",
+      "damage_coeff": 150,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 100,
+      "heal_coeff": 130,
+      "heal_target": "LOW_HP_RATIO",
+      "shield_amount": 0,
+      "shield_ticks": 0,
+      "output_tag": "C"
+    },
+    {
+      "id": "H-B",
+      "class_id": "H",
+      "weapon_id": "bow",
+      "label": "엄호 사격",
+      "damage_coeff": 130,
+      "hit_count": 1,
+      "target": "BACK",
+      "cd_ticks": 100,
+      "heal_coeff": 160,
+      "heal_target": "LOW_HP_RATIO",
+      "shield_amount": 0,
+      "shield_ticks": 0,
+      "output_tag": "W"
+    },
+    {
+      "id": "H-T",
+      "class_id": "H",
+      "weapon_id": "staff",
+      "label": "온기 지팡이",
+      "damage_coeff": 100,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 100,
+      "heal_coeff": 240,
+      "heal_target": "LOW_HP_RATIO",
+      "shield_amount": 0,
+      "shield_ticks": 0,
+      "output_tag": "P"
+    },
+    {
+      "id": "H-D",
+      "class_id": "H",
+      "weapon_id": "shield",
+      "label": "수호 치유",
+      "damage_coeff": 120,
+      "hit_count": 1,
+      "target": "FRONT",
+      "cd_ticks": 100,
+      "heal_coeff": 150,
+      "heal_target": "LOW_HP_RATIO",
+      "shield_amount": 10,
+      "shield_ticks": 60,
+      "output_tag": "P"
+    }
+  ],
+  "option_defs": [
+    {
+      "id": "sword",
+      "stat": "atk_pct_add",
+      "per_point": 3,
+      "max_points": 3
+    },
+    {
+      "id": "bow",
+      "stat": "basic_ticks_add",
+      "per_point": -1,
+      "max_points": 3
+    },
+    {
+      "id": "staff",
+      "stat": "skill_atk_pct_add",
+      "per_point": 5,
+      "max_points": 3
+    },
+    {
+      "id": "shield",
+      "stat": "hp_pct_add",
+      "per_point": 4,
+      "max_points": 3
+    }
+  ],
+  "equipment_progression": {
+    "grade_thresholds": [
+      0,
+      1,
+      3,
+      6,
+      10,
+      15
+    ],
+    "grade_hp_pct": 8,
+    "grade_atk_pct": 8,
+    "xp_cap": 15,
+    "absorb_base_xp": 1,
+    "drop_option_points": 1,
+    "drop_bands": [
+      {
+        "from": 1,
+        "to": 3,
+        "grade": 0
+      },
+      {
+        "from": 4,
+        "to": 7,
+        "grade": 1
+      },
+      {
+        "from": 8,
+        "to": 11,
+        "grade": 2
+      }
+    ]
+  },
+  "training": {
+    "max_k": 11,
+    "hp_pct_per_k": 12,
+    "atk_pct_per_k": 10,
+    "per_win_points": 1
+  },
+  "party_scaling": [
+    {
+      "n": 1,
+      "enemy_hp_pct": 100,
+      "enemy_damage_pct": 100
+    },
+    {
+      "n": 2,
+      "enemy_hp_pct": 145,
+      "enemy_damage_pct": 125
+    },
+    {
+      "n": 3,
+      "enemy_hp_pct": 190,
+      "enemy_damage_pct": 150
+    },
+    {
+      "n": 4,
+      "enemy_hp_pct": 235,
+      "enemy_damage_pct": 175
+    },
+    {
+      "n": 5,
+      "enemy_hp_pct": 275,
+      "enemy_damage_pct": 195
+    },
+    {
+      "n": 6,
+      "enemy_hp_pct": 315,
+      "enemy_damage_pct": 215
+    }
+  ],
+  "enemies": [
+    {
+      "id": "frost_wolf",
+      "label": "서리 늑대",
+      "hp": 205,
+      "basic_damage": 4,
+      "basic_ticks": 55,
+      "basic_target": "FRONT",
+      "special": {
+        "start_tick": 160,
+        "period_ticks": 200,
+        "warn_ticks": 20,
+        "damage": 7,
+        "target": "FRONT",
+        "phase2_start_tick": 0,
+        "phase2_damage": 0,
+        "phase2_target": "NONE"
+      }
+    },
+    {
+      "id": "frost_hunter",
+      "label": "서리 사냥꾼",
+      "hp": 100,
+      "basic_damage": 3,
+      "basic_ticks": 60,
+      "basic_target": "BACK",
+      "special": {
+        "start_tick": 140,
+        "period_ticks": 240,
+        "warn_ticks": 20,
+        "damage": 6,
+        "target": "BACK",
+        "phase2_start_tick": 0,
+        "phase2_damage": 0,
+        "phase2_target": "NONE"
+      }
+    },
+    {
+      "id": "pass_guard",
+      "label": "고개 파수꾼",
+      "hp": 245,
+      "basic_damage": 5,
+      "basic_ticks": 70,
+      "basic_target": "FRONT",
+      "special": {
+        "start_tick": 180,
+        "period_ticks": 220,
+        "warn_ticks": 20,
+        "damage": 10,
+        "target": "FRONT_ALL",
+        "phase2_start_tick": 0,
+        "phase2_damage": 0,
+        "phase2_target": "NONE"
+      }
+    },
+    {
+      "id": "ice_king",
+      "label": "얼음 심장 파수왕",
+      "hp": 980,
+      "basic_damage": 7,
+      "basic_ticks": 50,
+      "basic_target": "FRONT",
+      "special": {
+        "start_tick": 160,
+        "period_ticks": 160,
+        "warn_ticks": 20,
+        "damage": 12,
+        "target": "FRONT",
+        "phase2_start_tick": 400,
+        "phase2_damage": 18,
+        "phase2_target": "FRONT_ALL"
+      }
+    }
+  ],
+  "environments": [
+    {
+      "id": "none",
+      "damage": 0,
+      "hit_ticks": [],
+      "warn_ticks": 0,
+      "target": "NONE"
+    },
+    {
+      "id": "frost_column",
+      "damage": 6,
+      "hit_ticks": [
+        120,
+        360,
+        600,
+        840,
+        1080
+      ],
+      "warn_ticks": 20,
+      "target": "RANDOM_COLUMN"
+    }
+  ],
+  "regions": [
+    {
+      "id": "frost_pass",
+      "label": "서리 고개",
+      "hp_pct": 100,
+      "damage_pct": 100,
+      "environment_id": "frost_column",
+      "encounter_ids": [
+        "frost_01",
+        "frost_02",
+        "frost_03",
+        "frost_04"
+      ]
+    },
+    {
+      "id": "ash_mine",
+      "label": "잿빛 갱도",
+      "hp_pct": 130,
+      "damage_pct": 115,
+      "environment_id": "none",
+      "encounter_ids": [
+        "ash_01",
+        "ash_02",
+        "ash_03",
+        "ash_04"
+      ]
+    },
+    {
+      "id": "glass_ruins",
+      "label": "유리 폐허",
+      "hp_pct": 160,
+      "damage_pct": 130,
+      "environment_id": "frost_column",
+      "encounter_ids": [
+        "glass_01",
+        "glass_02",
+        "glass_03",
+        "glass_04"
+      ]
+    }
+  ],
+  "encounters": [
+    {
+      "id": "frost_01",
+      "e": 1,
+      "region_id": "frost_pass",
+      "enemies": [
+        {
+          "enemy_id": "frost_wolf",
+          "slot_id": "F2",
+          "hp_override": 205
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "frost_02",
+      "e": 2,
+      "region_id": "frost_pass",
+      "enemies": [
+        {
+          "enemy_id": "frost_wolf",
+          "slot_id": "F2",
+          "hp_override": 165
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B2",
+          "hp_override": 100
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "frost_03",
+      "e": 3,
+      "region_id": "frost_pass",
+      "enemies": [
+        {
+          "enemy_id": "pass_guard",
+          "slot_id": "F2",
+          "hp_override": 245
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B2",
+          "hp_override": 120
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "frost_04",
+      "e": 4,
+      "region_id": "frost_pass",
+      "enemies": [
+        {
+          "enemy_id": "ice_king",
+          "slot_id": "F2",
+          "hp_override": 980
+        }
+      ],
+      "boss": true
+    },
+    {
+      "id": "ash_01",
+      "e": 5,
+      "region_id": "ash_mine",
+      "enemies": [
+        {
+          "enemy_id": "frost_wolf",
+          "slot_id": "F1",
+          "hp_override": 165
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B2",
+          "hp_override": 120
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "ash_02",
+      "e": 6,
+      "region_id": "ash_mine",
+      "enemies": [
+        {
+          "enemy_id": "pass_guard",
+          "slot_id": "F2",
+          "hp_override": 245
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B1",
+          "hp_override": 100
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "ash_03",
+      "e": 7,
+      "region_id": "ash_mine",
+      "enemies": [
+        {
+          "enemy_id": "frost_wolf",
+          "slot_id": "F1",
+          "hp_override": 165
+        },
+        {
+          "enemy_id": "pass_guard",
+          "slot_id": "F3",
+          "hp_override": 245
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B2",
+          "hp_override": 120
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "ash_04",
+      "e": 8,
+      "region_id": "ash_mine",
+      "enemies": [
+        {
+          "enemy_id": "ice_king",
+          "slot_id": "F2",
+          "hp_override": 980
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B2",
+          "hp_override": 100
+        }
+      ],
+      "boss": true
+    },
+    {
+      "id": "glass_01",
+      "e": 9,
+      "region_id": "glass_ruins",
+      "enemies": [
+        {
+          "enemy_id": "frost_wolf",
+          "slot_id": "F1",
+          "hp_override": 165
+        },
+        {
+          "enemy_id": "frost_wolf",
+          "slot_id": "F3",
+          "hp_override": 165
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B2",
+          "hp_override": 120
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "glass_02",
+      "e": 10,
+      "region_id": "glass_ruins",
+      "enemies": [
+        {
+          "enemy_id": "pass_guard",
+          "slot_id": "F2",
+          "hp_override": 245
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B1",
+          "hp_override": 120
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B3",
+          "hp_override": 120
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "glass_03",
+      "e": 11,
+      "region_id": "glass_ruins",
+      "enemies": [
+        {
+          "enemy_id": "pass_guard",
+          "slot_id": "F1",
+          "hp_override": 245
+        },
+        {
+          "enemy_id": "pass_guard",
+          "slot_id": "F3",
+          "hp_override": 245
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B2",
+          "hp_override": 120
+        }
+      ],
+      "boss": false
+    },
+    {
+      "id": "glass_04",
+      "e": 12,
+      "region_id": "glass_ruins",
+      "enemies": [
+        {
+          "enemy_id": "ice_king",
+          "slot_id": "F2",
+          "hp_override": 980
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B1",
+          "hp_override": 120
+        },
+        {
+          "enemy_id": "frost_hunter",
+          "slot_id": "B3",
+          "hp_override": 120
+        }
+      ],
+      "boss": true
+    }
+  ],
+  "modes": [
+    {
+      "id": "demo",
+      "encounter_ids": [
+        "frost_01",
+        "frost_02",
+        "frost_03",
+        "frost_04"
+      ],
+      "party_cap": 4
+    },
+    {
+      "id": "full",
+      "encounter_ids": [
+        "frost_01",
+        "frost_02",
+        "frost_03",
+        "frost_04",
+        "ash_01",
+        "ash_02",
+        "ash_03",
+        "ash_04",
+        "glass_01",
+        "glass_02",
+        "glass_03",
+        "glass_04"
+      ],
+      "party_cap": 6
+    }
+  ],
+  "meta": {
+    "currency_id": "shard",
+    "loss_base": 3,
+    "win_base": 6,
+    "per_clear": 3,
+    "upgrades": [
+      {
+        "id": "meta_hp",
+        "max_rank": 5,
+        "costs": [
+          8,
+          14,
+          22,
+          32,
+          44
+        ],
+        "hp_pct_per_rank": 5,
+        "atk_pct_per_rank": 0,
+        "start_candidate_add": 0,
+        "recruit_candidate_add": 0,
+        "loot_reroll_per_run": 0,
+        "starter_choice": false
+      },
+      {
+        "id": "meta_atk",
+        "max_rank": 5,
+        "costs": [
+          8,
+          14,
+          22,
+          32,
+          44
+        ],
+        "hp_pct_per_rank": 0,
+        "atk_pct_per_rank": 8,
+        "start_candidate_add": 0,
+        "recruit_candidate_add": 0,
+        "loot_reroll_per_run": 0,
+        "starter_choice": false
+      },
+      {
+        "id": "unlock_start4",
+        "max_rank": 1,
+        "costs": [
+          10
+        ],
+        "hp_pct_per_rank": 0,
+        "atk_pct_per_rank": 0,
+        "start_candidate_add": 1,
+        "recruit_candidate_add": 0,
+        "loot_reroll_per_run": 0,
+        "starter_choice": false
+      },
+      {
+        "id": "unlock_recruit4",
+        "max_rank": 1,
+        "costs": [
+          12
+        ],
+        "hp_pct_per_rank": 0,
+        "atk_pct_per_rank": 0,
+        "start_candidate_add": 0,
+        "recruit_candidate_add": 1,
+        "loot_reroll_per_run": 0,
+        "starter_choice": false
+      },
+      {
+        "id": "unlock_loot_reroll",
+        "max_rank": 1,
+        "costs": [
+          16
+        ],
+        "hp_pct_per_rank": 0,
+        "atk_pct_per_rank": 0,
+        "start_candidate_add": 0,
+        "recruit_candidate_add": 0,
+        "loot_reroll_per_run": 1,
+        "starter_choice": false
+      },
+      {
+        "id": "unlock_starter",
+        "max_rank": 1,
+        "costs": [
+          20
+        ],
+        "hp_pct_per_rank": 0,
+        "atk_pct_per_rank": 0,
+        "start_candidate_add": 0,
+        "recruit_candidate_add": 0,
+        "loot_reroll_per_run": 0,
+        "starter_choice": true
+      }
+    ]
+  },
+  "rng": {
+    "algorithm": "xorshift32",
+    "start_salt": 324508639,
+    "recruit_salt": 610839777,
+    "loot_salt": 2779096485,
+    "environment_salt": 1515870810
+  },
+  "qa_fixtures": [
+    {
+      "id": "qa_slots",
+      "inputs": {
+        "placed": "all"
+      },
+      "expected": {
+        "edge_count": 7,
+        "degree": {
+          "F1": 2,
+          "F2": 3,
+          "F3": 2,
+          "B1": 2,
+          "B2": 3,
+          "B3": 2
+        },
+        "nonadjacent": [
+          [
+            "F1",
+            "B2"
+          ],
+          [
+            "F1",
+            "F3"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "qa_target",
+      "inputs": {
+        "attacker_slot": "F2",
+        "cases": [
+          {
+            "mode": "FRONT",
+            "alive": [
+              "F1",
+              "F3",
+              "B2"
+            ],
+            "expect": [
+              "F1"
+            ]
+          },
+          {
+            "mode": "FRONT",
+            "alive": [
+              "B2",
+              "B1"
+            ],
+            "expect": [
+              "B2"
+            ]
+          },
+          {
+            "mode": "BACK",
+            "alive": [
+              "F1",
+              "F3",
+              "B2"
+            ],
+            "expect": [
+              "B2"
+            ]
+          },
+          {
+            "mode": "BACK",
+            "alive": [
+              "F1"
+            ],
+            "expect": [
+              "F1"
+            ]
+          },
+          {
+            "mode": "FRONT_ALL",
+            "alive": [
+              "F3",
+              "F1",
+              "B1"
+            ],
+            "expect": [
+              "F1",
+              "F3"
+            ]
+          },
+          {
+            "mode": "FRONT_ALL",
+            "alive": [
+              "B3",
+              "B1"
+            ],
+            "expect": [
+              "B1",
+              "B3"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "qa_heal_ratio",
+      "inputs": {
+        "units": [
+          {
+            "slot": "F1",
+            "hp": 40,
+            "max_hp": 80
+          },
+          {
+            "slot": "F2",
+            "hp": 50,
+            "max_hp": 100
+          },
+          {
+            "slot": "F3",
+            "hp": 0,
+            "max_hp": 100
+          }
+        ]
+      },
+      "expected": {
+        "target_slot": "F1"
+      }
+    },
+    {
+      "id": "qa_floor",
+      "inputs": {
+        "a0": 8,
+        "coeff": 225,
+        "atk_pct": 110,
+        "skill_extra": 0,
+        "is_skill": false,
+        "crowd": 100,
+        "row_out": 100,
+        "incoming": 100
+      },
+      "expected": {
+        "damage": 19
+      }
+    },
+    {
+      "id": "qa_zero",
+      "inputs": {
+        "fixed": 1,
+        "incoming": 40
+      },
+      "expected": {
+        "damage": 0
+      }
+    },
+    {
+      "id": "qa_shield",
+      "inputs": {
+        "steps": [
+          {
+            "t": 10,
+            "amount": 12,
+            "duration": 60
+          },
+          {
+            "t": 20,
+            "amount": 8,
+            "duration": 60
+          },
+          {
+            "t": 30,
+            "amount": 12,
+            "duration": 60
+          }
+        ]
+      },
+      "expected": {
+        "after": [
+          {
+            "remaining": 12,
+            "expires_at": 70
+          },
+          {
+            "remaining": 12,
+            "expires_at": 70
+          },
+          {
+            "remaining": 12,
+            "expires_at": 90
+          }
+        ],
+        "remaining_at_90": 0
+      }
+    },
+    {
+      "id": "qa_shield_hit",
+      "inputs": {
+        "damage": 4,
+        "shield": 6,
+        "hp": 100
+      },
+      "expected": {
+        "shield": 2,
+        "hp": 100,
+        "hp_loss": 0
+      }
+    },
+    {
+      "id": "qa_hp_train",
+      "inputs": {
+        "h0": 100,
+        "k": 1
+      },
+      "expected": {
+        "max_hp": 112
+      }
+    },
+    {
+      "id": "qa_heal",
+      "inputs": {
+        "a0": 7,
+        "heal_coeff": 240,
+        "k": 0,
+        "g": 0,
+        "badge_heal": 0,
+        "missing_hp": 6
+      },
+      "expected": {
+        "heal": 16,
+        "healed": 6
+      }
+    },
+    {
+      "id": "qa_class_weapon",
+      "inputs": {
+        "classes": [
+          "W",
+          "M",
+          "R",
+          "H"
+        ],
+        "weapons": [
+          "sword",
+          "bow",
+          "staff",
+          "shield"
+        ]
+      },
+      "expected": {
+        "skill_count": 16
+      }
+    },
+    {
+      "id": "qa_shield_row",
+      "inputs": {
+        "class_id": "M",
+        "row": "F"
+      },
+      "expected": {
+        "staff": {
+          "row_in": 25,
+          "incoming": 125,
+          "warn": true
+        },
+        "shield": {
+          "row_in": 0,
+          "incoming": 85,
+          "warn": false
+        }
+      }
+    },
+    {
+      "id": "qa_w_back",
+      "inputs": {
+        "class_id": "W",
+        "row": "B"
+      },
+      "expected": {
+        "sword": {
+          "row_out": 80,
+          "warn": true
+        },
+        "shield": {
+          "row_out": 100,
+          "warn": false
+        }
+      }
+    },
+    {
+      "id": "qa_r_front",
+      "inputs": {
+        "class_id": "R",
+        "row": "F"
+      },
+      "expected": {
+        "sword": {
+          "row_out": 108,
+          "row_in": 10
+        },
+        "shield": {
+          "row_out": 108,
+          "row_in": 0
+        }
+      }
+    },
+    {
+      "id": "qa_multi_hit",
+      "inputs": {
+        "skill_id": "R-S",
+        "enemy_encounter": "frost_02",
+        "first_target_hp": 5
+      },
+      "expected": {
+        "hit_events": 1,
+        "second_target_untouched": true
+      }
+    },
+    {
+      "id": "qa_enemy_hp",
+      "inputs": {
+        "encounter_id": "frost_02",
+        "n": 2
+      },
+      "expected": {
+        "hp": [
+          239,
+          145
+        ],
+        "total": 384
+      }
+    },
+    {
+      "id": "qa_enemy_special",
+      "inputs": {
+        "encounter_id": "frost_04",
+        "n": 2
+      },
+      "expected": {
+        "warn_ticks": [
+          140,
+          300,
+          460
+        ],
+        "hit_ticks": [
+          160,
+          320,
+          480
+        ],
+        "targets": [
+          1,
+          1,
+          2
+        ],
+        "damage": [
+          15,
+          15,
+          22
+        ]
+      }
+    },
+    {
+      "id": "qa_environment",
+      "inputs": {
+        "encounter_id": "frost_01",
+        "hit_ticks": [
+          120,
+          360,
+          600,
+          840,
+          1080
+        ],
+        "warn_ticks": 20
+      },
+      "expected": {
+        "empty_column_damage": 0,
+        "empty_column_w_events": 0
+      }
+    },
+    {
+      "id": "qa_tick_limit",
+      "inputs": {
+        "max_ticks": 1200
+      },
+      "expected": {
+        "both_alive": "TIMEOUT",
+        "only_enemy_dead": "WIN",
+        "both_dead": "LOSS"
+      }
+    },
+    {
+      "id": "qa_tick_order",
+      "inputs": {
+        "odd_tick": 9,
+        "even_tick": 10
+      },
+      "expected": {
+        "odd_first": "ally",
+        "even_first": "enemy"
+      }
+    }
+  ]
+}

@@ -1,0 +1,270 @@
+extends RefCounted
+## Phase 2 코어 규칙 — 스탯·피해·회복·보호막 정수 산식 (PHASE2-CORE-RULES-SPEC §1.3, §3.3~3.5, §5.1)
+##
+## - Node/SceneTree/delta 를 모르는 순수 로직. float 변환 금지(정수 곱셈 + floor 나눗셈만, int64).
+## - 수치는 모두 phase2_data.json 에서 읽는다(생성자에 로드된 데이터 전달).
+## - 종족·배지·상극·고립·광란·일시 버프·메타 등 PR2 이후 가산 항은 `t`(terms) 딕셔너리 인자로
+##   이미 열려 있다. 키가 없으면 0. PR1 전투는 장비·기량·등급·줄 보정만 채운다.
+##
+## terms 키(전부 선택, 기본 0):
+##   race_hp race_atk race_period  weapon_hp weapon_atk weapon_period weapon_skill_cd weapon_reduction
+##   g(등급)  opt_sword opt_bow opt_staff opt_shield(옵션 점수)  badge_hp badge_atk badge_skill badge_reduction
+##   badge_period badge_skill_cd badge_heal  meta_hp meta_atk(랭크)  greedy_bonus isolated_atk isolated_period
+##   frenzy_atk frenzy_reduction temp_atk collision_atk collision_period  row_in row_period
+
+const SHIELD_ID: String = "shield"  # 방패 착용 시 줄 불리 보정 해제 판정 대상 장비 ID
+
+var data: Dictionary = {}
+var c: Dictionary = {}            # constants
+var classes: Dictionary = {}      # id -> class
+var weapons: Dictionary = {}      # id -> weapon
+var skills: Dictionary = {}       # id -> skill
+var skill_by_combo: Dictionary = {}  # "W|sword" -> skill
+var options: Dictionary = {}      # id -> option_def
+var prog: Dictionary = {}
+var training: Dictionary = {}
+var meta_upgrades: Dictionary = {}  # id -> upgrade
+var scaling: Array = []
+
+
+func _init(d: Dictionary) -> void:
+	data = d
+	c = d["constants"]
+	for x in d["classes"]:
+		classes[x["id"]] = x
+	for x in d["weapons"]:
+		weapons[x["id"]] = x
+	for x in d["skills"]:
+		skills[x["id"]] = x
+		skill_by_combo["%s|%s" % [x["class_id"], x["weapon_id"]]] = x
+	for x in d["option_defs"]:
+		options[x["id"]] = x
+	prog = d["equipment_progression"]
+	training = d["training"]
+	for x in d["meta"]["upgrades"]:
+		meta_upgrades[x["id"]] = x
+	scaling = d["party_scaling"]
+
+
+# ───────────────────────── 정수 도우미 ─────────────────────────
+
+## 정수 floor 나눗셈(음수도 floor). float 를 거치지 않는다.
+@warning_ignore("integer_division")
+static func fdiv(a: int, b: int) -> int:
+	var q: int = a / b
+	if (a % b != 0) and ((a < 0) != (b < 0)):
+		q -= 1
+	return q
+
+
+static func clampi_inc(v: int, lo: int, hi: int) -> int:
+	if v < lo:
+		return lo
+	if v > hi:
+		return hi
+	return v
+
+
+static func tm(t: Dictionary, key: String) -> int:
+	return int(t.get(key, 0))
+
+
+# ───────────────────────── 장비·등급 ─────────────────────────
+
+## xp(0..15)에서 등급 g 를 파생한다(저장하지 않음).
+func grade_of(xp: int) -> int:
+	var th: Array = prog["grade_thresholds"]
+	var g: int = 0
+	for i in range(th.size()):
+		if xp >= int(th[i]):
+			g = i
+	return g
+
+
+func option_per_point(weapon_id: String) -> int:
+	return int(options[weapon_id]["per_point"])
+
+
+## 장비 인스턴스 {weapon_id,xp,options} 에서 전투 산식용 terms(장비 몫)를 만든다.
+func gear_terms(gear: Dictionary) -> Dictionary:
+	var w: Dictionary = weapons[gear["weapon_id"]]
+	var opts: Dictionary = gear.get("options", {})
+	return {
+		"weapon_hp": int(w["hp_pct_add"]),
+		"weapon_atk": int(w["atk_pct_add"]),
+		"weapon_period": int(w["basic_ticks_add"]),
+		"weapon_skill_cd": int(w["skill_ticks_add"]),
+		"weapon_reduction": int(w["damage_reduction_pct"]),
+		"g": grade_of(int(gear.get("xp", 0))),
+		"opt_sword": int(opts.get("sword", 0)),
+		"opt_bow": int(opts.get("bow", 0)),
+		"opt_staff": int(opts.get("staff", 0)),
+		"opt_shield": int(opts.get("shield", 0)),
+	}
+
+
+func skill_for(class_id: String, weapon_id: String) -> Dictionary:
+	return skill_by_combo.get("%s|%s" % [class_id, weapon_id], {})
+
+
+# ───────────────────────── 줄(앞/뒤열) 보정 §3.3 ─────────────────────────
+
+## row_kind: "F"/"B". 방패 착용 시 shield_removes_negative 로 불리한 보정만 치환.
+## 반환: {out_pct, incoming_add, period_add, warn(노란 경고)}
+func row_mods(class_id: String, row_kind: String, weapon_id: String) -> Dictionary:
+	var out_pct: int = 100
+	var inc: int = 0
+	var per: int = 0
+	var remove: bool = false
+	for rm in classes[class_id]["row_mods"]:
+		if rm["row"] == row_kind:
+			out_pct = int(rm["out_pct"])
+			inc = int(rm["incoming_pct_add"])
+			per = int(rm["period_add"])
+			remove = bool(rm["shield_removes_negative"])
+	if remove and weapon_id == SHIELD_ID:
+		if out_pct < 100:
+			out_pct = 100
+		if inc > 0:
+			inc = 0
+		if per > 0:
+			per = 0
+	var warn: bool = out_pct < 100 or inc > 0 or per > 0
+	return {"out_pct": out_pct, "incoming_add": inc, "period_add": per, "warn": warn}
+
+
+# ───────────────────────── 스탯 §1.3 ─────────────────────────
+
+func max_hp(h0: int, k: int, t: Dictionary = {}) -> int:
+	var pct: int = 100 + int(training["hp_pct_per_k"]) * k + tm(t, "race_hp") + tm(t, "weapon_hp") \
+		+ int(prog["grade_hp_pct"]) * tm(t, "g") \
+		+ option_per_point("shield") * tm(t, "opt_shield") + tm(t, "badge_hp") \
+		+ int(meta_upgrades["meta_hp"]["hp_pct_per_rank"]) * tm(t, "meta_hp")
+	return fdiv(h0 * clampi_inc(pct, 1, int(c["max_hp_pct"])), 100)
+
+
+func atk_pct(k: int, t: Dictionary = {}) -> int:
+	var pct: int = 100 + int(training["atk_pct_per_k"]) * k + tm(t, "race_atk") + tm(t, "weapon_atk") \
+		+ int(prog["grade_atk_pct"]) * tm(t, "g") \
+		+ option_per_point("sword") * tm(t, "opt_sword") + tm(t, "badge_atk") \
+		+ int(meta_upgrades["meta_atk"]["atk_pct_per_rank"]) * tm(t, "meta_atk") \
+		+ tm(t, "greedy_bonus") + tm(t, "isolated_atk") + tm(t, "frenzy_atk") + tm(t, "temp_atk") \
+		- tm(t, "collision_atk")
+	return clampi_inc(pct, int(c["min_atk_pct"]), int(c["max_atk_pct"]))
+
+
+## 스킬 피해 전용 추가 보정(%p). 회복에는 적용하지 않는다.
+func skill_extra(t: Dictionary = {}) -> int:
+	return tm(t, "badge_skill") + option_per_point("staff") * tm(t, "opt_staff")
+
+
+func crowd_factor(sociopath_crowded: bool) -> int:
+	if sociopath_crowded:
+		return int(data["personality_balance"]["crowd_factor"])
+	return 100
+
+
+func incoming_pct(t: Dictionary = {}) -> int:
+	var pct: int = 100 + tm(t, "row_in") - tm(t, "weapon_reduction") - tm(t, "badge_reduction") \
+		- tm(t, "frenzy_reduction")
+	return clampi_inc(pct, int(c["min_incoming_pct"]), int(c["max_incoming_pct"]))
+
+
+func basic_ticks(p0: int, t: Dictionary = {}) -> int:
+	var v: int = p0 + tm(t, "race_period") + tm(t, "weapon_period") + option_per_point("bow") * tm(t, "opt_bow") \
+		+ tm(t, "badge_period") + tm(t, "row_period") + tm(t, "collision_period") + tm(t, "isolated_period")
+	return clampi_inc(v, int(c["min_basic_ticks"]), int(c["max_basic_ticks"]))
+
+
+func skill_ticks(skill_cd: int, t: Dictionary = {}) -> int:
+	var v: int = skill_cd + tm(t, "weapon_skill_cd") + tm(t, "badge_skill_cd")
+	return clampi_inc(v, int(c["min_skill_ticks"]), int(c["max_skill_ticks"]))
+
+
+## UI 표시 공격력(피해 방어·계수·스킬 보정 제외). 실제 계산에는 쓰지 않는다(§1.3).
+func display_attack(a0: int, atk_pct_v: int, crowd: int, row_out: int) -> int:
+	return fdiv(a0 * atk_pct_v * crowd * row_out, 1000000)
+
+
+# ───────────────────────── 피해·보호막·회복 ─────────────────────────
+
+## 캐릭터 1타 피해. 분모 100^5, 중간 floor 없음, 최소 1 피해 없음.
+func hit_damage(a0: int, coeff_pct: int, atk_pct_v: int, skill_extra_v: int, is_skill: bool,
+		crowd: int, row_out: int, target_incoming: int) -> int:
+	var pct: int = atk_pct_v + (skill_extra_v if is_skill else 0)
+	pct = clampi_inc(pct, int(c["min_atk_pct"]), int(c["max_atk_pct"]))
+	return fdiv(a0 * coeff_pct * pct * crowd * row_out * target_incoming, 10000000000)
+
+
+## 사건 고정 피해(성향 반응·환경). 공격자 스탯과 무관.
+func fixed_damage(amount: int, target_incoming: int) -> int:
+	return fdiv(amount * target_incoming, 100)
+
+
+func heal_pct(k: int, t: Dictionary = {}) -> int:
+	return 100 + int(training["atk_pct_per_k"]) * k + int(prog["grade_atk_pct"]) * tm(t, "g") \
+		+ option_per_point("sword") * tm(t, "opt_sword") \
+		+ int(meta_upgrades["meta_atk"]["atk_pct_per_rank"]) * tm(t, "meta_atk")
+
+
+## 회복 원량(초과분 포함). 공격력·충돌·고립·광란·일시공격·줄·피해감소와 무관.
+func heal_amount(a0: int, heal_coeff: int, k: int, t: Dictionary = {}) -> int:
+	return fdiv(a0 * heal_coeff * heal_pct(k, t) * (100 + tm(t, "badge_heal")), 1000000)
+
+
+## unit: {hp, shield}. 보호막이 먼저 흡수. 반환 {damage, shield_loss, hp_loss, hp_after}
+func apply_damage(unit: Dictionary, damage: int) -> Dictionary:
+	var shield: int = int(unit["shield"])
+	var hp_loss: int = maxi(0, damage - shield)
+	var shield_loss: int = mini(shield, damage)
+	unit["shield"] = shield - shield_loss
+	if int(unit["shield"]) == 0:
+		unit["shield_expires_at"] = 0
+	unit["hp"] = maxi(0, int(unit["hp"]) - hp_loss)
+	return {"damage": damage, "shield_loss": shield_loss, "hp_loss": hp_loss, "hp_after": int(unit["hp"])}
+
+
+## 보호막은 하나의 잔량만. amount >= 잔량이면 교체(+만료 t+duration), 작으면 잔량·만료 모두 유지.
+## 반환 true=교체됨. 잔량 0 이면 만료 상태 제거.
+func grant_shield(unit: Dictionary, amount: int, duration: int, t_now: int) -> bool:
+	var rem: int = int(unit["shield"])
+	if rem <= 0:
+		unit["shield"] = 0
+		unit["shield_expires_at"] = 0
+		rem = 0
+	if amount >= rem:
+		unit["shield"] = amount
+		unit["shield_expires_at"] = t_now + duration
+		if amount <= 0:
+			unit["shield_expires_at"] = 0
+		return true
+	return false
+
+
+## 틱 시작 만료 제거(t >= expires_at). 제거된 항목 이름 배열을 돌려준다.
+func expire(unit: Dictionary, t_now: int) -> Array:
+	var gone: Array = []
+	if int(unit["shield"]) > 0 and t_now >= int(unit["shield_expires_at"]):
+		unit["shield"] = 0
+		unit["shield_expires_at"] = 0
+		gone.append("shield")
+	if int(unit.get("react_atk", 0)) > 0 and t_now >= int(unit.get("react_atk_expires_at", 0)):
+		unit["react_atk"] = 0
+		unit["react_atk_expires_at"] = 0
+		gone.append("react_atk")
+	return gone
+
+
+# ───────────────────────── 적 §5.1 ─────────────────────────
+
+func party_scale(n: int) -> Dictionary:
+	return scaling[n - 1]
+
+
+func enemy_hp(base_hp: int, n: int, region_hp_pct: int) -> int:
+	return fdiv(base_hp * int(scaling[n - 1]["enemy_hp_pct"]) * region_hp_pct, 10000)
+
+
+## 적 타격(기본·특수) 피해. 판정은 항상 원본 raw 로 계산(중간 floor 금지).
+func enemy_hit_damage(raw: int, n: int, region_damage_pct: int, target_incoming: int) -> int:
+	return fdiv(raw * int(scaling[n - 1]["enemy_damage_pct"]) * region_damage_pct * target_incoming, 1000000)
