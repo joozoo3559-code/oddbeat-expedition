@@ -718,7 +718,7 @@ func _t_row_warn_preview() -> void:
 	var texts: Array = p["units"].map(func(u): return u["bubble"]["text"])
 	check(texts.has("반짝!") and texts.has("눈독 중") and texts.has("도망 준비"), "인싸 반짝! / 욕심쟁이 눈독 중 / 겁쟁이 상태 말풍선")
 	check(p["recruit_candidate_add"] == 1, "미리보기 recruit_candidate_add 합계 = 1(인싸)")
-	check(p["threat"]["n"] == 6 and p["threat"]["enemy_hp_pct"] == 315 and p["threat"]["enemy_damage_pct"] == 215 and p["threat"]["total_hp"] == CoreRules.fdiv(165 * 315, 100) + CoreRules.fdiv(100 * 315, 100), "위협 배율(n=6): HP 315%% / 피해 215%%")
+	check(p["threat"]["n"] == 6 and p["threat"]["enemy_hp_pct"] == 315 and p["threat"]["enemy_damage_pct"] == 215 and p["threat"]["total_hp"] == CoreRules.fdiv(360 * 315, 100) + CoreRules.fdiv(210 * 315, 100), "위협 배율(n=6): HP 315%% / 피해 215%%")
 	# 빨간 X 가 초록보다 우선: 겁쟁이→인싸 이지만 종족 충돌이면 빨강
 	var pr: Dictionary = pv.build_preview([_rost("a1", "goblin", "H", "coward", "sword"), _rost("a2", "elf", "R", "empath", "sword")], {"B1": "a1", "B2": "a2"})
 	check(edge_of(pr["edges"], "B1", "B2")["kind"] == "red" and edge_of(pr["edges"], "B1", "B2")["dirs"].is_empty(), "빨간 X 우선: 충돌 간선에는 초록 없음")

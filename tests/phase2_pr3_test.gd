@@ -732,14 +732,14 @@ func _t_recruit_candidates() -> void:
 func _t_boss_hp() -> void:
 	var u1: Array = run_at([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 4, 3)
 	var b1: Dictionary = rr.begin_battle(u1[1])
-	check(b1["ok"] and rr.encounter_id_for(u1[1]) == "frost_04" and int(b1["runner"].enemies[0]["max_hp"]) == 980, "E4 보스 n=1 HP 980")
+	check(b1["ok"] and rr.encounter_id_for(u1[1]) == "frost_04" and int(b1["runner"].enemies[0]["max_hp"]) == 1060, "E4 보스 n=1 HP 1060")
 	var ros4: Array = [unit("a_0001", "human", "W", "coward"), unit("a_0002", "elf", "M", "cautious", "staff"), unit("a_0003", "dwarf", "R", "impulsive", "bow"), unit("a_0004", "goblin", "H", "greedy", "shield")]
 	var u4: Array = run_at(ros4, {"F1": "a_0001", "F3": "a_0002", "B1": "a_0003", "B3": "a_0004"}, 4, 3)
 	var b4: Dictionary = rr.begin_battle(u4[1])
-	check(b4["ok"] and int(b4["runner"].enemies[0]["max_hp"]) == 2303 and b4["runner"].party_n == 4, "E4 보스 n=4 HP 2303")
+	check(b4["ok"] and int(b4["runner"].enemies[0]["max_hp"]) == 2491 and b4["runner"].party_n == 4, "E4 보스 n=4 HP 2491")
 	var th: Dictionary = pv.threat("frost_04", 4)
-	check(int(th["total_hp"]) == 2303 and int(rr.preview_of(u4[1])["threat"]["total_hp"]) == 2303, "준비 미리보기 위협 총 HP도 2303")
-	check(int(pv.threat("frost_04", 1)["total_hp"]) == 980, "n=1 미리보기 980")
+	check(int(th["total_hp"]) == 2491 and int(rr.preview_of(u4[1])["threat"]["total_hp"]) == 2491, "준비 미리보기 위협 총 HP도 2491")
+	check(int(pv.threat("frost_04", 1)["total_hp"]) == 1060, "n=1 미리보기 1060")
 	var wolf: Array = run_at([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 1, 0)
 	check(int(rr.begin_battle(wolf[1])["runner"].enemies[0]["max_hp"]) == 205, "E1 늑대 HP 205 (n=1)")
 
@@ -1170,7 +1170,7 @@ func _t_ui() -> void:
 	b.recruit_buttons[first_cand].pressed.emit()
 	check(b.screen == "PREP" and b.run["roster"].size() == 2 and int(b.run["e"]) == 2 and texts_have(b, "서리 고개 · 2전투 / 4"), "UI: 영입 → 다음 전투 준비 (2전투)")
 	check(b.start_button.disabled and texts_have(b, "빈 칸을 눌러") and b.roster_buttons.size() == 2, "UI: 신입 미배치 → 전투 시작 불가 + 안내")
-	check(texts_have(b, "미배치") and texts_have(b, "총 HP 384"), "UI: 미배치 표시 · 위협은 전체 인원(n=2) 기준 (총 HP 384)")
+	check(texts_have(b, "미배치") and texts_have(b, "총 HP 826"), "UI: 미배치 표시 · 위협은 전체 인원(n=2) 기준 (총 HP 826)")
 	var newbie: String = rr.unplaced_ids(b.run)[0]
 	b.select_entity(newbie)
 	b.press_cell("B2" if rr.slot_of(b.run, eid) != "B2" else "B3")
@@ -1263,7 +1263,7 @@ func _t_ui() -> void:
 	b.profile = pr5[0]
 	b.run = pr5[1]
 	b.show_prep()
-	check(texts_have(b, "서리 고개 · 4전투 / 4") and texts_have(b, "총 HP 980"), "UI: E4 보스 n=1 총 HP 980 표시")
+	check(texts_have(b, "서리 고개 · 4전투 / 4") and texts_have(b, "총 HP 1060"), "UI: E4 보스 n=1 총 HP 1060 표시")
 	b.start_battle()
 	b.advance_ticks(4000)
 	check(b.screen == "RESULT" and b.find_button("정산 보기") != null, "UI: E4 결과 → `정산 보기`")

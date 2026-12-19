@@ -217,11 +217,11 @@ func _t_data() -> void:
 		and en["frost_wolf"]["special"]["damage"] == 7 and en["frost_wolf"]["special"]["start_tick"] == 160 and en["frost_wolf"]["special"]["period_ticks"] == 200, "frost_wolf")
 	check(en["frost_hunter"]["hp"] == 100 and en["frost_hunter"]["basic_target"] == "BACK" and en["frost_hunter"]["special"]["target"] == "BACK"
 		and en["frost_hunter"]["special"]["start_tick"] == 140 and en["frost_hunter"]["special"]["period_ticks"] == 240, "frost_hunter")
-	check(en["pass_guard"]["hp"] == 245 and en["pass_guard"]["special"]["target"] == "FRONT_ALL" and en["pass_guard"]["special"]["damage"] == 10
+	check(en["pass_guard"]["hp"] == 245 and en["pass_guard"]["special"]["target"] == "FRONT_ALL" and en["pass_guard"]["special"]["damage"] == 18
 		and en["pass_guard"]["special"]["start_tick"] == 180 and en["pass_guard"]["special"]["period_ticks"] == 220, "pass_guard")
 	var ik: Dictionary = en["ice_king"]["special"]
-	check(en["ice_king"]["hp"] == 980 and en["ice_king"]["basic_damage"] == 7 and en["ice_king"]["basic_ticks"] == 50 and ik["damage"] == 12
-		and ik["phase2_start_tick"] == 400 and ik["phase2_damage"] == 18 and ik["phase2_target"] == "FRONT_ALL" and ik["warn_ticks"] == 20, "ice_king 2페이즈")
+	check(en["ice_king"]["hp"] == 1060 and en["ice_king"]["basic_damage"] == 7 and en["ice_king"]["basic_ticks"] == 50 and ik["damage"] == 12
+		and ik["phase2_start_tick"] == 400 and ik["phase2_damage"] == 30 and ik["phase2_target"] == "FRONT_ALL" and ik["warn_ticks"] == 20, "ice_king 2페이즈")
 	check(en["frost_wolf"]["special"]["phase2_start_tick"] == 0 and en["frost_wolf"]["special"]["phase2_damage"] == 0 and en["frost_wolf"]["special"]["phase2_target"] == "NONE", "비보스 phase2 = 0/NONE")
 	check(d["environments"][0]["id"] == "none" and d["environments"][0]["hit_ticks"].is_empty() and d["environments"][1]["hit_ticks"] == [120, 360, 600, 840, 1080]
 		and d["environments"][1]["damage"] == 6 and d["environments"][1]["warn_ticks"] == 20 and d["environments"][1]["target"] == "RANDOM_COLUMN", "환경 none / frost_column")
@@ -240,8 +240,8 @@ func _t_data() -> void:
 	var demo: Array = []
 	for e in d["encounters"].slice(0, 4):
 		demo.append("%s:%s" % [e["id"], ",".join(e["enemies"].map(func(x): return "%s %s:%d" % [x["slot_id"], x["enemy_id"], x["hp_override"]]))])
-	check(demo == ["frost_01:F2 frost_wolf:205", "frost_02:F2 frost_wolf:165,B2 frost_hunter:100",
-		"frost_03:F2 pass_guard:245,B2 frost_hunter:120", "frost_04:F2 ice_king:980"], "데모 E1~E4 편성")
+	check(demo == ["frost_01:F2 frost_wolf:205", "frost_02:F2 frost_wolf:360,B2 frost_hunter:210",
+		"frost_03:F2 pass_guard:540,B2 frost_hunter:270", "frost_04:F2 ice_king:1060"], "데모 E1~E4 편성")
 	check(d["modes"][0]["id"] == "demo" and d["modes"][0]["party_cap"] == 4 and d["modes"][0]["encounter_ids"].size() == 4
 		and d["modes"][1]["id"] == "full" and d["modes"][1]["party_cap"] == 6 and d["modes"][1]["encounter_ids"].size() == 12, "모드 demo(cap4) / full(cap6)")
 	# 정수만: 정규화 후 float 0
@@ -711,21 +711,21 @@ func _t_enemy_hp() -> void:
 	var r = Runner.new(d)
 	var q: Dictionary = fx("qa_enemy_hp")
 	var hp: Array = r.preview_enemy_hp(q["inputs"]["encounter_id"], q["inputs"]["n"])
-	check(hp == q["expected"]["hp"] and r.preview_enemy_total(q["inputs"]["encounter_id"], q["inputs"]["n"]) == q["expected"]["total"], "qa_enemy_hp E2 n=2 개별 239/145 총 384")
-	check(r.preview_enemy_hp("frost_03", 3) == [465, 228] and r.preview_enemy_total("frost_03", 3) == 693, "E3 n=3 465/228 총 693")
-	check(r.preview_enemy_hp("frost_04", 4) == [2303] and r.preview_enemy_hp("frost_04", 1) == [980], "E4 n=4 보스 2303 / n=1 980")
-	check(r.preview_enemy_total("frost_01", 1) == 205 and r.preview_enemy_total("frost_02", 1) == 265, "E1 205 / E2 n=1 265")
+	check(hp == q["expected"]["hp"] and r.preview_enemy_total(q["inputs"]["encounter_id"], q["inputs"]["n"]) == q["expected"]["total"], "qa_enemy_hp E2 n=2 개별 522/304 총 826")
+	check(r.preview_enemy_hp("frost_03", 3) == [1026, 513] and r.preview_enemy_total("frost_03", 3) == 1539, "E3 n=3 1026/513 총 1539")
+	check(r.preview_enemy_hp("frost_04", 4) == [2491] and r.preview_enemy_hp("frost_04", 1) == [1060], "E4 n=4 보스 2491 / n=1 1060")
+	check(r.preview_enemy_total("frost_01", 1) == 205 and r.preview_enemy_total("frost_02", 1) == 570, "E1 205 / E2 n=1 570")
 	# 실제 전투 유닛 HP 도 동일
 	var party4: Array = [_u("a_0001", "W", "sword", "F1"), _u("a_0002", "W", "sword", "F3"), _u("a_0003", "M", "staff", "B1"), _u("a_0004", "H", "staff", "B3")]
 	var rr = _new(party4, "frost_04")
-	check(rr.get_unit("e_4_1")["hp"] == 2303 and rr.get_unit("e_4_1")["max_hp"] == 2303, "전투 유닛 보스 HP 2303 (n=4)")
+	check(rr.get_unit("e_4_1")["hp"] == 2491 and rr.get_unit("e_4_1")["max_hp"] == 2491, "전투 유닛 보스 HP 2491 (n=4)")
 	var r2 = _new([_u("a_0001", "W", "sword", "F2"), _u("a_0002", "R", "bow", "B2")], "frost_02")
-	check(r2.get_unit("e_2_1")["hp"] == 239 and r2.get_unit("e_2_4")["hp"] == 145, "전투 유닛 E2 n=2 239/145")
+	check(r2.get_unit("e_2_1")["hp"] == 522 and r2.get_unit("e_2_4")["hp"] == 304, "전투 유닛 E2 n=2 522/304")
 	# 정식 지역 배율은 HP 에 적용(ash_01 n=1: 165×130%=214, 120×130%=156)
 	check(r.preview_enemy_hp("ash_01", 1) == [214, 156] and r.preview_enemy_hp("glass_04", 1) == [1568, 192, 192], "지역 배율 ash/glass HP")
 	# 숨은 보정 없음: 같은 n이면 파티 구성·기량에 무관
 	var r3 = _new([_u("a_0001", "W", "sword", "F2", 11, 15, {"sword": 3})], "frost_04")
-	check(r3.get_unit("e_4_1")["hp"] == 980, "파티가 강해져도 적 HP 보정 없음")
+	check(r3.get_unit("e_4_1")["hp"] == 1060, "파티가 강해져도 적 HP 보정 없음")
 
 
 # ───────────────────────── 9. E1~E4 승패 ─────────────────────────
@@ -804,7 +804,7 @@ func _t_boss_phase() -> void:
 	for i in range(3, 7):
 		check(casts[i]["payload"]["phase"] == 2 and casts[i]["payload"]["target_ids"].size() == 2, "특수 %d회째 광역 2페이즈" % (i + 1))
 	check(casts[0]["payload"]["phase"] == 1 and casts[1]["payload"]["phase"] == 1 and casts[2]["payload"]["phase"] == 2, "예정 tick 기준 페이즈(400틱 전후)")
-	check(casts[0]["raw_coeff_or_fixed"] == 12 and casts[1]["raw_coeff_or_fixed"] == 12 and casts[2]["raw_coeff_or_fixed"] == 18, "특수 raw 12/12/18")
+	check(casts[0]["raw_coeff_or_fixed"] == 12 and casts[1]["raw_coeff_or_fixed"] == 12 and casts[2]["raw_coeff_or_fixed"] == 30, "특수 raw 12/12/30")
 	for i in range(3):
 		var tk: int = casts[i]["tick"]
 		var dm: Array = _ev(r, "damage", tk).filter(func(e): return e["outcome"] == "enemy_special")
@@ -821,7 +821,7 @@ func _t_boss_phase() -> void:
 	_huge(r4, "ally")
 	_step_to(r4, 480)
 	var dm4: Array = _ev(r4, "damage", 480).filter(func(e): return e["outcome"] == "enemy_special")
-	check(dm4.size() == 2 and dm4[0]["damage"] == 31 and dm4[1]["damage"] == 31, "n=4 2페이즈 광역 31 (스펙 §5.2)")
+	check(dm4.size() == 2 and dm4[0]["damage"] == 52 and dm4[1]["damage"] == 52, "n=4 2페이즈 광역 52 (30×175%)")
 	var dm4a: Array = _ev(r4, "damage", 160).filter(func(e): return e["outcome"] == "enemy_special")
 	check(dm4a.size() == 1 and dm4a[0]["damage"] == 21, "n=4 1페이즈 단일 12×1.75=21")
 	var eb4: Array = _ev(r4, "damage", 50).filter(func(e): return e["outcome"] == "enemy_basic")
@@ -831,7 +831,7 @@ func _t_boss_phase() -> void:
 	_huge(r1, "ally")
 	_step_to(r1, 480)
 	check(_ev(r1, "damage", 50).filter(func(e): return e["outcome"] == "enemy_basic")[0]["damage"] == 7, "n=1 보스 기본 7")
-	check(_ev(r1, "damage", 480).filter(func(e): return e["outcome"] == "enemy_special")[0]["damage"] == 18, "n=1 보스 광역 18")
+	check(_ev(r1, "damage", 480).filter(func(e): return e["outcome"] == "enemy_special")[0]["damage"] == 30, "n=1 보스 광역 30")
 	# 광역 대상은 예고 시점의 열 전원: 앞열이 모두 죽어도 B로 새로 지정하지 않는다
 	var rk = _new([_u("a_0001", "W", "sword", "F1"), _u("a_0002", "W", "sword", "F3"), _u("a_0003", "H", "staff", "B2")], "frost_04")
 	_huge(rk, "ally")
@@ -1089,7 +1089,7 @@ func _t_setup_errors() -> void:
 	var full: Array = []
 	for i in range(6):
 		full.append(_u("a_%04d" % (i + 1), ["W", "M", "R", "H"][i % 4], "sword", ["F1", "F2", "F3", "B1", "B2", "B3"][i]))
-	check(r.setup(full, "frost_04", 0, 1)["ok"] and r.party_n == 6 and r.get_unit("e_4_1")["hp"] == 3087, "6인 파티 허용, 보스 HP 980×315% = 3087")
+	check(r.setup(full, "frost_04", 0, 1)["ok"] and r.party_n == 6 and r.get_unit("e_4_1")["hp"] == 3339, "6인 파티 허용, 보스 HP 1060×315% = 3339")
 	# gear 없이 최상위 weapon_id 만 줘도 xp0·옵션0 장비로 생성
 	var legacy: Dictionary = {"entity_id": "a_0001", "class_id": "W", "weapon_id": "bow", "k": 0, "slot": "F2"}
 	check(r.setup([legacy], "frost_01", 0, 1)["ok"] and r.get_unit("a_0001")["weapon_id"] == "bow", "최상위 weapon_id 만 있는 정의도 허용")

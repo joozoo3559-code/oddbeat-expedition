@@ -1101,14 +1101,14 @@
       "id": "frost_hunter",
       "label": "서리 사냥꾼",
       "hp": 100,
-      "basic_damage": 3,
+      "basic_damage": 7,
       "basic_ticks": 60,
       "basic_target": "BACK",
       "special": {
         "start_tick": 140,
         "period_ticks": 240,
         "warn_ticks": 20,
-        "damage": 6,
+        "damage": 12,
         "target": "BACK",
         "phase2_start_tick": 0,
         "phase2_damage": 0,
@@ -1119,14 +1119,14 @@
       "id": "pass_guard",
       "label": "고개 파수꾼",
       "hp": 245,
-      "basic_damage": 5,
+      "basic_damage": 9,
       "basic_ticks": 70,
       "basic_target": "FRONT",
       "special": {
         "start_tick": 180,
         "period_ticks": 220,
         "warn_ticks": 20,
-        "damage": 10,
+        "damage": 18,
         "target": "FRONT_ALL",
         "phase2_start_tick": 0,
         "phase2_damage": 0,
@@ -1136,7 +1136,7 @@
     {
       "id": "ice_king",
       "label": "얼음 심장 파수왕",
-      "hp": 980,
+      "hp": 1060,
       "basic_damage": 7,
       "basic_ticks": 50,
       "basic_target": "FRONT",
@@ -1147,7 +1147,7 @@
         "damage": 12,
         "target": "FRONT",
         "phase2_start_tick": 400,
-        "phase2_damage": 18,
+        "phase2_damage": 30,
         "phase2_target": "FRONT_ALL"
       }
     }
@@ -1237,12 +1237,12 @@
         {
           "enemy_id": "frost_wolf",
           "slot_id": "F2",
-          "hp_override": 165
+          "hp_override": 360
         },
         {
           "enemy_id": "frost_hunter",
           "slot_id": "B2",
-          "hp_override": 100
+          "hp_override": 210
         }
       ],
       "boss": false
@@ -1255,12 +1255,12 @@
         {
           "enemy_id": "pass_guard",
           "slot_id": "F2",
-          "hp_override": 245
+          "hp_override": 540
         },
         {
           "enemy_id": "frost_hunter",
           "slot_id": "B2",
-          "hp_override": 120
+          "hp_override": 270
         }
       ],
       "boss": false
@@ -1273,7 +1273,7 @@
         {
           "enemy_id": "ice_king",
           "slot_id": "F2",
-          "hp_override": 980
+          "hp_override": 1060
         }
       ],
       "boss": true
@@ -1935,10 +1935,10 @@
       },
       "expected": {
         "hp": [
-          239,
-          145
+          522,
+          304
         ],
-        "total": 384
+        "total": 826
       }
     },
     {
@@ -1966,7 +1966,7 @@
         "damage": [
           15,
           15,
-          22
+          37
         ]
       }
     },
