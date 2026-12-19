@@ -168,3 +168,14 @@ tests/ui_smoke.gd                메인 씬 스모크 테스트 (SceneTree 스�
 - [ ] `gl_compatibility` / 1280×720 / 무거운 효과 없음
 - [ ] 같은 시드 두 번 실행 결과·로그 동일(결정론)
 - [ ] 유료/승인 필요 작업이 없는가
+
+## 7. Phase 2 (《오프클래스》 2막 미리보기) — 성향·배지·미리보기 규칙
+
+Phase 1 규칙(위 전부)은 그대로다. Phase 2 는 `data/phase2_data.json` + `docs/PHASE2-CORE-RULES-SPEC.md` 를 따르며 Phase 1 파일(`phase1_data.json`, `combat_engine.gd`, `relay_system.gd`, `expedition.gd`)은 건드리지 않는다. 용어는 `성향`(성격 아님).
+
+- **활성 성향 6종**: 소시오패스·인싸(`empath`)·다혈질·침착함·겁쟁이·욕심쟁이. 나머지 4종(fearless/giver/optimist/pessimist)은 `enabled:false` 로 데이터만 보존하고, 플레이어·샘플·무작위·UI·배지·연쇄·상극 어디에도 노출하지 않는다(`setup` 은 DATA_BAD_ENUM). 상극은 양쪽 모두 활성일 때만(소시오패스↔인싸, 다혈질↔침착함).
+- **배지**: 종족/직업별 2인 이상 1종씩, 전투 시작 스냅샷 기준. 인접 상극(고블린↔엘프, 반대 성향)은 간선당 빨간 ✕ 하나(이유 여러 개 가능), 유닛별 상한 적용.
+- **미리보기 = 전투 시작 스냅샷**: `phase2_preview.gd`(`build_preview`, `auto_place`)가 `Synergy.compute_party` 를 러너와 공유한다. UI(`scripts/ui/phase2_board.gd`)는 이 결과와 러너 `events[]` 만 그리고 규칙을 하드코딩하지 않는다. 문구는 `phase2_data.json > ui_text`.
+- **자동 추천 배치**: 6칸 순열 전수, 정책 P 점수 최대(빨간 간선 최소가 항상 보장되지는 않음).
+- **화면**: 상단 `2막 미리보기` 버튼으로 오버레이를 열고 `원정으로 돌아가기` 로 닫는다. Phase 1 흐름·첫 화면·상단 바 높이는 그대로. 번들 폰트에 있는 글리프만 사용(✕ 등은 Line2D 로 그림), 화면 흔들림/섬광 없음.
+- **테스트**: `tests/phase2_pr2_test.gd`(조합 규칙·성향 6종·미리보기·자동 배치·UI) — Phase 1 3종과 함께 모두 0 failed 여야 한다.

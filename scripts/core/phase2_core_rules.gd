@@ -11,6 +11,7 @@ extends RefCounted
 ##   g(등급)  opt_sword opt_bow opt_staff opt_shield(옵션 점수)  badge_hp badge_atk badge_skill badge_reduction
 ##   badge_period badge_skill_cd badge_heal  meta_hp meta_atk(랭크)  greedy_bonus isolated_atk isolated_period
 ##   frenzy_atk frenzy_reduction temp_atk collision_atk collision_period  row_in row_period
+##   PR2 성향 상태: mood_atk(인싸 시무룩 -/반짝 +, 부호 포함)  rage_atk rage_incoming(다혈질 폭주)
 
 const SHIELD_ID: String = "shield"  # 방패 착용 시 줄 불리 보정 해제 판정 대상 장비 ID
 
@@ -149,7 +150,7 @@ func atk_pct(k: int, t: Dictionary = {}) -> int:
 		+ option_per_point("sword") * tm(t, "opt_sword") + tm(t, "badge_atk") \
 		+ int(meta_upgrades["meta_atk"]["atk_pct_per_rank"]) * tm(t, "meta_atk") \
 		+ tm(t, "greedy_bonus") + tm(t, "isolated_atk") + tm(t, "frenzy_atk") + tm(t, "temp_atk") \
-		- tm(t, "collision_atk")
+		+ tm(t, "mood_atk") + tm(t, "rage_atk") - tm(t, "collision_atk")
 	return clampi_inc(pct, int(c["min_atk_pct"]), int(c["max_atk_pct"]))
 
 
@@ -166,7 +167,7 @@ func crowd_factor(sociopath_crowded: bool) -> int:
 
 func incoming_pct(t: Dictionary = {}) -> int:
 	var pct: int = 100 + tm(t, "row_in") - tm(t, "weapon_reduction") - tm(t, "badge_reduction") \
-		- tm(t, "frenzy_reduction")
+		- tm(t, "frenzy_reduction") + tm(t, "rage_incoming")
 	return clampi_inc(pct, int(c["min_incoming_pct"]), int(c["max_incoming_pct"]))
 
 

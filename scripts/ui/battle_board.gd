@@ -87,6 +87,9 @@ var _log_button: Button
 var _new_run_button: Button
 var _audio: Node = null                # Main 씬의 AudioManager (없어도 게임은 돌아간다)
 var _sound_button: Button
+var _p2: Control = null               # 2막 미리보기 오버레이(열려 있을 때만)
+var _p2_active: bool = false
+var _p2_button: Button
 var _snow: CPUParticles2D
 var _field: HBoxContainer
 var _field_home: Vector2 = Vector2.ZERO
@@ -445,6 +448,14 @@ func _build_top_bar() -> void:
 		sbtn.pressed.connect(_on_speed_button.bind(float(entry[1])))
 		row.add_child(sbtn)
 		_speed_buttons[float(entry[1])] = sbtn
+
+	_p2_button = Button.new()
+	_p2_button.name = "Phase2Button"
+	_p2_button.text = "2막 미리보기"
+	_p2_button.custom_minimum_size = Vector2(118, 36)
+	_p2_button.add_theme_font_size_override("font_size", 14)
+	_p2_button.pressed.connect(open_phase2)
+	row.add_child(_p2_button)
 
 	_sound_button = Button.new()
 	_sound_button.name = "SoundButton"
@@ -1093,6 +1104,8 @@ func _sync_demo_ranks() -> void:
 # ============================================================
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _p2_active:
+		return
 	if event.is_action_pressed("speed_1"):
 		_on_speed_button(1.0)
 	elif event.is_action_pressed("speed_2"):
@@ -1178,7 +1191,33 @@ func _on_weapon_choice(hero_idx: int, weapon_id: String) -> void:
 # 틱 진행 (배속은 여기서만 다르다)
 # ============================================================
 
+## 2막 미리보기(Phase 2) 오버레이 열기/닫기. 1막 원정 상태는 그대로 보존된다.
+func open_phase2() -> void:
+	if _p2_active:
+		return
+	var P2 = load("res://scripts/ui/phase2_board.gd")
+	var V = load("res://scripts/core/phase2_data_validator.gd")
+	var loaded: Dictionary = V.load_file()
+	if not loaded["ok"]:
+		push_warning("phase2_data.json 로드 실패: %s" % str(loaded["errors"]))
+		return
+	_p2 = P2.new()
+	add_child(_p2)
+	_p2.setup(loaded["data"], _audio)
+	_p2.exit_requested.connect(close_phase2)
+	_p2_active = true
+
+
+func close_phase2() -> void:
+	if _p2 != null:
+		_p2.queue_free()
+		_p2 = null
+	_p2_active = false
+
+
 func _process(delta: float) -> void:
+	if _p2_active:
+		return
 	if _preview_dirty and _phase == "PREP":
 		_preview_wait -= 1
 		if _preview_wait <= 0:

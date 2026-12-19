@@ -18,6 +18,13 @@ const WEAPON_SUFFIX: Dictionary = {"sword": "S", "bow": "B", "staff": "T", "shie
 const EXPECTED_TAGS: Array = ["N", "C", "T", "P", "W"]
 const EXPECTED_WEAPONS: Array = ["sword", "bow", "staff", "shield"]
 const EXPECTED_CLASSES: Array = ["W", "M", "R", "H"]
+## PR2: 활성 성향 6종(사용자 확정). 나머지 4종은 enabled=false 로 데이터만 보존한다.
+const ACTIVE_PERSONALITY_COUNT: int = 6
+const PR2_BALANCE_KEYS: Array = ["empath_lonely_atk", "empath_party_atk", "coward_escape_hp_pct", "coward_escape_shard_bonus",
+	"impulsive_rage_atk", "impulsive_rage_incoming", "impulsive_rage_ticks", "cautious_special_reduction_pct"]
+const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopath_frenzy", "empath_lonely", "empath_party",
+	"greedy_watch", "coward_ready", "impulsive_rage", "cautious_guard", "tactical_escape", "greedy_snatch",
+	"impulsive_ready", "cautious_ready", "badge_suffix", "edge_blocked", "warn_row", "result_WIN", "result_LOSS", "result_TIMEOUT", "result_ESCAPE"]
 
 # ───────────────────────── 로드 ─────────────────────────
 
@@ -63,6 +70,74 @@ static func has_code(res: Dictionary, code: String) -> bool:
 		if e["code"] == code:
 			return true
 	return false
+
+
+## PR2 미리보기 샘플 파티: 활성 성향·실제 종족/직업/장비만 쓰고 슬롯 배치가 명단과 1:1 이어야 한다.
+static func _validate_sample_party(d: Dictionary, errs: Array) -> void:
+	var sp: Dictionary = _obj(d, "sample_party", "", "", errs)
+	if sp.is_empty():
+		return
+	var races: Dictionary = {}
+	for r in d.get("races", []):
+		races[r.get("id", "")] = true
+	var classes: Dictionary = {}
+	for c in d.get("classes", []):
+		classes[c.get("id", "")] = true
+	var weapons: Dictionary = {}
+	for w in d.get("weapons", []):
+		weapons[w.get("id", "")] = true
+	var active: Dictionary = {}
+	for p in d.get("personalities", []):
+		if typeof(p) == TYPE_DICTIONARY and typeof(p.get("enabled", null)) == TYPE_BOOL and p.get("enabled") == true:
+			active[p.get("id", "")] = true
+	var enc_ok: bool = false
+	for e in d.get("encounters", []):
+		enc_ok = enc_ok or e.get("id", "") == sp.get("encounter_id", null)
+	if not enc_ok:
+		errs.append(_e("DATA_MISSING_REF", "sample_party.encounter_id", str(sp.get("encounter_id", "")), "전투 편성 없음"))
+	var roster = sp.get("roster", [])
+	if typeof(roster) != TYPE_ARRAY or roster.is_empty() or roster.size() > 6:
+		errs.append(_e("DATA_COUNT", "sample_party.roster", "", "샘플 명단은 1~6명"))
+		return
+	var ids: Dictionary = {}
+	for i in range(roster.size()):
+		var u = roster[i]
+		var p: String = "sample_party.roster[%d]" % i
+		if typeof(u) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", p, "", "객체가 아님"))
+			continue
+		var id: String = str(u.get("entity_id", ""))
+		if ids.has(id):
+			errs.append(_e("DATA_DUP_ID", p + ".entity_id", id, "entity_id 중복"))
+		ids[id] = true
+		if not races.has(u.get("race_id", "")):
+			errs.append(_e("DATA_MISSING_REF", p + ".race_id", id, "종족 없음"))
+		if not classes.has(u.get("class_id", "")):
+			errs.append(_e("DATA_MISSING_REF", p + ".class_id", id, "직업 없음"))
+		if not active.has(u.get("personality_id", "")):
+			errs.append(_e("DATA_BAD_ENUM", p + ".personality_id", id, "샘플 파티는 활성 성향만 쓸 수 있음"))
+		var gear = u.get("gear", {})
+		if typeof(gear) != TYPE_DICTIONARY or not weapons.has(gear.get("weapon_id", "")):
+			errs.append(_e("DATA_MISSING_REF", p + ".gear.weapon_id", id, "장비 없음"))
+	var slots = sp.get("slots", {})
+	var seen: Dictionary = {}
+	if typeof(slots) == TYPE_DICTIONARY:
+		for sid in slots.keys():
+			var eid: String = str(slots[sid])
+			if not ids.has(eid) or seen.has(eid):
+				errs.append(_e("PREPARE_BAD_SLOTS", "sample_party.slots." + str(sid), eid, "배치가 명단과 1:1 이 아님"))
+			seen[eid] = true
+		if slots.size() != roster.size():
+			errs.append(_e("PREPARE_BAD_SLOTS", "sample_party.slots", "", "명단 전원이 배치되어야 함"))
+	else:
+		errs.append(_e("DATA_RANGE", "sample_party.slots", "", "객체가 아님"))
+
+
+## PR2 표시 문구(UI 는 이 문구만 읽는다).
+static func _validate_ui_text(d: Dictionary, errs: Array) -> void:
+	var ut: Dictionary = _obj(d, "ui_text", "", "", errs)
+	for k in UI_TEXT_KEYS:
+		_str(ut, k, "ui_text", "", errs)
 
 
 # ───────────────────────── 필드 도우미 ─────────────────────────
@@ -429,8 +504,18 @@ static func validate(d: Dictionary) -> Dictionary:
 	_int(pb, "frenzy_atk", "personality_balance", "", errs, 0, 350)
 	_int(pb, "frenzy_reduction", "personality_balance", "", errs, 0, 100)
 	_int(pb, "greedy_atk_per_grade", "personality_balance", "", errs, 0, 100)
+	# PR2: 살아 있는 성향 6종 수치
+	for k in PR2_BALANCE_KEYS:
+		_int(pb, k, "personality_balance", "", errs, 0, 1000)
+	_int(pb, "coward_escape_hp_pct", "personality_balance", "", errs, 1, 100)
+	_int(pb, "cautious_special_reduction_pct", "personality_balance", "", errs, 0, 100)
+	_int(pb, "impulsive_rage_ticks", "personality_balance", "", errs, 1, max_ticks)
+	_validate_ui_text(d, errs)
+	_validate_sample_party(d, errs)
 
-	# personalities / pairs (PR1: 스키마·ID·기본 데이터만)
+	# personalities / pairs (PR1: 스키마·ID·기본 데이터만, PR2: enabled 플래그)
+	var active_cnt: int = 0
+	var inactive_cnt: int = 0
 	for i in range(pers_a.size()):
 		if typeof(pers_a[i]) != TYPE_DICTIONARY:
 			continue
@@ -459,6 +544,16 @@ static func validate(d: Dictionary) -> Dictionary:
 		if (etype == "grant_shield" or etype == "attack_buff") and dur <= 0:
 			errs.append(_e("DATA_RANGE", p + ".effect.duration_ticks", id, "보호막/버프 duration 은 양수"))
 		_enum(ps, "passive_id", ["sociopath", "greedy", "none"], p, id, errs)
+		# PR2: 활성/비활성 플래그. 비활성 성향도 ID·이름·효과 데이터는 보존한다.
+		if _bool(ps, "enabled", p, id, errs):
+			active_cnt += 1
+		else:
+			inactive_cnt += 1
+		if ps.has("recruit_candidate_add"):
+			_int(ps, "recruit_candidate_add", p, id, errs, 0, 3)
+	if pers_a.size() == 10 and (active_cnt != ACTIVE_PERSONALITY_COUNT or inactive_cnt != 10 - ACTIVE_PERSONALITY_COUNT):
+		errs.append(_e("DATA_COUNT", "personalities.enabled", "", "활성 성향은 정확히 %d종, 비활성 %d종이어야 함 (활성 %d / 비활성 %d)" % [
+			ACTIVE_PERSONALITY_COUNT, 10 - ACTIVE_PERSONALITY_COUNT, active_cnt, inactive_cnt]))
 	var covered: Dictionary = {}
 	for i in range(pairs_a.size()):
 		if typeof(pairs_a[i]) != TYPE_DICTIONARY:

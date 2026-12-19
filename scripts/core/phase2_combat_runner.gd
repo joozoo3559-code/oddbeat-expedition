@@ -4,7 +4,8 @@ extends RefCounted
 ## - Node/SceneTree/delta 를 모르는 순수 로직. 논리 단위는 50ms 정수 틱(20Hz), 시간은 tick:int 만 사용.
 ## - 같은 데이터·파티·편성·seed → 같은 events[] / 최종 상태(난수는 환경 예고 열 선택 1곳뿐, xorshift32).
 ## - PR1: 장비 스킬·기본 공격·보호막·회복, 적 기본/특수(예고), 환경(서리 기둥), 승패.
-##   성향 반응 연쇄·배지·종족/성향 상극·고립·광란은 PR2 (사건 N/W/스킬 태그는 로그만 남긴다).
+##   성향 반응 연쇄·배지·종족/성향 상극·고립·광란은 PR2: 파티 정의에 race_id/personality_id 가 있을 때만 켜진다.
+##   둘 다 없는 파티(PR1 방식)는 완전 중립 — 배지·상극·반응 없이 PR1 과 결과가 100% 같다(사건 태그는 로그만).
 ##
 ## 사용:
 ##   var r = Runner.new(data)                       # data = Phase2DataValidator.load_file().data
@@ -12,7 +13,8 @@ extends RefCounted
 ##   var result = r.run_to_end()                    # "WIN" / "LOSS" / "TIMEOUT"
 ##   r.events / r.log_lines() / r.final_state() / r.get_result()
 ##
-## 파티 정의(테스트용 직접 주입): {entity_id, class_id, k, slot, gear:{weapon_id, xp, options:{sword,bow,staff,shield}}}
+## 파티 정의(테스트용 직접 주입): {entity_id, race_id?, class_id, personality_id?, k, slot, gear:{weapon_id, xp, options:{sword,bow,staff,shield}}}
+##   race_id/personality_id 는 선택. 있는데 모르는 ID(또는 비활성 성향)면 setup 이 DATA_BAD_ENUM 으로 거부한다.
 ##   (gear 가 없으면 최상위 weapon_id 로 xp0·옵션0 장비를 만든다)
 ##
 ## 이벤트 필드(§7.1): event_type, tick, action_order, actor_id, target_id, skill_id|null, raw_coeff_or_fixed,
@@ -22,9 +24,11 @@ extends RefCounted
 const CoreRules = preload("res://scripts/core/phase2_core_rules.gd")
 const Rng = preload("res://scripts/core/phase2_rng.gd")
 const Validator = preload("res://scripts/core/phase2_data_validator.gd")
+const Synergy = preload("res://scripts/core/phase2_synergy.gd")
 
 var data: Dictionary = {}
 var rules                       # CoreRules
+var syn                         # Synergy (조합 규칙: 배지·상극·고립·반응 후보)
 var max_ticks: int = 1200
 var slot_defs: Dictionary = {}  # slot id -> {id,index,col,row}
 var slot_by_index: Array = []
@@ -51,11 +55,19 @@ var pending_specials: Array = []
 var pending_envs: Array = []
 var env_rng                     # Rng
 var _ready_to_run: bool = false
+# ── PR2: 조합 스냅샷(전투 시작 시 고정) ──
+var has_personality: bool = false    # 성향이 하나라도 있으면 반응 연쇄·동적 상태를 켠다
+var start_snapshot: Dictionary = {}  # Synergy.compute_party 결과(배지·간선·유닛 스탯) — 미리보기와 같은 값
+var active_badges: Array = []
+var edge_info: Array = []
+var blocked_edges: Dictionary = {}   # "slotA|slotB" -> true (연쇄 차단 간선)
+var _status_sig: Dictionary = {}     # unit id -> 마지막으로 알린 상태 서명
 
 
 func _init(d: Dictionary) -> void:
 	data = d
 	rules = CoreRules.new(d)
+	syn = Synergy.new(d, rules)
 	max_ticks = int(d["constants"]["max_ticks"])
 	for s in d["slots"]:
 		slot_defs[s["id"]] = s
@@ -163,7 +175,8 @@ func _err(errs: Array, code: String, path: String, id: String, msg: String) -> v
 
 ## 파티·편성을 검사하고 전투 초기 상태(t=0)를 만든다. 반환 {ok, errors}.
 ## n=0 이면 파티 인원을 쓴다. n 이 주어지면 파티 인원과 같아야 한다(출전 인원 = 보유 인원).
-func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1) -> Dictionary:
+## meta: 영구 강화 랭크 {meta_hp, meta_atk}(선택, 기본 0).
+func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1, meta: Dictionary = {}) -> Dictionary:
 	var errs: Array = []
 	_ready_to_run = false
 	if not encounters.has(encounter_id):
@@ -194,6 +207,14 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1) -> 
 		var cls: String = str(def.get("class_id", ""))
 		if not rules.classes.has(cls):
 			_err(errs, "DATA_BAD_ENUM", p + ".class_id", id, "알 수 없는 직업 '%s'" % cls)
+		var race_id: String = ""
+		var pers_id: String = ""
+		for key in ["race_id", "personality_id"]:
+			if def.has(key) and typeof(def[key]) != TYPE_STRING:
+				_err(errs, "DATA_BAD_ENUM", p + "." + key, id, "%s 는 문자열이어야 함" % key)
+		race_id = str(def.get("race_id", ""))
+		pers_id = str(def.get("personality_id", ""))
+		syn.check_ids(race_id, pers_id, p, id, errs)
 		var slot_id: String = str(def.get("slot", ""))
 		if not slot_defs.has(slot_id):
 			_err(errs, "PREPARE_BAD_SLOTS", p + ".slot", id, "알 수 없는 슬롯 '%s'" % slot_id)
@@ -227,7 +248,7 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1) -> 
 				ov = 0
 			opts[ok_] = ov
 		gear = {"weapon_id": wid, "xp": xp, "options": opts}
-		built.append({"id": id, "class_id": cls, "slot_id": slot_id, "k": k, "gear": gear})
+		built.append({"id": id, "race_id": race_id, "class_id": cls, "personality_id": pers_id, "slot_id": slot_id, "k": k, "gear": gear})
 	if not errs.is_empty():
 		return {"ok": false, "errors": errs}
 
@@ -248,8 +269,17 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1) -> 
 	env_rng = Rng.new(seed_in, int(data["rng"]["environment_salt"]))
 	allies = []
 	enemies = []
+	_status_sig = {}
+	start_snapshot = syn.compute_party(built, meta)
+	active_badges = start_snapshot["badges"]
+	edge_info = start_snapshot["edges"]
+	blocked_edges = syn.blocked_map(edge_info)
+	has_personality = false
 	for b in built:
-		allies.append(_build_ally(b))
+		if b["personality_id"] != "":
+			has_personality = true
+	for snap in start_snapshot["units"]:
+		allies.append(_build_ally(snap))
 	allies.sort_custom(func(x, y): return int(x["index"]) < int(y["index"]))
 	for en in encounter["enemies"]:
 		enemies.append(_build_enemy(en))
@@ -262,39 +292,39 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1) -> 
 		_emit("unit_init", {"actor_id": u["id"], "hp_after": u["hp"], "payload": {"team": "ally", "slot": u["slot_id"],
 			"class_id": u["class_id"], "weapon_id": u["weapon_id"], "k": u["k"], "g": u["g"], "max_hp": u["max_hp"],
 			"atk_pct": u["atk_pct"], "skill_extra": u["skill_extra"], "row_out": u["row_out"], "incoming_pct": u["incoming_pct"],
-			"basic_ticks": u["basic_ticks"], "skill_ticks": u["skill_ticks"], "skill_id": u["skill_id"], "a0": u["a0"]}})
+			"basic_ticks": u["basic_ticks"], "skill_ticks": u["skill_ticks"], "skill_id": u["skill_id"], "a0": u["a0"]}.merged(_init_extra(u))})
 	for u in enemies:
 		_emit("unit_init", {"actor_id": u["id"], "hp_after": u["hp"], "payload": {"team": "enemy", "slot": u["slot_id"],
 			"enemy_id": u["enemy_id"], "max_hp": u["max_hp"], "basic_ticks": u["basic_ticks"]}})
+	if has_personality or not active_badges.is_empty():
+		_emit_synergy_start()
 	_ready_to_run = true
 	return {"ok": true, "errors": []}
 
 
-func _build_ally(b: Dictionary) -> Dictionary:
-	var cl: Dictionary = rules.classes[b["class_id"]]
-	var slot: Dictionary = slot_defs[b["slot_id"]]
-	var row_kind: String = String(b["slot_id"]).substr(0, 1)
-	var gear: Dictionary = b["gear"]
-	var terms: Dictionary = rules.gear_terms(gear)
-	var rm: Dictionary = rules.row_mods(b["class_id"], row_kind, gear["weapon_id"])
-	terms["row_in"] = rm["incoming_add"]
-	terms["row_period"] = rm["period_add"]
-	var sk: Dictionary = rules.skill_for(b["class_id"], gear["weapon_id"])
-	var mhp: int = rules.max_hp(int(cl["hp"]), int(b["k"]), terms)
-	var bt: int = rules.basic_ticks(int(cl["basic_ticks"]), terms)
-	var st: int = rules.skill_ticks(int(sk["cd_ticks"]), terms)
-	return {
-		"id": b["id"], "team": "ally", "slot_id": b["slot_id"], "index": int(slot["index"]),
-		"col": int(slot["col"]), "row": int(slot["row"]), "row_kind": row_kind,
-		"class_id": b["class_id"], "weapon_id": gear["weapon_id"], "k": b["k"], "g": int(terms["g"]), "gear": gear,
-		"terms": terms, "a0": int(cl["atk"]), "h0": int(cl["hp"]),
-		"max_hp": mhp, "hp": mhp, "shield": 0, "shield_expires_at": 0,
-		"react_atk": 0, "react_atk_expires_at": 0,
-		"atk_pct": rules.atk_pct(int(b["k"]), terms), "skill_extra": rules.skill_extra(terms),
-		"crowd_factor": rules.crowd_factor(false), "row_out": int(rm["out_pct"]), "incoming_pct": rules.incoming_pct(terms),
-		"basic_ticks": bt, "skill_ticks": st, "basic_target": cl["basic_target"], "skill_id": sk["id"],
-		"next_basic": bt, "next_skill": st, "next_react": 0,
-	}
+## 조합 스냅샷(Synergy.compute_party)의 유닛 스탯에 전투 런타임 필드를 얹는다. 스탯은 미리보기와 같은 값이다.
+func _build_ally(snap: Dictionary) -> Dictionary:
+	var u: Dictionary = snap.duplicate()
+	u["team"] = "ally"
+	u["shield"] = 0
+	u["shield_expires_at"] = 0
+	u["react_atk"] = 0
+	u["react_atk_expires_at"] = 0
+	u["next_basic"] = int(snap["basic_ticks"])
+	u["next_skill"] = int(snap["skill_ticks"])
+	u["next_react"] = 0
+	u["rage_until"] = 0
+	return u
+
+
+## PR2 에서 늘어난 unit_init 페이로드(성향 파티일 때만). 중립 파티는 PR1 과 동일.
+func _init_extra(u: Dictionary) -> Dictionary:
+	if u["race_id"] == "" and u["personality_id"] == "":
+		return {}
+	return {"race_id": u["race_id"], "personality_id": u["personality_id"], "collision_atk": u["collision_atk"],
+		"collision_period": u["collision_period"], "crowd_factor": u["crowd_factor"], "isolated": u["isolated"],
+		"frenzy": u["frenzy"], "display_attack": u["display_attack"], "alive_neighbors": u["alive_neighbors"],
+		"recruit_candidate_add": u["recruit_candidate_add"]}
 
 
 func _build_enemy(en: Dictionary) -> Dictionary:
@@ -431,6 +461,9 @@ func step_tick() -> bool:
 		return false
 	tick += 1
 	_phase_expire()
+	_refresh_all()
+	if _phase_escape():
+		return true
 	_phase_telegraph()
 	if _phase_hits():
 		return true
@@ -448,6 +481,9 @@ func _phase_expire() -> void:
 		var gone: Array = rules.expire(u, tick)
 		for g in gone:
 			_emit(g + "_expire", {"actor_id": u["id"], "hp_after": u["hp"]})
+		if int(u.get("rage_until", 0)) > 0 and tick >= int(u["rage_until"]):
+			u["rage_until"] = 0
+			_emit("rage_end", {"actor_id": u["id"], "hp_after": u["hp"], "payload": {"slot": u["slot_id"]}})
 
 
 # ② 환경 → 적 특수 예고
@@ -468,12 +504,16 @@ func _phase_telegraph() -> void:
 				return
 
 
-func _emit_root(tag: String, origin: Dictionary, enemy_unit) -> void:
+func _emit_root(tag: String, origin: Dictionary, enemy_unit, skill_id = null) -> void:
 	var rid: int = next_root_id
 	next_root_id += 1
+	# 크라우디드 소시오패스가 발행한 사건은 폐기(반응 자격 없음, 스펙 §2.3-1). 중립 파티는 해당 없음.
+	var discarded: bool = has_personality and bool(origin.get("crowded", false))
 	_emit("root", {"actor_id": origin["id"], "target_id": null if enemy_unit == null else enemy_unit["id"],
-		"reaction_tag": tag, "root_id": rid, "depth": 0, "outcome": "logged",
+		"skill_id": skill_id, "reaction_tag": tag, "root_id": rid, "depth": 0, "outcome": "discarded" if discarded else "logged",
 		"payload": {"origin_slot": origin["slot_id"], "enemy_slot": null if enemy_unit == null else enemy_unit["slot_id"]}})
+	if has_personality and not discarded:
+		_run_chain(rid, tag, origin, enemy_unit)
 
 
 func _telegraph_env(hit_tick: int) -> void:
@@ -552,6 +592,12 @@ func _phase_hits() -> bool:
 			if int(t["hp"]) <= 0:
 				continue  # 예고 후 죽은 대상은 타격하지 않음(재표적 없음)
 			var dmg: int = rules.enemy_hit_damage(int(ps["raw"]), party_n, int(region["damage_pct"]), int(t["incoming_pct"]))
+			if t.get("personality_id", "") == "cautious":
+				# 침착함: 적 특수(예고 후 타격) 피해 50% 경감. 기본 공격·환경은 해당 없음.
+				var cut: int = CoreRules.fdiv(dmg * (100 - int(data["personality_balance"]["cautious_special_reduction_pct"])), 100)
+				_emit("cautious_guard", {"actor_id": t["id"], "target_id": en["id"], "raw": dmg, "damage": cut, "hp_after": t["hp"],
+					"payload": {"before": dmg, "after": cut, "text": str(data["ui_text"]["cautious_guard"]), "slot": t["slot_id"]}})
+				dmg = cut
 			_apply_hit(en, t, dmg, int(ps["raw"]), null, "enemy_special")
 		if _check_end():
 			return true
@@ -596,10 +642,12 @@ func _apply_hit(actor, target: Dictionary, dmg: int, raw: int, skill_id, cause: 
 	_emit("damage", {"actor_id": null if actor == null else actor["id"], "target_id": target["id"], "skill_id": skill_id,
 		"raw": raw, "damage": r["damage"], "shield_loss": r["shield_loss"], "hp_loss": r["hp_loss"], "hp_after": r["hp_after"],
 		"outcome": cause})
-	if int(target["hp"]) <= 0:
+	var down: bool = int(target["hp"]) <= 0
+	if down:
 		_emit("ko", {"actor_id": null if actor == null else actor["id"], "target_id": target["id"], "hp_after": 0, "outcome": cause})
-		return true
-	return false
+	if has_personality and target["team"] == "ally":
+		_after_ally_hit(target, int(r["hp_loss"]), down)
+	return down
 
 
 func _cast_skill(u: Dictionary) -> void:
@@ -630,15 +678,15 @@ func _cast_skill(u: Dictionary) -> void:
 			ht["hp"] = int(ht["hp"]) + healed
 			_emit("heal", {"actor_id": u["id"], "target_id": ht["id"], "skill_id": sk["id"], "raw": int(sk["heal_coeff"]),
 				"hp_after": ht["hp"], "outcome": "heal", "payload": {"amount": amount, "healed": healed}})
+			_refresh_all()
 	# ③ 자신 보호막
 	if int(sk["shield_amount"]) > 0:
 		_grant_shield(u, int(sk["shield_amount"]), int(sk["shield_ticks"]), sk["id"])
-	# ④ 생존 확인 → ⑤ 태그 발행(로그만, 반응은 PR2)
+	# ④ 생존 확인 → ⑤ 태그 발행(성향 파티는 같은 root 에서 반응 연쇄까지 즉시 처리)
 	if _check_end():
 		return
 	if int(u["hp"]) > 0:
-		_emit_root(sk["output_tag"], u, null if targets.is_empty() else targets[0])
-		events[events.size() - 1]["skill_id"] = sk["id"]
+		_emit_root(sk["output_tag"], u, null if targets.is_empty() else targets[0], sk["id"])
 
 
 func _grant_shield(u: Dictionary, amount: int, duration: int, skill_id) -> void:
@@ -681,3 +729,192 @@ func _cast_enemy_basic(en: Dictionary) -> void:
 		var dmg: int = rules.enemy_hit_damage(int(en["basic_damage"]), party_n, int(region["damage_pct"]), int(t["incoming_pct"]))
 		_apply_hit(en, t, dmg, int(en["basic_damage"]), null, "enemy_basic")
 	_check_end()
+
+
+# ───────────────────────── PR2: 동적 상태·성향 행동 ─────────────────────────
+
+func _allies_by_slot() -> Dictionary:
+	var m: Dictionary = {}
+	for u in allies:
+		m[u["slot_id"]] = u
+	return m
+
+
+## 살아 있는 이웃 수(고립/크라우디드/광란/인싸 분위기)·다혈질 폭주·일시 버프를 반영해 스탯을 다시 계산한다.
+## 이미 예약된 next_basic 은 건드리지 않는다(다음 예약에만 적용). 성향이 없는 파티는 아무것도 하지 않는다.
+func _refresh_all() -> void:
+	if not has_personality:
+		return
+	var by_slot: Dictionary = _allies_by_slot()
+	for u in allies:
+		if int(u["hp"]) <= 0:
+			continue
+		syn.apply_dynamic(u, syn.alive_neighbor_count(u["slot_id"], by_slot), tick < int(u["rage_until"]))
+	_emit_status_changes()
+
+
+func _status_flags(u: Dictionary) -> Dictionary:
+	return {"sociopath_crowded": bool(u["crowded"]), "sociopath_isolated": bool(u["isolated"]) and not bool(u["frenzy"]),
+		"sociopath_frenzy": bool(u["frenzy"]), "empath_lonely": u["mood"] == "lonely", "empath_party": u["mood"] == "party"}
+
+
+## 상태가 바뀐 유닛에 status 이벤트(켜짐/꺼짐)를 낸다. UI 말풍선·상태 표시용(판정에 영향 없음).
+func _emit_status_changes() -> void:
+	for u in allies:
+		if int(u["hp"]) <= 0 or u["personality_id"] == "":
+			continue
+		var now: Dictionary = _status_flags(u)
+		var old: Dictionary = _status_sig.get(u["id"], {})
+		for k in now.keys():
+			var was: bool = bool(old.get(k, false))
+			if bool(now[k]) != was:
+				_emit("status", {"actor_id": u["id"], "hp_after": u["hp"], "outcome": "on" if bool(now[k]) else "off",
+					"payload": {"kind": k, "text": str(data["ui_text"][k]), "slot": u["slot_id"],
+						"alive_neighbors": u["alive_neighbors"], "atk_pct": u["atk_pct"], "crowd_factor": u["crowd_factor"]}})
+		_status_sig[u["id"]] = now
+
+
+## 전투 시작 스냅샷 이벤트: 배지 목록·상극 간선·눈독 중(욕심쟁이)·초기 상태.
+func _emit_synergy_start() -> void:
+	var bids: Array = []
+	for b in active_badges:
+		bids.append(b["id"])
+	var reds: Array = []
+	for e in edge_info:
+		if e["red"]:
+			reds.append({"a": e["a"], "b": e["b"], "reasons": e["reasons"]})
+	_emit("synergy_start", {"payload": {"badges": bids, "red_edges": reds, "blocked": blocked_edges.keys()}})
+	_refresh_all()
+	for u in allies:
+		if u["personality_id"] == "greedy":
+			_emit("greedy_watch", {"actor_id": u["id"], "hp_after": u["hp"], "payload": {"text": str(data["ui_text"]["greedy_watch"]),
+				"slot": u["slot_id"], "greedy_bonus": int(u["terms"].get("greedy_bonus", 0))}})
+
+
+## 다혈질 폭주: 피격(hp_loss>0) 또는 아군 사망 시 공격·받는 피해 증가, 80틱(비중첩·재트리거 시 만료 갱신).
+func _after_ally_hit(target: Dictionary, hp_loss: int, down: bool) -> void:
+	if hp_loss > 0 and int(target["hp"]) > 0 and target["personality_id"] == "impulsive":
+		_trigger_rage(target, "hit")
+	if down:
+		for u in allies:
+			if u["id"] != target["id"] and int(u["hp"]) > 0 and u["personality_id"] == "impulsive":
+				_trigger_rage(u, "ally_ko")
+	_refresh_all()
+
+
+func _trigger_rage(u: Dictionary, cause: String) -> void:
+	var refreshed: bool = tick < int(u["rage_until"])
+	u["rage_until"] = tick + int(data["personality_balance"]["impulsive_rage_ticks"])
+	_emit("rage", {"actor_id": u["id"], "hp_after": u["hp"], "outcome": cause, "payload": {"slot": u["slot_id"],
+		"text": str(data["ui_text"]["impulsive_rage"]), "until": u["rage_until"], "refreshed": refreshed}})
+
+
+## 겁쟁이 전술 탈출: 살아 있는 아군이 자신 1명뿐이고 HP ≤ 30% 이면 다음 틱 시작(만료 직후·예고 전)에 ESCAPE 로 종료.
+## 즉사·강제 게임오버가 아니다(WIN/LOSS/TIMEOUT 과 구분). 장비는 보존, 서리 조각 보너스는 데이터에서.
+func _phase_escape() -> bool:
+	if not has_personality:
+		return false
+	var alive: Array = alive_allies()
+	if alive.size() != 1:
+		return false
+	var u: Dictionary = alive[0]
+	if u["personality_id"] != "coward":
+		return false
+	if int(u["hp"]) * 100 > int(u["max_hp"]) * int(data["personality_balance"]["coward_escape_hp_pct"]):
+		return false
+	_begin_action()
+	_emit("tactical_escape", {"actor_id": u["id"], "hp_after": u["hp"], "outcome": "ESCAPE", "payload": {
+		"gear_preserved": true, "shard_bonus": int(data["personality_balance"]["coward_escape_shard_bonus"]),
+		"text": str(data["ui_text"]["tactical_escape"]), "slot": u["slot_id"]}})
+	_finish("ESCAPE")
+	return true
+
+
+## 성향 반응 연쇄 §2.3: 최초 사건(depth 0) + 반응 depth 1~3(최대 4단계). 분기·동시 반응 없음.
+func _run_chain(rid: int, tag: String, origin: Dictionary, enemy_unit) -> void:
+	var reacted: Dictionary = {}
+	var by_slot: Dictionary = _allies_by_slot()
+	var cur: Dictionary = origin
+	var cur_tag: String = tag
+	var depth: int = 0
+	var count: int = 0
+	var stop: String = "no_candidate"
+	var tags: Array = [tag]
+	var reactors: Array = []
+	var max_depth: int = int(data["constants"]["max_depth"])
+	while true:
+		if finished:
+			stop = "combat_end"
+			break
+		if int(cur["hp"]) <= 0:
+			stop = "origin_dead"
+			break
+		if depth >= max_depth:
+			stop = "max_depth"
+			break
+		var reactor: Dictionary = syn.find_reactor(cur, cur_tag, tick, by_slot, reacted, blocked_edges)
+		var is_self: bool = false
+		if reactor.is_empty():
+			# 살아 있는 인접이 0 이고 depth 0 일 때만 자기 반응 1회. 인접이 있는데 후보가 없으면 자기 반응 금지.
+			if depth == 0 and syn.alive_neighbor_count(cur["slot_id"], by_slot) == 0 and syn.can_react(cur, cur_tag, tick):
+				reactor = cur
+				is_self = true
+			else:
+				break
+		reacted[reactor["id"]] = true
+		reactor["next_react"] = tick + int(data["constants"]["reaction_cd"])
+		depth += 1
+		count += 1
+		var out_tag: String = _apply_reaction(reactor, cur, enemy_unit, rid, depth, cur_tag, is_self)
+		tags.append(out_tag)
+		reactors.append(reactor["id"])
+		cur_tag = out_tag
+		if is_self:
+			stop = "self_reaction"
+			break
+		cur = reactor
+	if count > 0:
+		_emit("chain_end", {"actor_id": cur["id"], "reaction_tag": cur_tag, "root_id": rid, "depth": depth, "outcome": stop,
+			"payload": {"reactions": count, "stop_reason": stop, "tags": tags, "reactors": reactors}})
+
+
+## 반응 1회 실행. 반환 = 출력 태그. 고정 피해는 적, 보호막/버프는 self 또는 직전 origin(사건 발행자).
+func _apply_reaction(reactor: Dictionary, origin: Dictionary, enemy_unit, rid: int, depth: int, in_tag: String, is_self: bool) -> String:
+	_begin_action()
+	var pdef: Dictionary = syn.pers[reactor["personality_id"]]
+	var ef: Dictionary = pdef["effect"]
+	var out_tag: String = str(pdef["output_tag"])
+	var amount: int = int(ef["amount"])
+	var target: Dictionary = {}
+	if ef["type"] == "fixed_damage":
+		if enemy_unit != null and int(enemy_unit["hp"]) > 0:
+			target = enemy_unit
+		else:
+			var pick: Array = select_targets(int(reactor["row"]), "FRONT", enemies)
+			if not pick.is_empty():
+				target = pick[0]
+	else:
+		target = reactor if ef["target"] == "self" else origin
+	_emit("reaction", {"actor_id": reactor["id"], "target_id": null if target.is_empty() else target["id"], "raw": amount,
+		"reaction_tag": out_tag, "root_id": rid, "depth": depth, "outcome": "self" if is_self else "relay",
+		"payload": {"personality_id": reactor["personality_id"], "in_tag": in_tag, "out_tag": out_tag, "effect": ef["type"],
+			"origin_id": origin["id"], "self": is_self, "slot": reactor["slot_id"], "origin_slot": origin["slot_id"]}})
+	if not target.is_empty():
+		match ef["type"]:
+			"fixed_damage":
+				_apply_hit(reactor, target, rules.fixed_damage(amount, int(target["incoming_pct"])), amount, null, "reaction")
+			"grant_shield":
+				var replaced: bool = rules.grant_shield(target, amount, int(ef["duration_ticks"]), tick)
+				_emit("shield" if replaced else "shield_kept", {"actor_id": reactor["id"], "target_id": target["id"], "raw": amount,
+					"hp_after": target["hp"], "reaction_tag": out_tag, "root_id": rid, "depth": depth,
+					"outcome": "replaced" if replaced else "kept", "payload": {"remaining": target["shield"],
+						"expires_at": target["shield_expires_at"], "cause": "reaction"}})
+			"attack_buff":
+				if amount >= int(target.get("react_atk", 0)):
+					target["react_atk"] = amount
+					target["react_atk_expires_at"] = tick + int(ef["duration_ticks"])
+				_refresh_all()
+				_emit("buff", {"actor_id": reactor["id"], "target_id": target["id"], "raw": amount, "hp_after": target["hp"],
+					"root_id": rid, "depth": depth, "outcome": "react_atk", "payload": {"expires_at": target["react_atk_expires_at"]}})
+	_check_end()
+	return out_tag
