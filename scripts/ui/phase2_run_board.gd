@@ -88,6 +88,8 @@ var recruit_reroll_button: Button        # 영입 후보 리롤(전리품 리롤
 var sell_button: Button
 var coins_label: Label
 var jackpot_labels: Dictionary = {}      # cand id -> Label(`잭팟!` / `솔로 잭팟`)
+var jackpot_pulses: Dictionary = {}      # cand id -> {glow, tween} (잭팟 카드 펄스)
+var _jackpot_sfx_key: String = ""
 var jackpot_cards: Dictionary = {}       # cand id -> {jackpot:bool, solo_jackpot:bool}
 var recruit_cost_labels: Dictionary = {}
 var train_cost_labels: Dictionary = {}
@@ -299,6 +301,7 @@ func _clear_content() -> void:
 	sell_price_label = null
 	jackpot_labels.clear()
 	jackpot_cards.clear()
+	jackpot_pulses.clear()
 	recruit_cost_labels.clear()
 	train_cost_labels.clear()
 	lobby_button = null
@@ -370,6 +373,9 @@ func all_texts(node: Node = null) -> Array:
 
 # ───────────────────────── 로비 ─────────────────────────
 
+const PULSE_MIN := 0.55
+const PULSE_MAX := 1.0
+const PULSE_SEC := 1.0
 const NODE_X0 := 40.0
 const NODE_DX := 410.0
 const NODE_Y0 := 132.0
@@ -578,7 +584,9 @@ func show_draft() -> void:
 	_clear_content()
 	_topbar("DRAFT")
 	var cands: Array = run["pending_candidates"]
-	_label(_content, T("run_draft_title"), 28, Color("#f2f6ff"), Vector2(40, 70), 1200)
+	var picks: int = rr.start_pick_count(run)
+	var title: String = T("run_draft_title") if picks <= 1 else T("run_draft_title_multi", {"n": picks, "a": run["roster"].size() + 1})
+	_label(_content, title, 28, Color("#f2f6ff"), Vector2(40, 70), 1200)
 	var n: int = cands.size()
 	var cw: float = 300.0 if n <= 3 else 262.0
 	var gap: float = 36.0 if n <= 3 else 24.0
@@ -680,6 +688,11 @@ func confirm_start() -> bool:
 	selected_id = ""
 	_save()
 	_sfx("click")
+	if str(run["phase"]) == "START_DRAFT":   # 시작 대원을 더 골라야 함(최대 인원 5명 해금)
+		cand_selected = ""
+		starter_weapon = ""
+		show_draft()
+		return true
 	show_prep()
 	return true
 
@@ -1506,6 +1519,7 @@ func _build_pick() -> void:
 	var cands: Array = run["pending_candidates"]
 	_label(_content, T("run_cand_count", {"n": cands.size()}), 13, DIM_INK, Vector2(770, 128), 470, 18)
 	var cy: float = 150.0
+	var any_jackpot: bool = false
 	var cstep: float = minf(68.0, 330.0 / float(maxi(cands.size(), 1)))
 	for c in cands:
 		var cid: String = str(c["entity_id"])
@@ -1516,8 +1530,11 @@ func _build_pick() -> void:
 		if bool(jp["jackpot"]):
 			border = GOLD
 			bw = 3
+			any_jackpot = true
 		var pc := _panel(_content, Vector2(770, cy), Vector2(470, cstep - 4.0), Color(0.07, 0.1, 0.18, 0.9), border, bw)
 		_cand_mini_small(pc, c, cstep - 4.0)
+		if bool(jp["jackpot"]):
+			_add_pulse(pc, cid, Vector2(470, cstep - 4.0))
 		recruit_buttons[cid] = _button(pc, T("run_btn_recruit"), Vector2(368, 6), Vector2(90, 32), 16, pick_recruit.bind(cid))
 		recruit_cost_labels[cid] = _label(pc, T("tavern_cost", {"n": rr.recruit_cost(run)}), 13, GOLD, Vector2(372, 40), 90, 18)
 		if bool(jp["jackpot"]):
@@ -1525,6 +1542,11 @@ func _build_pick() -> void:
 		elif bool(jp["solo_jackpot"]):
 			jackpot_labels[cid] = _label(pc, T("tavern_solo_jackpot"), 12, Color("#ffe9a8"), Vector2(290, cstep - 26.0), 80, 18)
 		cy += cstep
+	# 후보 한 벌(목록)당 한 번만: 첫 표시(판매/교체/흡수 직후)와 리롤 모두 이 경로
+	var key: String = ",".join(cands.map(func(c): return str(c["entity_id"]) + str(c["race_id"]) + str(c["class_id"]) + str(c["gear"]["weapon_id"])))
+	if any_jackpot and key != _jackpot_sfx_key:
+		_sfx("chain")
+	_jackpot_sfx_key = key if any_jackpot else ""
 	var ry: float = 490.0
 	recruit_reroll_button = _button(_content, T("tavern_btn_reroll"), Vector2(770, ry), Vector2(110, 38), 17, reroll_candidates)
 	var rc: int = rr.reroll_cost(run)
@@ -1532,6 +1554,18 @@ func _build_pick() -> void:
 	_label(_content, T("tavern_reroll_hint"), 12, DIM_INK, Vector2(770, ry + 44), 470, 32)
 	if rr.coins_of(run) < rr.recruit_cost(run):
 		_label(_content, T("tavern_need_coins", {"n": rr.recruit_cost(run)}), 12, YELLOW, Vector2(1010, ry + 10), 230, 34)
+
+
+## 잭팟 카드 위에 금색 테두리 오버레이를 얹고 알파만 천천히 오르내린다(Tween · CPU · 셰이더/흔들림 없음).
+func _add_pulse(card: Control, cid: String, sz: Vector2) -> void:
+	var glow := _panel(card, Vector2.ZERO, sz, Color(1, 0.82, 0.3, 0.0), GOLD, 3)
+	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	glow.modulate.a = PULSE_MAX
+	var tw: Tween = glow.create_tween()
+	tw.set_loops()
+	tw.tween_property(glow, "modulate:a", PULSE_MIN, PULSE_SEC * 0.5).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(glow, "modulate:a", PULSE_MAX, PULSE_SEC * 0.5).set_trans(Tween.TRANS_SINE)
+	jackpot_pulses[cid] = {"glow": glow, "tween": tw}
 
 
 func reroll_candidates() -> bool:
@@ -1545,11 +1579,7 @@ func reroll_candidates() -> bool:
 	_sfx("click")
 	message = ""
 	_save()
-	show_reward()
-	for cid in jackpot_cards.keys():
-		if bool(jackpot_cards[cid]["jackpot"]):
-			_sfx("chain")
-			break
+	show_reward()   # 잭팟 효과음·펄스는 후보를 그리는 _build_pick 이 한 번만 처리한다
 	return true
 
 

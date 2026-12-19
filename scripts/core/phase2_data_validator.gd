@@ -32,7 +32,7 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"meta_label_meta_hp", "meta_label_meta_atk", "meta_label_unlock_start4", "meta_label_unlock_recruit4",
 	"meta_label_unlock_loot_reroll", "meta_label_unlock_starter", "meta_desc_meta_hp", "meta_desc_meta_atk",
 	"meta_desc_unlock_start4", "meta_desc_unlock_recruit4", "meta_desc_unlock_loot_reroll",
-	"meta_desc_unlock_starter", "run_draft_title", "run_draft_confirm", "run_starter_title", "run_unit_line",
+	"meta_desc_unlock_starter", "run_draft_title", "run_draft_title_multi", "run_draft_confirm", "run_starter_title", "run_unit_line",
 	"run_unit_pers", "run_unit_weapon", "run_unit_grade", "run_progress", "run_prep_hint", "run_place_hint",
 	"run_need_place", "run_auto", "run_start", "run_battling", "run_sound_on", "run_sound_off",
 	"run_btn_reward", "run_btn_settle", "run_loot_title", "run_drop_line", "run_btn_replace", "run_btn_absorb",
