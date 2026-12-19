@@ -11,9 +11,13 @@ extends RefCounted
 ##
 ## run:     {run_id, seed, rules_revision, mode_id, e, phase, roster, slots, cleared_count, meta_snapshot,
 ##           rng_states, rng_counts, pending_loot, pending_candidates, reward_step, loot_reroll_remaining, settled,
-##           (추가) next_unit_serial, combat_seed, outcome, shard_gained}
+##           (추가) next_unit_serial, combat_seed, outcome, shard_gained,
+##           (PR4a) coins(한정 동전·런 안에서만), rerolls_used(이번 보상 리롤 횟수)}
 ## unit:    {entity_id, race_id, class_id, personality_id, k, gear:{weapon_id, xp, options:{sword,bow,staff,shield}}}
-## profile: {profile_version, shard, upgrades:{…6종}, next_run_serial, last_settled_run_id}
+## profile: {profile_version, shard, upgrades:{…6종}, next_run_serial, last_settled_run_id, (PR4a) node_ranks:{신규 5노드}}
+##
+## PR4a: 3갈래 노드 트리(meta.node_tree) · 여관 상점(tavern: 동전·판매·리롤·잭팟) · 파티 4→5명 해금.
+##   추가 오류 코드: NODE_LOCKED(선행 노드 미해금) · COIN_INSUFFICIENT(동전 부족)
 
 const CoreRules = preload("res://scripts/core/phase2_core_rules.gd")
 const Rng = preload("res://scripts/core/phase2_rng.gd")
@@ -22,7 +26,7 @@ const Preview = preload("res://scripts/core/phase2_preview.gd")
 const Runner = preload("res://scripts/core/phase2_combat_runner.gd")
 const Validator = preload("res://scripts/core/phase2_data_validator.gd")
 
-const PROFILE_VERSION: int = 1
+const PROFILE_VERSION: int = 2   # 2 = node_ranks 추가(1 은 불러올 때 0 으로 이전)
 const MASK32: int = 0xffffffff
 const COMBAT_SEED_MUL: int = 2654435761   # 전투 씨앗 파생용 곱(Knuth) — 파생식 자체는 코드 규약, 수치 규칙 아님
 
@@ -32,6 +36,7 @@ const STREAMS: Array = ["start", "recruit", "loot"]
 const OUTCOMES: Array = ["WIN", "LOSS", "TIMEOUT", "ESCAPE", "ABANDON"]
 const MODE_REPLACE: String = "replace"
 const MODE_ABSORB: String = "absorb"
+const MODE_SELL: String = "sell"
 
 var data: Dictionary = {}
 var rules                       # CoreRules
@@ -46,6 +51,10 @@ var _pool: Array = []           # 후보 풀(384 튜플)
 var _mode_by_id: Dictionary = {}
 var _enc_by_id: Dictionary = {}
 var _region_by_id: Dictionary = {}
+var tavern: Dictionary = {}               # 여관 상점 수치(데이터)
+var node_defs: Array = []                 # meta.node_tree.nodes (데이터 순서)
+var node_by_id: Dictionary = {}
+var new_node_ids: Array = []              # 기존 6종이 아닌 신규 노드(랭크 저장처 = profile.node_ranks)
 
 
 func _init(d: Dictionary) -> void:
@@ -70,6 +79,12 @@ func _init(d: Dictionary) -> void:
 		_enc_by_id[str(e["id"])] = e
 	for r in d["regions"]:
 		_region_by_id[str(r["id"])] = r
+	tavern = d["tavern"]
+	node_defs = d["meta"]["node_tree"]["nodes"]
+	for nd in node_defs:
+		node_by_id[str(nd["id"])] = nd
+		if not upgrade_by_id.has(str(nd["id"])):
+			new_node_ids.append(str(nd["id"]))
 	_pool = build_pool()
 
 
@@ -87,7 +102,22 @@ func new_profile() -> Dictionary:
 	var ups: Dictionary = {}
 	for u in upgrades:
 		ups[str(u["id"])] = 0
-	return {"profile_version": PROFILE_VERSION, "shard": 0, "upgrades": ups, "next_run_serial": 1, "last_settled_run_id": null}
+	var nr: Dictionary = {}
+	for id in new_node_ids:
+		nr[id] = 0
+	return {"profile_version": PROFILE_VERSION, "shard": 0, "upgrades": ups, "next_run_serial": 1, "last_settled_run_id": null, "node_ranks": nr}
+
+
+## 구버전 프로필(node_ranks 없음)을 제자리에서 이전한다: 없으면 신규 노드 랭크 0. 이미 있으면 빠진 키만 0 으로 채운다.
+func migrate_profile(p: Dictionary) -> Dictionary:
+	if typeof(p.get("node_ranks", null)) != TYPE_DICTIONARY:
+		p["node_ranks"] = {}
+	for id in new_node_ids:
+		if not p["node_ranks"].has(id):
+			p["node_ranks"][id] = 0
+	if typeof(p.get("profile_version", null)) == TYPE_INT and int(p["profile_version"]) < PROFILE_VERSION:
+		p["profile_version"] = PROFILE_VERSION
+	return p
 
 
 func upgrade_rank(profile: Dictionary, id: String) -> int:
@@ -135,6 +165,113 @@ func buy_upgrade(profile: Dictionary, id: String, in_run: bool = false) -> Dicti
 	profile["shard"] = int(profile["shard"]) - int(c["cost"])
 	profile["upgrades"][id] = upgrade_rank(profile, id) + 1
 	return {"ok": true, "errors": [], "shard": int(profile["shard"]), "rank": upgrade_rank(profile, id), "cost": int(c["cost"])}
+
+
+# ───────────────────────── 3갈래 노드 트리 (PR4a) ─────────────────────────
+## 기존 6종 노드는 id = 업그레이드 id(랭크는 profile.upgrades), 신규 5종은 profile.node_ranks. 비용·최대 랭크는 노드 데이터.
+## 선행(requires): 나열된 노드가 모두 랭크 1 이상이어야 구매할 수 있다. buy_upgrade 는 PR3 계약 그대로(선행 없음).
+
+func node_rank(profile: Dictionary, id: String) -> int:
+	if upgrade_by_id.has(id):
+		return upgrade_rank(profile, id)
+	var nr = profile.get("node_ranks", {})
+	return int(nr.get(id, 0)) if typeof(nr) == TYPE_DICTIONARY else 0
+
+
+func node_max_rank(id: String) -> int:
+	return int(node_by_id[id]["max_rank"]) if node_by_id.has(id) else 0
+
+
+## 다음 단계 비용. 최대 랭크이거나 모르는 노드면 -1.
+func node_next_cost(profile: Dictionary, id: String) -> int:
+	if not node_by_id.has(id):
+		return -1
+	var rank: int = node_rank(profile, id)
+	var costs: Array = node_by_id[id]["costs"]
+	if rank >= int(node_by_id[id]["max_rank"]) or rank >= costs.size():
+		return -1
+	return int(costs[rank])
+
+
+## 아직 해금하지 않은 선행 노드 ID 목록.
+func node_missing_requires(profile: Dictionary, id: String) -> Array:
+	var out: Array = []
+	if not node_by_id.has(id):
+		return out
+	for r in node_by_id[id]["requires"]:
+		if node_rank(profile, str(r)) < 1:
+			out.append(str(r))
+	return out
+
+
+func node_label(id: String) -> String:
+	return str(ui_text.get("meta_label_" + id, id))
+
+
+## 구매 가능 여부: {ok, code, cost, reason}. 코드 순서: META_IN_RUN → DATA_MISSING_REF → DATA_RANGE(최대) → NODE_LOCKED → META_INSUFFICIENT.
+func can_buy_node(profile: Dictionary, id: String, in_run: bool = false) -> Dictionary:
+	if in_run:
+		return {"ok": false, "code": "META_IN_RUN", "cost": -1, "reason": "원정 중에는 구매할 수 없음"}
+	if not node_by_id.has(id):
+		return {"ok": false, "code": "DATA_MISSING_REF", "cost": -1, "reason": "알 수 없는 노드"}
+	var cost: int = node_next_cost(profile, id)
+	if cost < 0:
+		return {"ok": false, "code": "DATA_RANGE", "cost": -1, "reason": str(ui_text.get("run_max_rank", "최대 랭크"))}
+	var miss: Array = node_missing_requires(profile, id)
+	if not miss.is_empty():
+		var names: Array = []
+		for m in miss:
+			names.append(node_label(str(m)))
+		return {"ok": false, "code": "NODE_LOCKED", "cost": cost, "reason": str(ui_text.get("node_locked", "먼저 {n} 해금")).replace("{n}", ", ".join(names))}
+	if int(profile["shard"]) < cost:
+		return {"ok": false, "code": "META_INSUFFICIENT", "cost": cost, "reason": str(ui_text.get("run_short", "")).replace("{n}", str(cost))}
+	return {"ok": true, "code": "", "cost": cost, "reason": ""}
+
+
+## 노드 상태: "done"(최대 랭크) · "locked"(선행 미해금) · "short"(조각 부족) · "buyable".
+func node_state(profile: Dictionary, id: String) -> String:
+	if not node_by_id.has(id):
+		return "locked"
+	if node_next_cost(profile, id) < 0:
+		return "done"
+	if not node_missing_requires(profile, id).is_empty():
+		return "locked"
+	if int(profile["shard"]) < node_next_cost(profile, id):
+		return "short"
+	return "buyable"
+
+
+## 노드 구매. 환불·취소 없음. 반환 {ok, errors, shard, rank, cost}.
+func buy_node(profile: Dictionary, id: String, in_run: bool = false) -> Dictionary:
+	var c: Dictionary = can_buy_node(profile, id, in_run)
+	if not c["ok"]:
+		return _fail(str(c["code"]), "profile.node." + id, id, str(c["reason"]))
+	profile["shard"] = int(profile["shard"]) - int(c["cost"])
+	if upgrade_by_id.has(id):
+		profile["upgrades"][id] = upgrade_rank(profile, id) + 1
+	else:
+		if typeof(profile.get("node_ranks", null)) != TYPE_DICTIONARY:
+			profile["node_ranks"] = {}
+		profile["node_ranks"][id] = node_rank(profile, id) + 1
+	return {"ok": true, "errors": [], "shard": int(profile["shard"]), "rank": node_rank(profile, id), "cost": int(c["cost"])}
+
+
+## 스냅샷의 노드 랭크(기존 6종은 최상위 키, 신규는 snapshot.nodes).
+func snap_rank(snapshot: Dictionary, id: String) -> int:
+	if upgrade_by_id.has(id):
+		return int(snapshot.get(id, 0))
+	var n = snapshot.get("nodes", {})
+	return int(n.get(id, 0)) if typeof(n) == TYPE_DICTIONARY else 0
+
+
+## 신규 노드 효과 합(랭크 × effect[field]). 스냅샷만 읽는다 — 런 중 변하지 않는다.
+func node_effect(snapshot: Dictionary, field: String) -> int:
+	var t: int = 0
+	for nd in node_defs:
+		var ef: Dictionary = nd.get("effect", {})
+		if ef.has(field):
+			t += snap_rank(snapshot, str(nd["id"])) * int(ef[field])
+	return t
 
 
 ## 업그레이드 합산 효과(스냅샷의 랭크 × 데이터 단계 효과).
@@ -244,12 +381,17 @@ func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo") -> D
 	var slots: Dictionary = {}
 	for sid in slot_ids:
 		slots[sid] = null
+	var nodes_snap: Dictionary = {}
+	for nid in new_node_ids:
+		nodes_snap[nid] = node_rank(profile, nid)
+	snap["nodes"] = nodes_snap
 	var run: Dictionary = {
 		"run_id": "run_%d" % serial, "seed": seed_v, "rules_revision": str(data["rules_revision"]), "mode_id": mode_id,
 		"e": 1, "phase": "START_DRAFT", "roster": [], "slots": slots, "cleared_count": 0, "meta_snapshot": snap,
 		"rng_states": {}, "rng_counts": {}, "pending_loot": null, "pending_candidates": [], "reward_step": "NONE",
 		"loot_reroll_remaining": _sum_effect(snap, "loot_reroll_per_run"), "settled": false,
-		"next_unit_serial": 1, "combat_seed": 0, "outcome": "", "shard_gained": 0}
+		"next_unit_serial": 1, "combat_seed": 0, "outcome": "", "shard_gained": 0,
+		"coins": int(tavern["start_coins"]) + node_effect(snap, "start_coins_add"), "rerolls_used": 0}
 	var salts: Dictionary = {"start": int(data["rng"]["start_salt"]), "recruit": int(data["rng"]["recruit_salt"]), "loot": int(data["rng"]["loot_salt"])}
 	for name in STREAMS:
 		var r = Rng.new(seed_v, int(salts[name]))
@@ -299,8 +441,10 @@ func mode_of(run: Dictionary) -> Dictionary:
 	return _mode_by_id[str(run["mode_id"])]
 
 
+## 최대 인원 = 모드 정원 + 노드(unlock_party5) 효과. 런 스냅샷 값만 쓰므로 런 중 변하지 않는다. 6칸 한도(max_party)를 넘지 않는다.
 func party_cap(run: Dictionary) -> int:
-	return int(mode_of(run)["party_cap"])
+	var add: int = node_effect(run["meta_snapshot"], "party_cap_add") if typeof(run.get("meta_snapshot", null)) == TYPE_DICTIONARY else 0
+	return mini(int(data["constants"]["max_party"]), int(mode_of(run)["party_cap"]) + add)
 
 
 func final_battle_no(run: Dictionary) -> int:
@@ -367,9 +511,10 @@ func place(run: Dictionary, entity_id: String, to_slot: String) -> Dictionary:
 	return {"ok": true, "errors": [], "kind": "swap"}
 
 
-## 자동 추천 배치(PR2 auto_place 그대로). 전원을 다시 배치한다.
+## 자동 추천 배치(PR4a: 80점 초보자 도우미 auto_place_beginner). 전원을 다시 배치한다.
+## 전수 최적 배치(PR2 auto_place)는 2막 체험 보드가 그대로 쓴다.
 func auto_place(run: Dictionary) -> Dictionary:
-	var res: Dictionary = pv.auto_place(run["roster"], meta_args(run), encounter_id_for(run) if str(run["phase"]) != "START_DRAFT" else "")
+	var res: Dictionary = pv.auto_place_beginner(run["roster"], meta_args(run), encounter_id_for(run) if str(run["phase"]) != "START_DRAFT" else "")
 	if not res["ok"]:
 		return res
 	for sid in slot_ids:
@@ -466,7 +611,9 @@ func finish_battle(profile: Dictionary, run: Dictionary, outcome: String, events
 				return r
 			run["phase"] = "REWARD"
 			run["reward_step"] = "LOOT"
-			return {"ok": true, "errors": [], "outcome": outcome, "next": "REWARD"}
+			run["rerolls_used"] = 0
+			run["coins"] = coins_of(run) + int(tavern["win_coins"])   # E1~E3 승리 보상: 여관 동전 지급(이월 가능)
+			return {"ok": true, "errors": [], "outcome": outcome, "next": "REWARD", "coins_gained": int(tavern["win_coins"])}
 	var st: Dictionary = settle(profile, run, outcome, escape_bonus_from(events) if outcome == "ESCAPE" else 0)
 	st["outcome"] = outcome
 	st["next"] = "SETTLE"
@@ -648,8 +795,10 @@ func has_greedy(run: Dictionary) -> bool:
 func claim_loot(run: Dictionary, recipient_id: String, mode: String) -> Dictionary:
 	if run["pending_loot"] == null or str(run["reward_step"]) != "LOOT":
 		return _fail("REWARD_ALREADY_CLAIMED", "pending_loot", str(run["run_id"]), "이미 받았거나 받을 전리품이 없음")
+	if mode == MODE_SELL:
+		return sell_loot(run)   # 판매는 욕심쟁이 훅을 거치지 않는다(동전으로만 받음)
 	if mode != MODE_REPLACE and mode != MODE_ABSORB:
-		return _fail("DATA_BAD_ENUM", "mode", mode, "교체/흡수 중 하나여야 함")
+		return _fail("DATA_BAD_ENUM", "mode", mode, "교체/흡수/판매 중 하나여야 함")
 	var u: Dictionary = unit_of(run, recipient_id)
 	if u.is_empty():
 		return _fail("DATA_MISSING_REF", "recipient", recipient_id, "현재 보유자만 받을 수 있음")
@@ -669,6 +818,138 @@ func claim_loot(run: Dictionary, recipient_id: String, mode: String) -> Dictiona
 	run["pending_loot"] = null
 	run["reward_step"] = "RECRUIT_OR_TRAIN"
 	_gen_recruit_candidates(run)
+	return res
+
+
+# ───────────────────────── 여관 상점 · 동전 (PR4a) ─────────────────────────
+## 동전(run.coins)은 런 안에서만 쓰는 한정 재화다. 승리 보상 진입마다 +win_coins, 안 쓴 동전은 다음 전투로 이월,
+## 런이 끝나면 소멸(서리 조각과 무관 · 환전 없음). 수치는 전부 data.tavern / 노드 효과에서 읽는다.
+
+func coins_of(run: Dictionary) -> int:
+	return int(run.get("coins", 0))
+
+
+## 전리품 판매가 = sell_base + sell_grade_bonus × 등급 d + sell_option_bonus × drop 옵션 합 + 노드(판매가 상승).
+func sell_price(run: Dictionary, drop: Dictionary) -> int:
+	var d_: int = rules.grade_of(int(drop["xp"]))
+	var opts: int = 0
+	for w in weapon_ids:
+		opts += int(drop["options"].get(w, 0))
+	return int(tavern["sell_base"]) + int(tavern["sell_grade_bonus"]) * d_ + int(tavern["sell_option_bonus"]) * opts \
+		+ node_effect(run["meta_snapshot"], "sell_add")
+
+
+## 전리품 판매: drop 소멸 · 동전 + 판매가 · 욕심쟁이에게 뺏기지 않음. 확정 직후 영입 후보를 1회 생성한다(교체/흡수와 같음).
+func sell_loot(run: Dictionary) -> Dictionary:
+	if run["pending_loot"] == null or str(run["reward_step"]) != "LOOT":
+		return _fail("REWARD_ALREADY_CLAIMED", "pending_loot", str(run["run_id"]), "이미 받았거나 팔 전리품이 없음")
+	var price: int = sell_price(run, run["pending_loot"])
+	run["coins"] = coins_of(run) + price
+	run["pending_loot"] = null
+	run["reward_step"] = "RECRUIT_OR_TRAIN"
+	_gen_recruit_candidates(run)
+	return {"ok": true, "errors": [], "snatched": false, "text": "", "greedy_id": "", "recipient_id": "", "mode": MODE_SELL,
+		"sold": true, "price": price, "coins": coins_of(run)}
+
+
+func recruit_cost(_run: Dictionary) -> int:
+	return int(tavern["recruit_cost"])
+
+
+## 이번 보상 단계의 리롤 비용. 노드(리롤 할인)가 있으면 전투마다 처음 N번은 0.
+func reroll_cost(run: Dictionary) -> int:
+	var free: int = node_effect(run["meta_snapshot"], "free_rerolls_per_reward")
+	if int(run.get("rerolls_used", 0)) < free:
+		return 0
+	return int(tavern["reroll_cost"])
+
+
+## 영입 가능 여부(동전 포함): {ok, code, cost, reason}.
+func can_recruit_now(run: Dictionary) -> Dictionary:
+	var cost: int = recruit_cost(run)
+	if str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
+		return {"ok": false, "code": "REWARD_ALREADY_CLAIMED", "cost": cost, "reason": ""}
+	if run["roster"].size() >= party_cap(run):
+		return {"ok": false, "code": "DATA_RANGE", "cost": cost, "reason": str(ui_text.get("run_party_full", ""))}
+	if coins_of(run) < cost:
+		return {"ok": false, "code": "COIN_INSUFFICIENT", "cost": cost, "reason": str(ui_text.get("tavern_need_coins", "")).replace("{n}", str(cost))}
+	return {"ok": true, "code": "", "cost": cost, "reason": ""}
+
+
+## 리롤 가능 여부: {ok, code, cost, reason}. RECRUIT_OR_TRAIN 단계 · 정원 미만 · 동전 충분.
+func can_reroll_candidates(run: Dictionary) -> Dictionary:
+	var cost: int = reroll_cost(run)
+	if str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
+		return {"ok": false, "code": "REWARD_ALREADY_CLAIMED", "cost": cost, "reason": ""}
+	if run["roster"].size() >= party_cap(run):
+		return {"ok": false, "code": "DATA_RANGE", "cost": cost, "reason": str(ui_text.get("run_party_full", ""))}
+	if coins_of(run) < cost:
+		return {"ok": false, "code": "COIN_INSUFFICIENT", "cost": cost, "reason": str(ui_text.get("tavern_need_coins", "")).replace("{n}", str(cost))}
+	return {"ok": true, "code": "", "cost": cost, "reason": ""}
+
+
+## 동료 후보 리롤: recruit 난수 줄기로 후보를 새로 뽑는다(수 동일 · 화면 내 중복 0 · 본 후보는 버려짐). 횟수 제한 없음(동전이 한도).
+func reroll_candidates(run: Dictionary) -> Dictionary:
+	var c: Dictionary = can_reroll_candidates(run)
+	if not c["ok"]:
+		return _fail(str(c["code"]), "reward_step", str(run["run_id"]), str(c["reason"]) if str(c["reason"]) != "" else "리롤할 수 있는 단계가 아님")
+	run["coins"] = coins_of(run) - int(c["cost"])
+	run["rerolls_used"] = int(run.get("rerolls_used", 0)) + 1
+	_gen_recruit_candidates(run)
+	return {"ok": true, "errors": [], "cost": int(c["cost"]), "coins": coins_of(run), "candidates": run["pending_candidates"]}
+
+
+# ───────────────────────── 잭팟 판정 (PR4a) ─────────────────────────
+
+## 영입 후보의 잭팟 판정(순수 함수 — UI 는 결과만 그린다).
+##   jackpot      = 현재 로스터·배치의 빈 칸 어디든 후보를 놓았을 때 새 2인 배지가 완성되고(배지 수 증가)
+##                  후보가 낀 초록 화살표(방향 있는 연쇄)가 1개 이상 생기는 칸이 있음. 칸 하나하나 Preview.build_preview 로 시험한다.
+##   solo_jackpot = 소시오패스 후보가 직업 정석 무기(tavern.standard_weapons)가 아닌 변칙 무기를 듦.
+## 반환 {jackpot, solo_jackpot, slot, badges_gained, arrows, badges_before}
+func jackpot_info(run: Dictionary, cand: Dictionary) -> Dictionary:
+	var res: Dictionary = {"jackpot": false, "solo_jackpot": false, "slot": "", "badges_gained": 0, "arrows": 0, "badges_before": 0}
+	var cls: String = str(cand.get("class_id", ""))
+	if str(cand.get("personality_id", "")) == "sociopath" and tavern["standard_weapons"].has(cls) \
+			and str(cand["gear"]["weapon_id"]) != str(tavern["standard_weapons"][cls]):
+		res["solo_jackpot"] = true
+	if run["roster"].size() >= party_cap(run):
+		return res
+	var placed: Array = []
+	for u in run["roster"]:
+		if slot_of(run, str(u["entity_id"])) != "":
+			placed.append(u)
+	if placed.is_empty():
+		return res
+	var slots: Dictionary = placed_slots(run)
+	var meta: Dictionary = meta_args(run)
+	var base: Dictionary = pv.build_preview(placed, slots, meta, "")
+	if not base["ok"]:
+		return res
+	res["badges_before"] = base["badges"].size()
+	var with_c: Array = placed.duplicate()
+	with_c.append(cand)
+	for sid in slot_ids:
+		if slots.has(sid):
+			continue
+		var trial: Dictionary = slots.duplicate()
+		trial[sid] = str(cand["entity_id"])
+		var p: Dictionary = pv.build_preview(with_c, trial, meta, "")
+		if not p["ok"]:
+			continue
+		var gained: int = p["badges"].size() - base["badges"].size()
+		var arrows: int = 0
+		for e in p["edges"]:
+			if str(e["kind"]) != "green":
+				continue
+			for dr in e["dirs"]:
+				if str(dr["from_id"]) == str(cand["entity_id"]) or str(dr["to_id"]) == str(cand["entity_id"]):
+					arrows += 1
+		if gained > 0 and arrows > 0:
+			res["jackpot"] = true
+			res["slot"] = sid
+			res["badges_gained"] = gained
+			res["arrows"] = arrows
+			break
 	return res
 
 
@@ -722,6 +1003,10 @@ func recruit(run: Dictionary, cand_id: String) -> Dictionary:
 			cand = c
 	if cand.is_empty():
 		return _fail("DATA_MISSING_REF", "pending_candidates", cand_id, "그런 영입 후보가 없음")
+	var cost: int = recruit_cost(run)
+	if coins_of(run) < cost:
+		return _fail("COIN_INSUFFICIENT", "coins", str(run["run_id"]), str(ui_text.get("tavern_need_coins", "")).replace("{n}", str(cost)))
+	run["coins"] = coins_of(run) - cost
 	var unit: Dictionary = cand.duplicate(true)
 	unit["entity_id"] = _next_entity_id(run)
 	unit["k"] = 0
@@ -731,6 +1016,11 @@ func recruit(run: Dictionary, cand_id: String) -> Dictionary:
 
 
 ## 혼자 단련: 지정자만 k+1 (k < max_k).
+func train_points(run_or_snapshot: Dictionary) -> int:
+	var snap: Dictionary = run_or_snapshot.get("meta_snapshot", run_or_snapshot)
+	return int(data["training"]["per_win_points"]) + node_effect(snap, "train_extra")
+
+
 func train(run: Dictionary, entity_id: String) -> Dictionary:
 	if str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
 		return _fail("REWARD_ALREADY_CLAIMED", "reward_step", str(run["run_id"]), "영입/단련을 고르는 단계가 아님")
@@ -739,16 +1029,16 @@ func train(run: Dictionary, entity_id: String) -> Dictionary:
 		return _fail("DATA_MISSING_REF", "entity_id", entity_id, "보유자가 아님")
 	if int(u["k"]) >= int(data["training"]["max_k"]):
 		return _fail("DATA_RANGE", "k", entity_id, "기량이 이미 최대")
-	u["k"] = int(u["k"]) + int(data["training"]["per_win_points"])
+	u["k"] = mini(int(data["training"]["max_k"]), int(u["k"]) + train_points(run))   # 동전 0원. 노드(혼자 단련 강화)가 있으면 +1 더
 	_advance(run)
 	return {"ok": true, "errors": [], "unit": u}
 
 
 ## 단련 전후 표시용 수치(순수): 기량 k→k+1 의 최대 HP·공격 %.
-func train_preview(unit: Dictionary) -> Dictionary:
+func train_preview(unit: Dictionary, points: int = -1) -> Dictionary:
 	var hp0: int = int(rules.classes[str(unit["class_id"])]["hp"])
 	var k0: int = int(unit["k"])
-	var k1: int = mini(k0 + int(data["training"]["per_win_points"]), int(data["training"]["max_k"]))
+	var k1: int = mini(k0 + (int(data["training"]["per_win_points"]) if points < 0 else points), int(data["training"]["max_k"]))
 	return {"k0": k0, "k1": k1, "hp0": rules.max_hp(hp0, k0), "hp1": rules.max_hp(hp0, k1), "atk0": rules.atk_pct(k0), "atk1": rules.atk_pct(k1)}
 
 
@@ -777,6 +1067,16 @@ func validate_profile(p) -> Array:
 			var v = ups.get(id, null)
 			if typeof(v) != TYPE_INT or int(v) < 0 or int(v) > int(u["max_rank"]):
 				errs.append(_err("DATA_RANGE", "profile.upgrades." + id, id, "랭크는 0..%d 정수" % int(u["max_rank"])))
+	# PR4a: 신규 노드 랭크. 없으면(구버전) load_state 가 0 으로 이전하므로 여기서는 있을 때만 검사한다.
+	if p.has("node_ranks"):
+		var nr = p["node_ranks"]
+		if typeof(nr) != TYPE_DICTIONARY:
+			errs.append(_err("DATA_RANGE", "profile.node_ranks", "", "객체여야 함"))
+		else:
+			for id in new_node_ids:
+				var v = nr.get(id, 0)
+				if typeof(v) != TYPE_INT or int(v) < 0 or int(v) > node_max_rank(id):
+					errs.append(_err("DATA_RANGE", "profile.node_ranks." + id, id, "랭크는 0..%d 정수" % node_max_rank(id)))
 	return errs
 
 
@@ -840,6 +1140,10 @@ func validate_run(r) -> Array:
 		errs.append(_err("DATA_RANGE", "run.settled", rid, "bool 필요"))
 	if typeof(r.get("loot_reroll_remaining", null)) != TYPE_INT or int(r["loot_reroll_remaining"]) < 0:
 		errs.append(_err("DATA_RANGE", "run.loot_reroll_remaining", rid, "0 이상 정수"))
+	if r.has("coins") and (typeof(r["coins"]) != TYPE_INT or int(r["coins"]) < 0):
+		errs.append(_err("DATA_RANGE", "run.coins", rid, "동전은 0 이상 정수"))
+	if r.has("rerolls_used") and (typeof(r["rerolls_used"]) != TYPE_INT or int(r["rerolls_used"]) < 0):
+		errs.append(_err("DATA_RANGE", "run.rerolls_used", rid, "0 이상 정수"))
 	var snap = r.get("meta_snapshot", null)
 	if typeof(snap) != TYPE_DICTIONARY:
 		errs.append(_err("DATA_RANGE", "run.meta_snapshot", rid, "객체 필요"))
@@ -848,6 +1152,14 @@ func validate_run(r) -> Array:
 			var v = snap.get(str(u["id"]), null)
 			if typeof(v) != TYPE_INT or int(v) < 0 or int(v) > int(u["max_rank"]):
 				errs.append(_err("DATA_RANGE", "run.meta_snapshot." + str(u["id"]), rid, "랭크 범위 오류"))
+		if snap.has("nodes"):   # PR4a: 신규 노드 랭크(구버전 런에는 없음 → 0 으로 취급)
+			if typeof(snap["nodes"]) != TYPE_DICTIONARY:
+				errs.append(_err("DATA_RANGE", "run.meta_snapshot.nodes", rid, "객체 필요"))
+			else:
+				for nid in new_node_ids:
+					var nv = snap["nodes"].get(nid, 0)
+					if typeof(nv) != TYPE_INT or int(nv) < 0 or int(nv) > node_max_rank(nid):
+						errs.append(_err("DATA_RANGE", "run.meta_snapshot.nodes." + nid, rid, "랭크 범위 오류"))
 	for name in STREAMS:
 		var st = r.get("rng_states", {}).get(name, null) if typeof(r.get("rng_states", null)) == TYPE_DICTIONARY else null
 		var ct = r.get("rng_counts", {}).get(name, null) if typeof(r.get("rng_counts", null)) == TYPE_DICTIONARY else null
@@ -941,6 +1253,8 @@ func load_state(profile_path: String, run_path: String) -> Dictionary:
 		if not pj["ok"] or typeof(pj["value"]) != TYPE_DICTIONARY:
 			return {"ok": false, "errors": [_err("DATA_RANGE", profile_path, "", "프로필 JSON 을 읽을 수 없음")], "profile": profile, "run": null}
 		profile = Validator.ints_only(pj["value"])
+		if not (profile.has("node_ranks") and typeof(profile["node_ranks"]) != TYPE_DICTIONARY):
+			migrate_profile(profile)   # 구버전(node_ranks 없음) → 신규 노드 랭크 0. 잘못된 형식은 validate_profile 이 거부
 		var perrs: Array = validate_profile(profile)
 		if not perrs.is_empty():
 			return {"ok": false, "errors": perrs, "profile": new_profile(), "run": null}

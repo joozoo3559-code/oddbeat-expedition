@@ -50,8 +50,10 @@ var cand_buttons: Dictionary = {}
 var starter_buttons: Dictionary = {}
 var confirm_button: Button
 # 로비
-var upgrade_cards: Dictionary = {}       # upgrade id -> {panel, buy:Button, reason:Label}
-var buy_buttons: Dictionary = {}
+var upgrade_cards: Dictionary = {}       # node id -> {panel, buy:Button, reason:Label, state:String}
+var buy_buttons: Dictionary = {}         # 기존 6종 노드 id -> 구매 버튼
+var node_buttons: Dictionary = {}        # 전체 11개 노드 id -> 구매 버튼
+var node_lines: Array = []               # 노드 사이 연결선(Line2D)
 var new_button: Button
 var continue_button: Button
 var abandon_button: Button
@@ -82,6 +84,14 @@ var result_text: String = ""
 var loot_buttons: Dictionary = {}        # entity_id -> {replace: Button, absorb: Button}
 var loot_texts: Dictionary = {}          # entity_id -> {replace: String, absorb: String}
 var reroll_button: Button
+var recruit_reroll_button: Button        # 영입 후보 리롤(전리품 리롤 reroll_button 과 별개)
+var sell_button: Button
+var coins_label: Label
+var jackpot_labels: Dictionary = {}      # cand id -> Label(`잭팟!` / `솔로 잭팟`)
+var jackpot_cards: Dictionary = {}       # cand id -> {jackpot:bool, solo_jackpot:bool}
+var recruit_cost_labels: Dictionary = {}
+var train_cost_labels: Dictionary = {}
+var sell_price_label: Label
 var recruit_buttons: Dictionary = {}     # cand id -> Button
 var train_buttons: Dictionary = {}       # entity id -> Button
 var last_claim: Dictionary = {}
@@ -261,6 +271,8 @@ func _clear_content() -> void:
 	starter_buttons.clear()
 	upgrade_cards.clear()
 	buy_buttons.clear()
+	node_buttons.clear()
+	node_lines.clear()
 	loot_buttons.clear()
 	loot_texts.clear()
 	recruit_buttons.clear()
@@ -281,6 +293,14 @@ func _clear_content() -> void:
 	start_button = null
 	result_button = null
 	reroll_button = null
+	recruit_reroll_button = null
+	sell_button = null
+	coins_label = null
+	sell_price_label = null
+	jackpot_labels.clear()
+	jackpot_cards.clear()
+	recruit_cost_labels.clear()
+	train_cost_labels.clear()
 	lobby_button = null
 	greedy_hint = null
 	snatch_label = null
@@ -350,62 +370,106 @@ func all_texts(node: Node = null) -> Array:
 
 # ───────────────────────── 로비 ─────────────────────────
 
+const NODE_X0 := 40.0
+const NODE_DX := 410.0
+const NODE_Y0 := 132.0
+const NODE_DY := 106.0
+const NODE_W := 380.0
+const NODE_H := 98.0
+const NODE_STATE_COLOR := {"done": Color("#4be38a"), "buyable": Color("#ffd166"), "short": Color("#8fb4ff"), "locked": Color("#6c7488")}
+
+
 func show_lobby() -> void:
 	screen = "LOBBY"
 	_clear_content()
 	_topbar("LOBBY")
-	_label(_content, T("run_lobby_hint"), 15, Color("#dfe8ff"), Vector2(40, 76), 1200)
-	_label(_content, T("run_shard", {"n": int(profile["shard"])}), 30, Color("#bfe6ff"), Vector2(40, 104), 500)
-	var x0: float = 40.0
-	var y0: float = 156.0
-	for i in range(rr.upgrades.size()):
-		var u: Dictionary = rr.upgrades[i]
-		_build_upgrade_card(u, Vector2(x0 + float(i % 3) * 415.0, y0 + float(i / 3) * 180.0))
+	_label(_content, T("run_lobby_hint"), 15, Color("#dfe8ff"), Vector2(40, 72), 800)
+	_label(_content, T("run_shard", {"n": int(profile["shard"])}), 24, Color("#bfe6ff"), Vector2(900, 66), 340)
+	for br in d["meta"]["node_tree"]["branches"]:
+		_label(_content, T("node_branch_" + str(br["id"])), 17, GOLD, Vector2(NODE_X0 + float(br["col"]) * NODE_DX, 102), 300)
+	# 연결선은 카드 뒤에 먼저 그린다
+	for nd in rr.node_defs:
+		for rid in nd["requires"]:
+			_node_line(str(rid), str(nd["id"]))
+	for nd in rr.node_defs:
+		_build_node_card(nd)
 	var active: bool = rr.has_active_run(run)
 	if active:
 		var info: String = T("run_active_run")
-		_label(_content, info, 14, YELLOW, Vector2(40, 528), 1200)
+		_label(_content, info, 14, YELLOW, Vector2(40, 556), 1200)
 	if load_error != "":
-		_label(_content, load_error, 14, RED, Vector2(40, 552), 1200)
-	new_button = _button(_content, T("run_btn_new"), Vector2(40, 592), Vector2(300, 68), 24, start_new_run)
+		_label(_content, load_error, 14, RED, Vector2(40, 574), 1200)
+	new_button = _button(_content, T("run_btn_new"), Vector2(40, 600), Vector2(300, 64), 24, start_new_run)
 	new_button.disabled = active
-	continue_button = _button(_content, T("run_btn_continue"), Vector2(360, 592), Vector2(260, 68), 22, continue_run)
+	continue_button = _button(_content, T("run_btn_continue"), Vector2(360, 600), Vector2(260, 64), 22, continue_run)
 	continue_button.visible = active
-	abandon_button = _button(_content, T("run_btn_abandon"), Vector2(640, 592), Vector2(140, 68), 20, ask_abandon)
+	abandon_button = _button(_content, T("run_btn_abandon"), Vector2(640, 600), Vector2(140, 64), 20, ask_abandon)
 	abandon_button.visible = active
 	if run != null and bool(run.get("settled", false)) and str(run.get("outcome", "")) == "ABANDON":
-		_label(_content, T("run_gain_zero"), 15, DIM_INK, Vector2(820, 614), 420)
+		_label(_content, T("run_gain_zero"), 15, DIM_INK, Vector2(820, 620), 420)
 	_banner.text = message
 
 
-func _build_upgrade_card(u: Dictionary, pos: Vector2) -> void:
-	var id: String = str(u["id"])
-	var rank: int = rr.upgrade_rank(profile, id)
-	var mx: int = int(u["max_rank"])
-	var p := _panel(_content, pos, Vector2(390, 164), Color(0.07, 0.1, 0.18, 0.88), Color(0.5, 0.7, 1.0, 0.45))
-	_label(p, T("meta_label_" + id), 19, Color("#f2f6ff"), Vector2(12, 8), 250)
-	_label(p, T("run_rank", {"a": rank, "b": mx}), 15, GOLD, Vector2(268, 10), 112)
-	_label(p, _upgrade_desc(u), 14, INK, Vector2(12, 44), 366, 40)
-	var cost: int = rr.next_cost(profile, id)
+func _node_pos(id: String) -> Vector2:
+	var nd: Dictionary = rr.node_by_id[id]
+	return Vector2(NODE_X0 + float(nd["col"]) * NODE_DX, NODE_Y0 + float(nd["row"]) * NODE_DY)
+
+
+func _node_line(from_id: String, to_id: String) -> void:
+	var a: Vector2 = _node_pos(from_id) + Vector2(NODE_W * 0.5, NODE_H)
+	var b: Vector2 = _node_pos(to_id) + Vector2(NODE_W * 0.5, 0.0)
+	var st: String = rr.node_state(profile, to_id)
+	var unlocked: bool = rr.node_rank(profile, from_id) >= 1
+	var ln := Line2D.new()
+	ln.width = 4.0
+	ln.default_color = Color("#4be38a") if unlocked else Color("#6c7488")
+	if unlocked and st == "buyable":
+		ln.default_color = GOLD
+	ln.add_point(a)
+	ln.add_point(b)
+	_content.add_child(ln)
+	node_lines.append({"from": from_id, "to": to_id, "node": ln, "unlocked": unlocked})
+
+
+func _build_node_card(nd: Dictionary) -> void:
+	var id: String = str(nd["id"])
+	var rank: int = rr.node_rank(profile, id)
+	var mx: int = int(nd["max_rank"])
+	var st: String = rr.node_state(profile, id)
+	var col: Color = NODE_STATE_COLOR[st]
+	var p := _panel(_content, _node_pos(id), Vector2(NODE_W, NODE_H), Color(0.07, 0.1, 0.18, 0.92), col, 3 if st == "buyable" else 2)
+	_label(p, T("meta_label_" + id), 17, Color("#f2f6ff"), Vector2(10, 4), 250)
+	var rank_txt: String = T("run_rank", {"a": rank, "b": mx})
+	if st == "done":
+		rank_txt = rank_txt + " ✓"
+	_label(p, rank_txt, 14, GOLD, Vector2(262, 6), 112)
+	_label(p, _node_desc(id), 13, INK, Vector2(10, 28), 360, 34)
+	var cost: int = rr.node_next_cost(profile, id)
 	var cost_text: String = T("run_max_rank") if cost < 0 else T("run_next_cost", {"n": cost})
-	_label(p, cost_text, 15, Color("#bfe6ff"), Vector2(12, 92), 250)
-	var reason := _label(p, "", 13, YELLOW, Vector2(12, 122), 260, 36)
+	_label(p, cost_text, 14, Color("#bfe6ff"), Vector2(10, 74), 130)
+	var reason := _label(p, "", 12, YELLOW, Vector2(10, 60), 270, 16)
+	var c: Dictionary = rr.can_buy_node(profile, id, false)
 	var b := Button.new()
 	b.text = T("run_btn_buy")
-	b.position = Vector2(284, 112)
-	b.size = Vector2(94, 40)
-	b.add_theme_font_size_override("font_size", 16)
+	b.position = Vector2(286, 58)
+	b.size = Vector2(86, 34)
+	b.add_theme_font_size_override("font_size", 15)
 	b.pressed.connect(buy.bind(id))
 	p.add_child(b)
-	var c: Dictionary = rr.can_buy(profile, id, false)
 	b.disabled = not c["ok"]
 	if not c["ok"]:
 		if cost < 0:
-			reason.text = T("run_max_rank")
+			reason.text = T("node_done")
+		elif str(c["code"]) == "NODE_LOCKED":
+			reason.text = str(c["reason"])
+			if int(profile["shard"]) < cost:
+				_label(p, T("run_short", {"n": cost}), 12, DIM_INK, Vector2(130, 76), 150, 16)
 		else:
 			reason.text = T("run_short", {"n": cost})
-	buy_buttons[id] = b
-	upgrade_cards[id] = {"panel": p, "buy": b, "reason": reason}
+	node_buttons[id] = b
+	if rr.upgrade_by_id.has(id):
+		buy_buttons[id] = b
+	upgrade_cards[id] = {"panel": p, "buy": b, "reason": reason, "state": st}
 
 
 func _upgrade_desc(u: Dictionary) -> String:
@@ -415,8 +479,19 @@ func _upgrade_desc(u: Dictionary) -> String:
 		"a": def, "b": def + int(u["start_candidate_add"]) + int(u["recruit_candidate_add"])})
 
 
+func _node_desc(id: String) -> String:
+	if rr.upgrade_by_id.has(id):
+		return _upgrade_desc(rr.upgrade_by_id[id])
+	var ef: Dictionary = rr.node_by_id[id]["effect"]
+	var n: int = 0
+	for k in ef.keys():
+		n = int(ef[k])
+	var cap: int = int(d["modes"][0]["party_cap"])
+	return T("meta_desc_" + id, {"n": n, "a": cap, "b": cap + n})
+
+
 func buy(id: String) -> bool:
-	var r: Dictionary = rr.buy_upgrade(profile, id, false)
+	var r: Dictionary = rr.buy_node(profile, id, false)
 	if not r["ok"]:
 		_set_message(str(r["errors"][0]["message"]))
 		return false
@@ -1255,11 +1330,25 @@ func show_reward() -> void:
 	screen = "REWARD"
 	_clear_content()
 	_topbar("REWARD")
+	_build_tavern()
+	_banner.text = message
+
+
+## 여관 상점 — 한 화면. 왼쪽: 전리품(교체/흡수/판매) 또는 혼자 단련 · 오른쪽: 동료 후보(영입/리롤).
+func _build_tavern() -> void:
+	_label(_content, T("tavern_title"), 26, Color("#f2f6ff"), Vector2(40, 70), 300)
+	coins_label = _label(_content, T("tavern_coins", {"n": rr.coins_of(run)}), 22, GOLD, Vector2(900, 72), 340)
+	_label(_content, T("tavern_win_coins", {"n": int(rr.tavern["win_coins"])}), 14, DIM_INK, Vector2(400, 80), 400)
 	if str(run["reward_step"]) == "LOOT":
 		_build_loot()
 	else:
 		_build_pick()
-	_banner.text = message
+
+
+func _cand_area_title() -> void:
+	_label(_content, T("run_recruit_title"), 22, Color("#f2f6ff"), Vector2(770, 100), 250)
+	if rr.roster_recruit_add(run) > 0:
+		empath_pill = _label(_content, T("run_empath_plus", {"n": rr.roster_recruit_add(run)}), 15, GOLD, Vector2(1010, 104), 200)
 
 
 func _gear_line(class_id: String, gear: Dictionary) -> String:
@@ -1292,34 +1381,60 @@ func _preview_text(u: Dictionary, lp: Dictionary, verb: String) -> String:
 
 func _build_loot() -> void:
 	var drop: Dictionary = run["pending_loot"]
-	_label(_content, T("run_loot_title"), 26, Color("#f2f6ff"), Vector2(40, 66), 900)
-	var card := _panel(_content, Vector2(40, 108), Vector2(560, 100), Color(0.1, 0.14, 0.24, 0.94), GOLD, 2)
+	_label(_content, T("run_loot_title"), 20, Color("#f2f6ff"), Vector2(40, 100), 700)
+	var card := _panel(_content, Vector2(40, 126), Vector2(700, 42), Color(0.1, 0.14, 0.24, 0.94), GOLD, 2)
 	var dgrade: int = rr.rules.grade_of(int(drop["xp"]))
 	_label(card, T("run_drop_line", {"w": _label_of("weapons", str(drop["weapon_id"])), "d": dgrade, "xp": int(drop["xp"]),
-		"o": int(drop["options"][str(drop["weapon_id"])])}), 22, GOLD, Vector2(18, 14), 520)
+		"o": int(drop["options"][str(drop["weapon_id"])])}), 19, GOLD, Vector2(14, 7), 500)
 	if int(run["loot_reroll_remaining"]) > 0:
-		reroll_button = _button(_content, T("run_reroll"), Vector2(630, 112), Vector2(260, 52), 18, reroll_loot)
+		reroll_button = _button(card, T("run_reroll"), Vector2(528, 4), Vector2(164, 34), 14, reroll_loot)
 	if rr.has_greedy(run):
-		greedy_hint = _label(_content, T("greedy_snatch_hint"), 16, YELLOW, Vector2(630, 176), 560)
-	var y: float = 226.0
+		greedy_hint = _label(_content, T("greedy_snatch_hint"), 13, YELLOW, Vector2(40, 172), 700, 18)
+	var n: int = run["roster"].size()
+	var step: float = minf(84.0, 336.0 / float(maxi(n, 1)))
+	var y: float = 194.0
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
-		var row := _panel(_content, Vector2(40, y), Vector2(1200, 96), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.35))
+		var row := _panel(_content, Vector2(40, y), Vector2(700, step - 4.0), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.35))
 		var sid: String = rr.slot_of(run, eid)
-		_label(row, "%s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))], 17, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(12, 6), 270)
-		_label(row, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}) + " · " + _slot_display(sid), 13, INK, Vector2(12, 34), 270)
-		_label(row, _gear_line(str(u["class_id"]), u["gear"]), 13, DIM_INK, Vector2(12, 60), 280, 30)
+		_label(row, "%s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(8, 4), 130)
+		_label(row, _label_of("personalities", str(u["personality_id"])) + " · " + _slot_display(sid), 12, INK, Vector2(8, 26), 130, 16)
+		_label(row, _gear_line(str(u["class_id"]), u["gear"]), 11, DIM_INK, Vector2(8, 44), 130, 32)
 		var rep: Dictionary = rr.loot_preview(run, eid, "replace")
 		var abs_: Dictionary = rr.loot_preview(run, eid, "absorb")
 		var rt: String = _preview_text(u, rep, T("run_btn_replace"))
 		var at: String = _preview_text(u, abs_, T("run_btn_absorb"))
-		_label(row, rt, 13, RED if bool(rep["loss"]) else INK, Vector2(300, 6), 350, 84)
-		_label(row, at, 13, INK, Vector2(690, 6), 350, 84)
-		var br := _button(row, T("run_btn_replace"), Vector2(604, 54), Vector2(80, 34), 16, claim.bind(eid, "replace"))
-		var ba := _button(row, T("run_btn_absorb"), Vector2(1096, 54), Vector2(80, 34), 16, claim.bind(eid, "absorb"))
+		_label(row, rt, 12, RED if bool(rep["loss"]) else INK, Vector2(144, 2), 270, 46)
+		_label(row, at, 12, INK, Vector2(422, 2), 270, 46)
+		var by: float = step - 4.0 - 32.0
+		var br := _button(row, T("run_btn_replace"), Vector2(144, by), Vector2(80, 28), 15, claim.bind(eid, "replace"))
+		var ba := _button(row, T("run_btn_absorb"), Vector2(422, by), Vector2(80, 28), 15, claim.bind(eid, "absorb"))
 		loot_buttons[eid] = {"replace": br, "absorb": ba}
 		loot_texts[eid] = {"replace": rt, "absorb": at}
-		y += 102.0
+		y += step
+	# 판매
+	var price: int = rr.sell_price(run, drop)
+	var sy: float = minf(y + 8.0, 530.0)
+	sell_button = _button(_content, T("tavern_btn_sell"), Vector2(40, sy), Vector2(120, 40), 19, sell_loot)
+	sell_price_label = _label(_content, T("tavern_sell_gain", {"n": price}), 20, GOLD, Vector2(172, sy + 8.0), 140)
+	_label(_content, T("tavern_sell_note"), 12, DIM_INK, Vector2(320, sy + 2.0), 420, 36)
+	# 오른쪽: 동료 후보는 전리품을 정한 뒤에 나온다
+	_cand_area_title()
+	_label(_content, T("tavern_loot_note"), 15, DIM_INK, Vector2(770, 140), 470, 44)
+
+
+func sell_loot() -> bool:
+	if screen != "REWARD" or str(run["reward_step"]) != "LOOT":
+		return false
+	var r: Dictionary = rr.sell_loot(run)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	last_claim = r
+	_sfx("click")
+	_save()
+	show_reward()
+	return true
 
 
 func reroll_loot() -> bool:
@@ -1349,48 +1464,111 @@ func claim(eid: String, mode: String) -> bool:
 
 
 func _build_pick() -> void:
+	var step_y: float = 150.0
+	_label(_content, T("run_train_title"), 20, Color("#f2f6ff"), Vector2(40, 100), 400)
 	if not last_claim.is_empty():
 		var msg: String
-		if bool(last_claim["snatched"]):
+		if bool(last_claim.get("sold", false)):
+			msg = T("tavern_sold", {"n": int(last_claim["price"])})
+			_label(_content, msg, 14, GOLD, Vector2(40, 126), 700, 20)
+		elif bool(last_claim["snatched"]):
 			msg = "%s  (%s)" % [str(last_claim["text"]), T("run_snatch_detail")]
-			snatch_label = _label(_content, msg, 20, Color("#ff9a4a"), Vector2(40, 58), 1200)
+			snatch_label = _label(_content, msg, 16, Color("#ff9a4a"), Vector2(40, 124), 700, 22)
 		else:
 			var who: Dictionary = rr.unit_of(run, str(last_claim["recipient_id"]))
 			msg = T("run_claimed", {"n": "%s %s" % [_label_of("races", str(who["race_id"])), _label_of("classes", str(who["class_id"]))]})
-			_label(_content, msg, 16, DIM_INK, Vector2(40, 60), 1200)
-	# 왼쪽: 영입
-	_label(_content, T("run_recruit_title"), 24, Color("#f2f6ff"), Vector2(40, 92), 300)
-	var cands: Array = run["pending_candidates"]
-	if rr.roster_recruit_add(run) > 0:
-		empath_pill = _label(_content, T("run_empath_plus", {"n": rr.roster_recruit_add(run)}), 16, GOLD, Vector2(250, 98), 200)
-	if run["roster"].size() >= rr.party_cap(run):
-		party_full_label = _label(_content, T("run_party_full"), 16, YELLOW, Vector2(40, 140), 580, 60)
-	else:
-		_label(_content, T("run_cand_count", {"n": cands.size()}) + " · " + T("run_recruit_info"), 13, DIM_INK, Vector2(40, 128), 590, 40)
-		var y: float = 168.0
-		for c in cands:
-			var cid: String = str(c["entity_id"])
-			var p := _panel(_content, Vector2(40, y), Vector2(590, 84), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
-			_cand_mini(p, c)
-			recruit_buttons[cid] = _button(p, T("run_btn_recruit"), Vector2(486, 22), Vector2(90, 40), 17, pick_recruit.bind(cid))
-			y += 90.0
-	# 오른쪽: 단련
-	_label(_content, T("run_train_title"), 24, Color("#f2f6ff"), Vector2(670, 92), 400)
-	var y2: float = 168.0
+			_label(_content, msg, 14, DIM_INK, Vector2(40, 126), 700, 20)
+	var n: int = run["roster"].size()
+	var rstep: float = minf(80.0, 360.0 / float(maxi(n, 1)))
+	var y2: float = step_y
+	var pts: int = rr.train_points(run)
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
-		var p2 := _panel(_content, Vector2(670, y2), Vector2(570, 84), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
-		_label(p2, "%s · %s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])), _label_of("personalities", str(u["personality_id"]))], 16, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(12, 6), 440)
-		var tp: Dictionary = rr.train_preview(u)
+		var p2 := _panel(_content, Vector2(40, y2), Vector2(700, rstep - 4.0), Color(0.07, 0.1, 0.18, 0.9), Color(0.5, 0.7, 1.0, 0.4))
+		_label(p2, "%s · %s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])), _label_of("personalities", str(u["personality_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(10, 4), 520)
+		var tp: Dictionary = rr.train_preview(u, pts)
+		var bt: Button
 		if int(u["k"]) >= int(d["training"]["max_k"]):
-			_label(p2, T("run_k_max"), 14, DIM_INK, Vector2(12, 40), 440)
-			var bm := _button(p2, T("run_btn_train"), Vector2(466, 22), Vector2(90, 40), 16, train.bind(eid))
-			bm.disabled = true
-			train_buttons[eid] = bm
+			_label(p2, T("run_k_max"), 13, DIM_INK, Vector2(10, 32), 520)
+			bt = _button(p2, T("run_btn_train"), Vector2(540, 14), Vector2(96, 38), 16, train.bind(eid))
+			bt.disabled = true
 		else:
-			_label(p2, T("run_train_line", {"a": int(tp["k0"]), "b": int(tp["k1"]), "h0": int(tp["hp0"]), "h1": int(tp["hp1"]), "p0": int(tp["atk0"]), "p1": int(tp["atk1"])}), 13, INK, Vector2(12, 40), 444, 40)
-			train_buttons[eid] = _button(p2, T("run_btn_train"), Vector2(466, 22), Vector2(90, 40), 16, train.bind(eid))
-		y2 += 90.0
+			_label(p2, T("run_train_line", {"a": int(tp["k0"]), "b": int(tp["k1"]), "h0": int(tp["hp0"]), "h1": int(tp["hp1"]), "p0": int(tp["atk0"]), "p1": int(tp["atk1"])}), 12, INK, Vector2(10, 28), 520, 34)
+			bt = _button(p2, T("run_btn_train"), Vector2(540, 14), Vector2(96, 38), 16, train.bind(eid))
+		train_buttons[eid] = bt
+		train_cost_labels[eid] = _label(p2, T("tavern_train_cost"), 14, GOLD, Vector2(644, 24), 50, 20)
+		y2 += rstep
+	# 오른쪽: 동료 후보
+	_cand_area_title()
+	if n >= rr.party_cap(run):
+		party_full_label = _label(_content, T("run_party_full"), 15, YELLOW, Vector2(770, 140), 470, 60)
+		return
+	var cands: Array = run["pending_candidates"]
+	_label(_content, T("run_cand_count", {"n": cands.size()}), 13, DIM_INK, Vector2(770, 128), 470, 18)
+	var cy: float = 150.0
+	var cstep: float = minf(68.0, 330.0 / float(maxi(cands.size(), 1)))
+	for c in cands:
+		var cid: String = str(c["entity_id"])
+		var jp: Dictionary = rr.jackpot_info(run, c)
+		jackpot_cards[cid] = jp
+		var border: Color = Color(0.5, 0.7, 1.0, 0.4)
+		var bw: int = 1
+		if bool(jp["jackpot"]):
+			border = GOLD
+			bw = 3
+		var pc := _panel(_content, Vector2(770, cy), Vector2(470, cstep - 4.0), Color(0.07, 0.1, 0.18, 0.9), border, bw)
+		_cand_mini_small(pc, c, cstep - 4.0)
+		recruit_buttons[cid] = _button(pc, T("run_btn_recruit"), Vector2(368, 6), Vector2(90, 32), 16, pick_recruit.bind(cid))
+		recruit_cost_labels[cid] = _label(pc, T("tavern_cost", {"n": rr.recruit_cost(run)}), 13, GOLD, Vector2(372, 40), 90, 18)
+		if bool(jp["jackpot"]):
+			jackpot_labels[cid] = _label(pc, T("tavern_jackpot"), 14, GOLD, Vector2(300, cstep - 26.0), 70, 18)
+		elif bool(jp["solo_jackpot"]):
+			jackpot_labels[cid] = _label(pc, T("tavern_solo_jackpot"), 12, Color("#ffe9a8"), Vector2(290, cstep - 26.0), 80, 18)
+		cy += cstep
+	var ry: float = 490.0
+	recruit_reroll_button = _button(_content, T("tavern_btn_reroll"), Vector2(770, ry), Vector2(110, 38), 17, reroll_candidates)
+	var rc: int = rr.reroll_cost(run)
+	_label(_content, T("tavern_free") if rc == 0 else T("tavern_cost", {"n": rc}), 15, GOLD, Vector2(890, ry + 8), 120, 22)
+	_label(_content, T("tavern_reroll_hint"), 12, DIM_INK, Vector2(770, ry + 44), 470, 32)
+	if rr.coins_of(run) < rr.recruit_cost(run):
+		_label(_content, T("tavern_need_coins", {"n": rr.recruit_cost(run)}), 12, YELLOW, Vector2(1010, ry + 10), 230, 34)
+
+
+func reroll_candidates() -> bool:
+	if screen != "REWARD" or str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
+		return false
+	var r: Dictionary = rr.reroll_candidates(run)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	last_claim = {} if last_claim.is_empty() else last_claim
+	_sfx("click")
+	message = ""
+	_save()
+	show_reward()
+	for cid in jackpot_cards.keys():
+		if bool(jackpot_cards[cid]["jackpot"]):
+			_sfx("chain")
+			break
+	return true
+
+
+func _cand_mini_small(p: Control, u: Dictionary, h: float) -> void:
+	var cls: String = str(u["class_id"])
+	var sprite_cls: String = cls if UnitView.CLASS_SPRITES.has(cls) else "M"
+	var tr := TextureRect.new()
+	tr.texture = UnitView.load_sprite(UnitView.sprite_path_for(false, sprite_cls, str(u["personality_id"]), ""))
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.position = Vector2(6, 4)
+	tr.size = Vector2(h - 8.0, h - 8.0)
+	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(tr)
+	var x0: float = h
+	_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}) + " · " + T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}),
+		14, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(x0, 4), 300 - x0 + 60, 20)
+	_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 12, INK, Vector2(x0, 28), 280 - x0 + 80, 18)
 
 
 func _cand_mini(p: Control, u: Dictionary) -> void:

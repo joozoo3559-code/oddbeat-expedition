@@ -41,7 +41,19 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"run_train_title", "run_btn_recruit", "run_btn_train", "run_party_full", "run_empath_plus",
 	"run_cand_count", "run_k_max", "run_train_line", "run_recruit_info", "run_settle_title", "run_cleared",
 	"run_gain", "run_gain_base", "run_gain_escape", "run_gain_zero", "run_total", "run_btn_lobby", "run_saved",
-	"run_load_failed", "run_row_front", "run_row_back", "run_unplaced", "run_detail_hint", "run_claimed", "run_snatch_detail", "run_result_hint"]
+	"run_load_failed", "run_row_front", "run_row_back", "run_unplaced", "run_detail_hint", "run_claimed", "run_snatch_detail", "run_result_hint",
+	## PR4a: 여관 상점(동전·판매·리롤·잭팟) · 3갈래 노드 트리
+	"tavern_title", "tavern_coins", "tavern_win_coins", "tavern_btn_sell", "tavern_sell_gain", "tavern_sell_note", "tavern_sold",
+	"tavern_btn_reroll", "tavern_cost", "tavern_free", "tavern_train_cost", "tavern_need_coins", "tavern_reroll_hint",
+	"tavern_jackpot", "tavern_jackpot_hint", "tavern_solo_jackpot", "tavern_loot_note",
+	"node_branch_party", "node_branch_solo", "node_branch_tavern", "node_locked", "node_done",
+	"meta_label_unlock_party5", "meta_desc_unlock_party5", "meta_label_solo_train_boost", "meta_desc_solo_train_boost",
+	"meta_label_tavern_start_coin", "meta_desc_tavern_start_coin", "meta_label_tavern_sell_bonus", "meta_desc_tavern_sell_bonus",
+	"meta_label_tavern_reroll_discount", "meta_desc_tavern_reroll_discount"]
+const TAVERN_KEYS: Array = ["start_coins", "win_coins", "recruit_cost", "reroll_cost", "sell_base", "sell_grade_bonus", "sell_option_bonus"]
+const NODE_BRANCHES: Array = ["party", "solo", "tavern"]
+const NODE_EFFECT_KEYS: Array = ["party_cap_add", "train_extra", "start_coins_add", "sell_add", "free_rerolls_per_reward"]
+const NODE_COUNT: int = 11
 
 # ───────────────────────── 로드 ─────────────────────────
 
@@ -155,6 +167,131 @@ static func _validate_ui_text(d: Dictionary, errs: Array) -> void:
 	var ut: Dictionary = _obj(d, "ui_text", "", "", errs)
 	for k in UI_TEXT_KEYS:
 		_str(ut, k, "ui_text", "", errs)
+
+
+## PR4a: 여관 상점 수치(동전 경제). 코드에 매직 넘버를 두지 않도록 전부 여기서 읽는다.
+static func _validate_tavern(d: Dictionary, errs: Array) -> void:
+	var tv: Dictionary = _obj(d, "tavern", "", "", errs)
+	for k in TAVERN_KEYS:
+		_int(tv, k, "tavern", "", errs, 0, 1000)
+	if int(_geti(tv, "recruit_cost", 1)) < 1:
+		errs.append(_e("DATA_RANGE", "tavern.recruit_cost", "", "영입 비용은 1 이상"))
+	var sw: Dictionary = _obj(tv, "standard_weapons", "tavern", "", errs)
+	for c in EXPECTED_CLASSES:
+		var w: String = _str(sw, c, "tavern.standard_weapons", "", errs)
+		if w != "" and not (w in EXPECTED_WEAPONS):
+			errs.append(_e("DATA_BAD_ENUM", "tavern.standard_weapons." + c, "", "알 수 없는 장비 '%s'" % w))
+	var sr: Dictionary = _obj(tv, "standard_rows", "tavern", "", errs)
+	for c2 in EXPECTED_CLASSES:
+		_enum(sr, c2, ["F", "B"], "tavern.standard_rows", "", errs)
+	_int(tv, "beginner_passes", "tavern", "", errs, 0, 5)
+
+
+## PR4a: meta.node_tree — 노드 11개(기존 6 + 신규 5), 3갈래, 선행 참조 무결성, 기존 6종은 meta.upgrades 와 같은 랭크·비용.
+static func _validate_node_tree(_d: Dictionary, meta: Dictionary, errs: Array) -> void:
+	var nt = meta.get("node_tree", null)
+	if typeof(nt) != TYPE_DICTIONARY:
+		errs.append(_e("DATA_RANGE", "meta.node_tree", "", "필수 객체 누락 또는 타입 오류"))
+		return
+	var branches = nt.get("branches", null)
+	if typeof(branches) != TYPE_ARRAY or branches.size() != NODE_BRANCHES.size():
+		errs.append(_e("DATA_COUNT", "meta.node_tree.branches", "", "갈래 3개(party/solo/tavern) 필요"))
+	var nodes = nt.get("nodes", null)
+	if typeof(nodes) != TYPE_ARRAY or nodes.size() != NODE_COUNT:
+		errs.append(_e("DATA_COUNT", "meta.node_tree.nodes", "", "노드 %d개 필요" % NODE_COUNT))
+	if typeof(nodes) != TYPE_ARRAY:
+		return
+	var ups_by_id: Dictionary = {}
+	var ups = meta.get("upgrades", [])
+	if typeof(ups) == TYPE_ARRAY:
+		for u in ups:
+			if typeof(u) == TYPE_DICTIONARY:
+				ups_by_id[str(u.get("id", ""))] = u
+	var idx: Dictionary = {}
+	for i in range(nodes.size()):
+		var path: String = "meta.node_tree.nodes[%d]" % i
+		if typeof(nodes[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", path, "", "객체 아님"))
+			continue
+		var nd: Dictionary = nodes[i]
+		var id: String = _str(nd, "id", path, "", errs, true)
+		if idx.has(id):
+			errs.append(_e("DATA_DUP_ID", path + ".id", id, "노드 ID 중복"))
+		idx[id] = nd
+	for i in range(nodes.size()):
+		if typeof(nodes[i]) != TYPE_DICTIONARY:
+			continue
+		var nd2: Dictionary = nodes[i]
+		var path2: String = "meta.node_tree.nodes[%d]" % i
+		var id2: String = str(nd2.get("id", ""))
+		_enum(nd2, "branch", NODE_BRANCHES, path2, id2, errs)
+		var tier: int = _int(nd2, "tier", path2, id2, errs, 1, 5)
+		_int(nd2, "row", path2, id2, errs, 0, 9)
+		_int(nd2, "col", path2, id2, errs, 0, 2)
+		var mr: int = _int(nd2, "max_rank", path2, id2, errs, 1, 10)
+		var costs = nd2.get("costs", null)
+		if typeof(costs) != TYPE_ARRAY or costs.size() != mr:
+			errs.append(_e("DATA_COUNT", path2 + ".costs", id2, "costs 개수는 max_rank 와 같아야 함"))
+		else:
+			for j in range(costs.size()):
+				if typeof(costs[j]) != TYPE_INT or costs[j] <= 0:
+					errs.append(_e("DATA_RANGE", "%s.costs[%d]" % [path2, j], id2, "가격은 양의 정수"))
+		var req = nd2.get("requires", null)
+		if typeof(req) != TYPE_ARRAY:
+			errs.append(_e("DATA_RANGE", path2 + ".requires", id2, "배열 필요"))
+		else:
+			for r in req:
+				if not idx.has(str(r)):
+					errs.append(_e("DATA_MISSING_REF", path2 + ".requires", id2, "선행 노드 없음: %s" % str(r)))
+				elif int(_geti(idx[str(r)], "tier", 0)) >= tier:
+					errs.append(_e("DATA_RANGE", path2 + ".requires", id2, "선행 노드는 더 앞 티어여야 함: %s" % str(r)))
+		var ef = nd2.get("effect", null)
+		if typeof(ef) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", path2 + ".effect", id2, "객체 필요"))
+		else:
+			for k in ef.keys():
+				if not (str(k) in NODE_EFFECT_KEYS):
+					errs.append(_e("DATA_BAD_ENUM", path2 + ".effect." + str(k), id2, "알 수 없는 노드 효과"))
+				elif typeof(ef[k]) != TYPE_INT or ef[k] < 0 or ef[k] > 10:
+					errs.append(_e("DATA_RANGE", path2 + ".effect." + str(k), id2, "0..10 정수"))
+		# 기존 업그레이드 노드는 meta.upgrades 와 같은 랭크·비용(랭크 저장처 = profile.upgrades)
+		if ups_by_id.has(id2):
+			var up: Dictionary = ups_by_id[id2]
+			if int(up.get("max_rank", -1)) != mr or JSON.stringify(up.get("costs", [])) != JSON.stringify(costs):
+				errs.append(_e("DATA_RANGE", path2, id2, "meta.upgrades 와 max_rank·costs 가 같아야 함"))
+	for u_id in ups_by_id.keys():
+		if not idx.has(u_id):
+			errs.append(_e("DATA_MISSING_REF", "meta.node_tree.nodes", u_id, "기존 업그레이드가 노드 트리에 없음"))
+	for b in NODE_BRANCHES:
+		var n: int = 0
+		for k in idx.keys():
+			if str(idx[k].get("branch", "")) == b:
+				n += 1
+		if n == 0:
+			errs.append(_e("DATA_COUNT", "meta.node_tree.nodes", b, "갈래에 노드가 없음"))
+
+
+## PR4a: classes[].weapon_row_bonus(선택) — 특정 줄·장비 조합의 스킬 피해 보너스(%p).
+static func _validate_weapon_row_bonus(d: Dictionary, errs: Array) -> void:
+	var cl = d.get("classes", [])
+	if typeof(cl) != TYPE_ARRAY:
+		return
+	for i in range(cl.size()):
+		if typeof(cl[i]) != TYPE_DICTIONARY or not cl[i].has("weapon_row_bonus"):
+			continue
+		var cid: String = str(cl[i].get("id", ""))
+		var wb = cl[i]["weapon_row_bonus"]
+		var path: String = "classes[%d].weapon_row_bonus" % i
+		if typeof(wb) != TYPE_ARRAY:
+			errs.append(_e("DATA_RANGE", path, cid, "배열 필요"))
+			continue
+		for j in range(wb.size()):
+			if typeof(wb[j]) != TYPE_DICTIONARY:
+				errs.append(_e("DATA_RANGE", "%s[%d]" % [path, j], cid, "객체 아님"))
+				continue
+			_enum(wb[j], "row", ["F", "B"], "%s[%d]" % [path, j], cid, errs)
+			_enum(wb[j], "weapon_id", EXPECTED_WEAPONS, "%s[%d]" % [path, j], cid, errs)
+			_int(wb[j], "skill_atk_pct_add", "%s[%d]" % [path, j], cid, errs, 0, 100)
 
 
 # ───────────────────────── 필드 도우미 ─────────────────────────
@@ -835,6 +972,10 @@ static func validate(d: Dictionary) -> Dictionary:
 		for need2 in ["meta_hp", "meta_atk"]:
 			if not seen_up.has(need2):
 				errs.append(_e("DATA_MISSING_REF", "meta.upgrades", need2, "필수 영구 강화 없음"))
+
+	_validate_node_tree(d, meta, errs)
+	_validate_tavern(d, errs)
+	_validate_weapon_row_bonus(d, errs)
 
 	# rng
 	var rng: Dictionary = _obj(d, "rng", "", "", errs)

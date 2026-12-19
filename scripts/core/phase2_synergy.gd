@@ -271,6 +271,7 @@ func _build_snap(u: Dictionary, bterms: Dictionary, c_atk: int, c_per: int, opp_
 	var rm: Dictionary = rules.row_mods(u["class_id"], row_kind, gear["weapon_id"])
 	terms["row_in"] = rm["incoming_add"]
 	terms["row_period"] = rm["period_add"]
+	terms["row_skill"] = rules.row_weapon_skill_bonus(str(u["class_id"]), row_kind, str(gear["weapon_id"]))
 	var rid: String = str(u.get("race_id", ""))
 	var pid: String = str(u.get("personality_id", ""))
 	if rid != "":
