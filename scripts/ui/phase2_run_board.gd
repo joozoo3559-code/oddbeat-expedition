@@ -41,6 +41,23 @@ const FX_NODE_CAP := 48            # _fx_layer 동시 노드 상한(넘으면 �
 const FX_HARD_CAP := 64            # 절대 상한(떠오르는 글자 포함) — 넘으면 가장 오래된 노드부터 정리
 const PARTICLE_CAP := 8            # 화면 동시 파티클(작은 점) 상한
 const HEAL_PARTICLES := 5
+## PR6: 《다키스트 던전》식 타격감 — 깊은 돌진 + 잔상 · 강타 줌인/흔들림(Phase 2 전투 한정 예외, CLAUDE.md §12) · 칸 숨김
+const MELEE_DASH_MIN := 60.0          # 근접 돌진 거리 하한/상한(px). 거리 = 타일 중심 간 거리 - TILE.x * MELEE_STOP_FRAC
+const MELEE_DASH_MAX := 240.0
+const MELEE_STOP_FRAC := 0.85
+const AFTERIMAGE_ALPHA := 0.28        # 돌진 잔상(스프라이트 복사본) 알파 · 수명
+const AFTERIMAGE_SEC := 0.2
+const AFTERIMAGE_TINT := Color(0.72, 0.88, 1.0, 1.0)
+const HEAVY_ZOOM_SCALE := 1.05        # 강타 순간 전장 레이어 미세 줌인(정확히 1.0 으로 복원)
+const HEAVY_ZOOM_SEC := 0.18
+const HEAVY_SHAKE_PX := 6.0           # 강타 화면 흔들림 진폭(px) · 시간 · 최소 간격(실시간)
+const HEAVY_SHAKE_SEC := 0.18
+const HEAVY_FX_GAP_SEC := 0.3
+const HEAVY_HP_PCT := 20              # 대상 최대 HP 의 이 % 이상 한 방이면 강타(순수 연출 판정 · 규칙 아님)
+const HEAVY_OUTCOMES := ["skill", "basic", "enemy_special", "enemy_basic"]   # 연쇄 반응·환경 피해는 제외
+const FORGE_H := 70.0                 # 여관 `장비 강화` 칸 높이
+const FORGE_BTN_H := 34.0
+const FORGE_GAP := 6.0
 const FX_MINT := Color("#7dffc4")
 const FX_HEAL_GOLD := Color("#ffe9a0")
 const FX_CHAIN := Color("#5dff9a")
@@ -180,6 +197,17 @@ var hitstop_left: float = 0.0            # 남은 히트스톱(초, 실시간). 
 var _hitstop_cd: float = 0.0
 var _melee_pending: bool = false         # 방금 근접 공격 시전 → 다음 damage 에서 베기 선·히트스톱
 var _particles_live: int = 0
+var _battle_fx_root: Control = null      # PR6: _field · _line_layer · _fx_layer 를 함께 줌/흔들기 위한 전장 래퍼(상단·하단 바·버튼은 밖)
+var _zoom_tween: Tween = null
+var _shake_tween: Tween = null
+var heavy_hit_count: int = 0             # 강타 연출이 실제로 시작된 횟수(테스트 훅)
+var _heavy_cd: float = 0.0
+var cell_frames: Dictionary = {}         # 슬롯 id -> 칸 테두리 Panel(전투 중 숨김)
+var forge_buttons: Dictionary = {}       # 보유자 entity id -> `OOO 강화` 버튼
+var forge_panel: Panel
+var forge_title_label: Label
+var forge_hint_label: Label
+var forge_reason_label: Label
 
 
 # ───────────────────────── 시작 ─────────────────────────
@@ -388,6 +416,7 @@ func _build_frame() -> void:
 
 
 func _clear_content() -> void:
+	_kill_battle_zoom()
 	for c in _content.get_children():
 		_content.remove_child(c)
 		c.queue_free()
@@ -404,6 +433,12 @@ func _clear_content() -> void:
 	loot_texts.clear()
 	recruit_buttons.clear()
 	train_buttons.clear()
+	cell_frames.clear()
+	forge_buttons.clear()
+	forge_panel = null
+	forge_title_label = null
+	forge_hint_label = null
+	forge_reason_label = null
 	edge_nodes.clear()
 	warn_nodes.clear()
 	badge_labels.clear()
@@ -447,6 +482,7 @@ func _clear_content() -> void:
 	_field = null
 	_line_layer = null
 	_fx_layer = null
+	_battle_fx_root = null
 
 
 func _topbar(mode: String) -> void:
@@ -969,17 +1005,21 @@ func show_prep() -> void:
 	outcome = ""
 	_clear_content()
 	_topbar("PREP")
+	_battle_fx_root = Control.new()          # PR6: 세 전장 레이어를 감싸 강타 줌/흔들림을 한 번에 적용
+	_battle_fx_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_battle_fx_root.size = Vector2(1280, 720)
+	_content.add_child(_battle_fx_root)
 	_field = Control.new()
 	_field.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_content.add_child(_field)
+	_battle_fx_root.add_child(_field)
 	_line_layer = Control.new()
 	_line_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_line_layer.z_index = 40
-	_content.add_child(_line_layer)
+	_battle_fx_root.add_child(_line_layer)
 	_fx_layer = Control.new()
 	_fx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx_layer.z_index = 50
-	_content.add_child(_fx_layer)
+	_battle_fx_root.add_child(_fx_layer)
 	_bar(_content, Vector2(0, 638), Vector2(1280, 82), false)
 	_badge_box = HBoxContainer.new()
 	_badge_box.position = Vector2(12, 646)
@@ -1006,13 +1046,14 @@ func show_prep() -> void:
 		frame.size = TILE
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var st := StyleBoxFlat.new()
-		st.bg_color = Color(0.45, 0.70, 1.0, 0.08)
-		st.border_color = Color(0.62, 0.82, 1.0, 0.35)
+		st.bg_color = Color(0.45, 0.70, 1.0, 0.03)       # PR6: 은은한 칸(표에 갇힌 느낌 제거) — 전투가 시작되면 숨긴다
+		st.border_color = Color(0.62, 0.82, 1.0, 0.22)
 		st.set_border_width_all(1)
 		frame.add_theme_stylebox_override("panel", st)
 		c.add_child(frame)
 		_field.add_child(c)
 		cells[sid] = c
+		cell_frames[sid] = frame
 	_refresh_prep()
 
 
@@ -1033,6 +1074,7 @@ func _make_ally_view(eid: String, sid: String) -> UnitView:
 		"name": "%s %s" % [_label_of("races", str(r["race_id"])), _label_of("classes", cls)],
 		"weapon_icon": _weapon_icon(str(r["gear"]["weapon_id"])),
 		"class_id": cls, "class_icon": _class_icon(cls)})
+	_apply_p2_look(v)
 	views[eid] = v
 	return v
 
@@ -1046,8 +1088,15 @@ func _make_enemy_view(uid: String, sid: String, enemy_id: String, label: String)
 	v.configure({"id": uid, "is_enemy": true, "slot": sid, "body_color": "#ff8a7a",
 		"sprite": UnitView.sprite_path_for(true, "", "", sprite_key),
 		"sprite_flip_h": UnitView.sprite_flip_h_for(true, sprite_key), "name": label, "weapon_icon": ""})
+	_apply_p2_look(v)
 	views[uid] = v
 	return v
+
+
+## PR6: Phase 2 타일 표현(확대 스프라이트 + 발밑 그림자 + 은은한 카드). 전투 화면이면 카드·발판을 숨긴다. 1막 클래식은 이 함수를 쓰지 않는다.
+func _apply_p2_look(v: UnitView) -> void:
+	v.set_p2_look(true)
+	v.set_tile_mode(UnitView.TILE_MODE_BATTLE if screen == "BATTLE" else UnitView.TILE_MODE_PREP)
 
 
 func _free_node(n: Node) -> void:
@@ -1398,6 +1447,10 @@ func start_battle() -> void:
 	for c in roster_buttons.values():
 		_free_node(c)
 	roster_buttons.clear()
+	for sid in cell_frames.keys():               # PR6: 전투 중에는 6칸 격자(표)를 숨긴다. cells(좌표·클릭 로직)는 유지.
+		cell_frames[sid].visible = false
+		if cells.has(sid):
+			cells[sid].visible = false
 	start_button.visible = false
 	auto_button.visible = false
 	if party_cap_label != null:
@@ -1425,6 +1478,8 @@ func _process(delta: float) -> void:
 		return
 	if _hitstop_cd > 0.0:
 		_hitstop_cd -= delta
+	if _heavy_cd > 0.0:
+		_heavy_cd -= delta
 	if hitstop_left > 0.0:
 		hitstop_left -= delta     # 히트스톱: 재생(_acc 누적)만 멈춘다. advance_ticks(n) 는 영향받지 않는다.
 		return
@@ -1464,18 +1519,15 @@ func _consume(evs: Array) -> void:
 		match t:
 			"skill_cast", "basic_cast", "enemy_basic_cast":
 				if actor != null and target != null and views.has(actor) and views.has(target):
-					var av: UnitView = views[actor]
-					var style: String = _attack_style(str(actor))
-					var adir: Vector2 = UnitView.attack_direction(av.is_enemy, _tile_center(str(actor)), _tile_center(str(target)))
 					var heal_only: bool = t == "skill_cast" and int(e["raw_coeff_or_fixed"]) <= 0 and int(e["payload"].get("heal_coeff", 0)) > 0
-					if style == "melee":
-						av.play_attack(adir)
-						_melee_pending = true
-					elif not heal_only:
-						av.play_attack(adir, RANGED_RECOIL, RANGED_TILT_DEG)   # 원거리: 짧은 반동 + 투사체
-						_fire_projectile(str(actor), str(target), style)
+					_play_cast_motion(str(actor), str(target), heal_only)
 					if t != "enemy_basic_cast":
 						_sfx(_skill_sfx(str(actor)))
+			"enemy_special_cast":
+				# PR6: 적 특수도 같은 돌진/투사체 연출(첫 대상 방향). 판정은 읽지 않고 payload.target_ids 만 본다.
+				var tids: Array = e["payload"].get("target_ids", [])
+				if actor != null and not tids.is_empty() and views.has(actor) and views.has(str(tids[0])):
+					_play_cast_motion(str(actor), str(tids[0]), false)
 			"damage":
 				if target != null and views.has(target):
 					views[target].play_hit()
@@ -1483,6 +1535,9 @@ func _consume(evs: Array) -> void:
 						_fx_slash(str(actor), str(target))
 						_request_hitstop()
 					_melee_pending = false
+					if _is_heavy_hit(e, str(target)):
+						_request_hitstop()
+						_fx_heavy(str(actor) if actor != null and views.has(actor) else "", str(target))
 					var txt := "-%d" % int(e["damage"]) if int(e["damage"]) > 0 else "막음"
 					_float(txt, _tile_center(str(target)) + Vector2(0, -40), Color("#ff8a7a") if not views[target].is_enemy else Color("#ffffff"), 20)
 			"heal":
@@ -1520,6 +1575,49 @@ func _consume(evs: Array) -> void:
 					views[target].refresh({"hp": 0, "max_hp": 1, "shield": 0})
 			"result":
 				_finish_battle(str(e["outcome"]))
+
+
+## 시전 모션: 근접이면 대상 코앞까지 깊게 돌진 + 잔상, 원거리면 짧은 반동 + 투사체. 연출 전용(판정 불변).
+func _play_cast_motion(actor_id: String, target_id: String, heal_only: bool) -> void:
+	var av: UnitView = views[actor_id]
+	var style: String = _attack_style(actor_id)
+	var adir: Vector2 = UnitView.attack_direction(av.is_enemy, _tile_center(actor_id), _tile_center(target_id))
+	if style == "melee":
+		var dash: float = _melee_dash(actor_id, target_id)
+		av.play_attack(adir, dash)
+		_lift_view(av)
+		_fx_afterimages(actor_id, adir, dash)
+		_melee_pending = true
+	elif not heal_only:
+		av.play_attack(adir, RANGED_RECOIL, RANGED_TILT_DEG)   # 원거리: 짧은 반동 + 투사체
+		_fire_projectile(actor_id, target_id, style)
+
+
+## 근접 돌진 거리(px): 타일 중심 간 거리에서 타일 폭 85% 를 뺀 값(대상 코앞), MELEE_DASH_MIN..MAX 로 제한.
+func _melee_dash(actor_id: String, target_id: String) -> float:
+	var dist: float = _tile_center(actor_id).distance_to(_tile_center(target_id))
+	return clampf(dist - TILE.x * MELEE_STOP_FRAC, MELEE_DASH_MIN, MELEE_DASH_MAX)
+
+
+## 돌진하는 타일이 같은 줄 동료 타일에 가리지 않게 잠깐 위로(z_index 1 → 0.25초 뒤 복원).
+func _lift_view(v: UnitView) -> void:
+	v.z_index = 1
+	var tw: Tween = v.create_tween()
+	tw.tween_interval(0.25)
+	tw.tween_callback(func(): v.z_index = 0)
+
+
+## 강타 판정(순수 연출 · 규칙 아님): 특수 공격 · 치명타/처치(hp_after 0) · 대상 최대 HP 의 HEAVY_HP_PCT% 이상 한 방.
+func _is_heavy_hit(e: Dictionary, target_id: String) -> bool:
+	var oc: String = str(e["outcome"])
+	if not HEAVY_OUTCOMES.has(oc) or int(e["damage"]) <= 0 or not views.has(target_id):
+		return false
+	if oc == "skill" or oc == "enemy_special":
+		return true
+	if e["hp_after"] != null and int(e["hp_after"]) <= 0:
+		return true
+	var max_hp: float = (views[target_id] as UnitView).max_hp_value()
+	return float(int(e["damage"]) * 100) >= max_hp * float(HEAVY_HP_PCT)
 
 
 ## 공격 연출 종류: "melee" / "bow" / "staff". 아군은 무기, 적은 ENEMY_RANGED 로 정한다(연출 전용).
@@ -1642,6 +1740,7 @@ func _fx_life(n: CanvasItem, fade_sec: float, delay: float = 0.0) -> Tween:
 
 
 func _clear_fx() -> void:
+	_kill_battle_zoom()
 	if _fx_layer != null:
 		for c in _fx_layer.get_children():
 			_free_node(c)
@@ -1655,6 +1754,86 @@ func _request_hitstop() -> void:
 		return
 	hitstop_left = HITSTOP_SEC * (0.5 if speed >= HITSTOP_FAST_SPEED else 1.0)
 	_hitstop_cd = HITSTOP_GAP_SEC
+
+
+## 돌진 잔상: 공격자 스프라이트 반투명 복사본 2장(출발 자리 · 돌진 중간 자리). 0.2초 안에 사라진다. TextureRect(Control)라 투사체(Node2D) 탐색과 섞이지 않는다.
+func _fx_afterimages(actor_id: String, dir: Vector2, dash: float) -> void:
+	if _fx_layer == null or not views.has(actor_id):
+		return
+	var av: UnitView = views[actor_id]
+	var info: Dictionary = av.afterimage_info()
+	if info.is_empty():
+		return
+	var rect: Rect2 = info["rect"]
+	var nd: Vector2 = dir.normalized() if dir.length() > 0.01 else (Vector2.LEFT if av.is_enemy else Vector2.RIGHT)
+	for i in range(2):
+		if not _fx_ok():
+			return
+		var tr := TextureRect.new()
+		tr.texture = info["texture"]
+		tr.flip_h = bool(info["flip_h"])
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tr.size = rect.size
+		tr.position = av.position + rect.position + nd * dash * (0.0 if i == 0 else 0.5)
+		tr.self_modulate = AFTERIMAGE_TINT
+		tr.modulate = Color(1, 1, 1, AFTERIMAGE_ALPHA)
+		_fx_layer.add_child(tr)
+		var tw: Tween = tr.create_tween()
+		tw.tween_property(tr, "modulate:a", 0.0, AFTERIMAGE_SEC - 0.04 * float(i))
+		tw.tween_callback(tr.queue_free)
+
+
+## 강타 연출: 전장 레이어 미세 줌인(정확히 1.0 복원) + 짧은 감쇠 흔들림(정확히 0 복원). 최소 간격 HEAVY_FX_GAP_SEC(실시간, _process 로 감소).
+func _fx_heavy(actor_id: String, target_id: String) -> void:
+	if _battle_fx_root == null or not views.has(target_id) or _heavy_cd > 0.0:
+		return
+	_heavy_cd = HEAVY_FX_GAP_SEC
+	heavy_hit_count += 1
+	_kill_battle_zoom()
+	var tc: Vector2 = _tile_center(target_id)
+	var ac: Vector2 = _tile_center(actor_id) if actor_id != "" and views.has(actor_id) else tc
+	var root: Control = _battle_fx_root
+	root.pivot_offset = (tc + ac) * 0.5
+	var half: float = HEAVY_ZOOM_SEC * 0.5
+	_zoom_tween = root.create_tween()
+	_zoom_tween.tween_property(root, "scale", Vector2(HEAVY_ZOOM_SCALE, HEAVY_ZOOM_SCALE), half).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_zoom_tween.tween_property(root, "scale", Vector2.ONE, half).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_zoom_tween.tween_callback(func(): root.scale = Vector2.ONE)
+	var axis: Vector2 = (tc - ac).normalized() if tc.distance_to(ac) > 1.0 else Vector2.RIGHT
+	var steps: Array = [axis * HEAVY_SHAKE_PX, -axis * HEAVY_SHAKE_PX * 0.7, axis * HEAVY_SHAKE_PX * 0.4, -axis * HEAVY_SHAKE_PX * 0.15, Vector2.ZERO]
+	var step_sec: float = HEAVY_SHAKE_SEC / float(steps.size())
+	_shake_tween = root.create_tween()
+	for off in steps:
+		_shake_tween.tween_property(root, "position", off, step_sec)
+	_shake_tween.tween_callback(func(): root.position = Vector2.ZERO)
+
+
+## 줌·흔들림 트윈을 끊고 전장 레이어를 원래 자리(scale 1 · position 0)로 되돌린다.
+func _kill_battle_zoom() -> void:
+	if _zoom_tween != null and _zoom_tween.is_valid():
+		_zoom_tween.kill()
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	_zoom_tween = null
+	_shake_tween = null
+	if _battle_fx_root != null and is_instance_valid(_battle_fx_root):
+		_battle_fx_root.scale = Vector2.ONE
+		_battle_fx_root.position = Vector2.ZERO
+
+
+func zoom_active() -> bool:
+	return (_zoom_tween != null and _zoom_tween.is_valid()) or (_shake_tween != null and _shake_tween.is_valid())
+
+
+func battle_zoom_scale() -> float:
+	return 1.0 if _battle_fx_root == null else _battle_fx_root.scale.x
+
+
+func battle_shake_offset() -> Vector2:
+	return Vector2.ZERO if _battle_fx_root == null else _battle_fx_root.position
 
 
 func _star_points(r: float) -> PackedVector2Array:
@@ -2046,7 +2225,7 @@ func _build_pick() -> void:
 			msg = T("run_claimed", {"n": "%s %s" % [_label_of("races", str(who["race_id"])), _label_of("classes", str(who["class_id"]))]})
 			_label(_content, msg, 14, DIM_INK, Vector2(40, 134), 700, 22)
 	var n: int = run["roster"].size()
-	var rstep: float = minf(80.0, 470.0 / float(maxi(n, 1)))
+	var rstep: float = minf(76.0, 450.0 / float(maxi(n, 1)))   # PR6: 아래에 장비 강화 칸이 들어가므로 행 높이를 살짝 줄임(5명이어도 ≥ 72)
 	var y2: float = step_y
 	var pts: int = rr.train_points(run)
 	for u in run["roster"]:
@@ -2065,6 +2244,7 @@ func _build_pick() -> void:
 		train_buttons[eid] = bt
 		train_cost_labels[eid] = _label(p2, T("tavern_train_cost"), 14, GOLD, Vector2(644, 24), 50, 20)
 		y2 += rstep
+	_build_forge(y2 + 6.0)   # PR6: 왼쪽 열 아래 `장비 강화` 칸(파티가 가득 차 아래에서 early return 해도 보인다)
 	# 오른쪽: 동료 후보
 	_cand_area_title()
 	if n >= rr.party_cap(run):
@@ -2110,6 +2290,53 @@ func _build_pick() -> void:
 	_label(_content, T("tavern_reroll_hint"), 12, DIM_INK, Vector2(770, ry + 44), 470, 32)
 	if rr.coins_of(run) < rr.recruit_cost(run):
 		_label(_content, T("tavern_need_coins", {"n": rr.recruit_cost(run)}), 12, YELLOW, Vector2(1010, ry + 10), 230, 34)
+
+
+## PR6 여관 `장비 강화` 칸: 동전으로 보유자 장비 경험을 올린다. 규칙(비용·한도·경험)은 코어(forge_gear/can_forge)만 안다.
+func _build_forge(y: float) -> void:
+	var cf: Dictionary = rr.can_forge(run)
+	var cap: int = int(d["equipment_progression"]["xp_cap"])
+	forge_panel = _panel(_content, Vector2(40, y), Vector2(700, FORGE_H), PANEL_FILL, PANEL_BORDER, 1)
+	forge_title_label = _label(forge_panel, T("tavern_forge_title"), 17, TH_GOLD_BRIGHT, Vector2(10, 4), 96, 24)
+	forge_hint_label = _label(forge_panel, T("tavern_forge_hint", {"c": int(cf["cost"]), "x": int(cf["xp_gain"]), "u": rr.forge_used(run), "l": int(rr.tavern["forge_limit"])}), 13, GOLD, Vector2(108, 7), 320, 20)
+	forge_reason_label = _label(forge_panel, "", 12, YELLOW, Vector2(430, 8), 260, 20)
+	forge_reason_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var n: int = run["roster"].size()
+	var bw: float = (680.0 - FORGE_GAP * float(n - 1)) / float(maxi(n, 1))
+	var xp_max_n: int = 0
+	var i: int = 0
+	for u in run["roster"]:
+		var eid: String = str(u["entity_id"])
+		var who: String = "%s %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))]
+		var fb := _button(forge_panel, T("tavern_forge_btn", {"n": who}), Vector2(10.0 + float(i) * (bw + FORGE_GAP), 30), Vector2(bw, FORGE_BTN_H), 13, forge.bind(eid))
+		var capped: bool = int(u["gear"]["xp"]) >= cap
+		if capped:
+			xp_max_n += 1
+		fb.disabled = capped or not bool(cf["ok"])
+		forge_buttons[eid] = fb
+		i += 1
+	# 비활성 사유는 가장 흔한 하나만(전체 막힘 사유가 있으면 그것, 아니면 경험 최대)
+	if not bool(cf["ok"]):
+		forge_reason_label.text = str(cf["reason"])
+	elif xp_max_n > 0:
+		forge_reason_label.text = T("tavern_forge_xp_max")
+
+
+## `OOO 강화`: 동전을 쓰고 장비 경험을 올린다. 화면·단계는 그대로(진행 안 함), 같은 여관 화면을 다시 그린다.
+func forge(eid: String) -> bool:
+	if screen != "REWARD" or str(run["reward_step"]) != "RECRUIT_OR_TRAIN":
+		return false
+	_sfx("click")
+	var r: Dictionary = rr.forge_gear(run, eid)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return false
+	_save()
+	var u: Dictionary = rr.unit_of(run, eid)
+	message = T("tavern_forge_done", {"n": "%s %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))],
+		"a": int(r["xp_before"]), "b": int(r["xp_after"]), "g": int(r["grade_after"])})
+	show_reward()
+	return true
 
 
 ## 잭팟 카드 위에 금색 테두리 오버레이를 얹고 알파만 천천히 오르내린다(Tween · CPU · 셰이더/흔들림 없음).
