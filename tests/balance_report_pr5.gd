@@ -4,6 +4,7 @@ extends SceneTree
 ## 실행:
 ##   godot --headless --path . --script res://tests/balance_report_pr5.gd
 ##   (빠른 점검) godot --headless --path . --script res://tests/balance_report_pr5.gd -- --n0=40 --ns=30
+##   (PR6 전/후 비교) `-- --sink=0`(기본 · PR5 정책 그대로) / `-- --sink=1`(여관 장비 강화로 남는 동전 소비)
 ##
 ## 마지막 줄: BALANCE_REPORT_DONE
 ## 봇 정책은 phase2_pr4a_test.gd `_play`/`_reward_random`/`_reward_smart` 와 같다(같은 규칙·같은 씨앗 공식).
@@ -28,6 +29,8 @@ var rr
 var pv
 var n_random: int = 120
 var n_smart: int = 80
+var sink: int = 0            # PR6: 1 이면 봇이 여관에서 영입/단련 전에 여분 동전으로 장비 강화(rr.forge_gear)를 쓴다
+var _forged: int = 0         # 현재 런에서 쓴 강화 횟수
 
 
 func _initialize() -> void:
@@ -36,6 +39,8 @@ func _initialize() -> void:
 			n_random = int(str(a).substr(5))
 		elif str(a).begins_with("--ns="):
 			n_smart = int(str(a).substr(5))
+		elif str(a).begins_with("--sink="):
+			sink = int(str(a).substr(7))
 	var loaded: Dictionary = V.load_file()
 	if not loaded["ok"]:
 		print("데이터 로드 실패: ", loaded["errors"])
@@ -44,7 +49,8 @@ func _initialize() -> void:
 	d = loaded["data"]
 	rr = RunRules.new(d)
 	pv = rr.pv
-	print("== 오프클래스 PR5 밸런스 리포트 · rules_revision %s · 데모 %d전투 ==" % [str(d["rules_revision"]), rr.mode_of({"mode_id": "demo"})["encounter_ids"].size()])
+	print("== 오프클래스 PR5/PR6 밸런스 리포트 · rules_revision %s · 데모 %d전투 · sink=%d (장비 강화 %s: 비용 %d · 경험 +%d · 여관당 최대 %d회) ==" % [str(d["rules_revision"]), rr.mode_of({"mode_id": "demo"})["encounter_ids"].size(), sink,
+		"사용" if sink == 1 else "미사용", int(d["tavern"]["forge_cost"]), int(d["tavern"]["forge_xp_gain"]), int(d["tavern"]["forge_limit"])])
 	_print_encounters()
 	_section_e1_combos()
 	var a: Array = _batch(n_random, {}, false, 1000)
@@ -152,7 +158,8 @@ func _play(seed_in: int, ranks: Dictionary, smart: bool) -> Dictionary:
 				pick = i
 	rr.choose_start(run, cands[pick]["entity_id"])
 	_draft_all(run)
-	var rec: Dictionary = {"res": [], "party": [], "coins": [], "recruits": 0, "trains": 0, "shard": 0, "cleared": 0}
+	var rec: Dictionary = {"res": [], "party": [], "coins": [], "recruits": 0, "trains": 0, "shard": 0, "cleared": 0, "forged": 0}
+	_forged = 0
 	var guard: int = 0
 	while str(run["phase"]) != "END" and guard < 12:
 		guard += 1
@@ -192,12 +199,14 @@ func _play(seed_in: int, ranks: Dictionary, smart: bool) -> Dictionary:
 	rec["shard"] = int(run.get("shard_gained", 0))
 	rec["cleared"] = int(run["cleared_count"])
 	rec["coins_end"] = rr.coins_of(run)
+	rec["forged"] = _forged
 	return rec
 
 
 func _reward_random(run: Dictionary, s: int) -> void:
 	var u: Dictionary = run["roster"][(s + int(run["e"])) % run["roster"].size()]
 	rr.claim_loot(run, u["entity_id"], "absorb")
+	_sink(run, s, false)
 	if rr.can_recruit_now(run)["ok"]:
 		var c: Dictionary = run["pending_candidates"][(s + int(run["e"]) * 3) % run["pending_candidates"].size()]
 		rr.recruit(run, c["entity_id"])
@@ -215,14 +224,46 @@ func _lowest(run: Dictionary, key: String) -> Dictionary:
 	return low
 
 
+## PR6 `--sink=1`: 당장 영입할 비용(+리롤 1회분)은 남기고, 남는 동전으로 허용되는 만큼 장비 강화.
+## 스마트 봇은 장비 경험이 가장 낮은 보유자, 무작위 봇은 시드 기반 결정론적 보유자(경험 최대면 건너뜀).
+func _sink(run: Dictionary, s: int, smart: bool) -> void:
+	if sink != 1:
+		return
+	var reserve: int = 0
+	if rr.can_recruit_now(run)["ok"]:
+		reserve = rr.recruit_cost(run) + int(d["tavern"]["reroll_cost"])
+	var cap: int = int(d["equipment_progression"]["xp_cap"])
+	var k: int = 0
+	while rr.can_forge(run)["ok"] and rr.coins_of(run) - rr.forge_cost(run) >= reserve:
+		var target: Dictionary = {}
+		if smart:
+			for u in run["roster"]:
+				if int(u["gear"]["xp"]) < cap and (target.is_empty() or int(u["gear"]["xp"]) < int(target["gear"]["xp"])):
+					target = u
+		else:
+			for i in range(run["roster"].size()):
+				var cu: Dictionary = run["roster"][(s + int(run["e"]) + k + i) % run["roster"].size()]
+				if int(cu["gear"]["xp"]) < cap:
+					target = cu
+					break
+		if target.is_empty():
+			return
+		if not bool(rr.forge_gear(run, str(target["entity_id"]))["ok"]):
+			return
+		_forged += 1
+		k += 1
+
+
 func _reward_smart(run: Dictionary) -> void:
 	var full_party: bool = run["roster"].size() >= rr.party_cap(run)
 	if not full_party:
 		rr.claim_loot(run, "", "sell")
 	else:
 		rr.claim_loot(run, _lowest(run, "xp")["entity_id"], "absorb")
+		_sink(run, 0, true)
 		rr.train(run, _lowest(run, "k")["entity_id"])
 		return
+	_sink(run, 0, true)
 	var tries: int = 0
 	while true:
 		var jp: String = ""
@@ -334,7 +375,11 @@ func _print_economy(title: String, recs: Array) -> void:
 			coin_e8 += int(r["coins"][BATTLES - 1])
 			coin_e8_n += 1
 	print("\n[%s]" % title)
+	var forged_total: int = 0
+	for r in recs:
+		forged_total += int(r["forged"])
 	print("  평균 획득 서리 조각 %.2f · 평균 영입 %.2f명 · 평균 단련 %.2f회 (보상 화면당 1회 선택)" % [float(shard) / float(n), float(rec_n) / float(n), float(tr_n) / float(n)])
+	print("  장비 강화 사용 평균 %.2f회/런 (총 %d회 · 비용 %d)" % [float(forged_total) / float(n), forged_total, forged_total * int(d["tavern"]["forge_cost"])])
 	var line: String = "  전투 시작 시 보유 동전 평균:"
 	for e in range(BATTLES):
 		line += " E%d %.1f" % [e + 1, float(coin_by[e]) / float(maxi(coin_by_n[e], 1))]

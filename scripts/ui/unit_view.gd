@@ -27,6 +27,24 @@ const PUNCH_SCALE := 1.08
 const TILE_W := 192.0
 const TILE_H := 178.0
 
+## PR6: Phase 2 타일 전용 표현(기본 off → 1막 클래식은 그대로). `set_p2_look(true)` 로만 켜진다.
+## 스프라이트는 발밑 기준선(SPRITE_AREA.end.y)·가로 중심을 고정한 채 위·좌우로 키우고, 발밑에 타원 그림자를 깐다.
+const P2_SPRITE_SCALE := 1.16
+const P2_SHADOW_CENTER := Vector2(96, 173)      # 발바닥 선 근처(타일 좌표)
+const P2_SHADOW_RADIUS := Vector2(57, 11)       # 가로 114 · 세로 22
+const P2_SHADOW_SEGMENTS := 28
+const P2_SHADOW_COLOR := Color(0.02, 0.04, 0.10, 0.38)
+const P2_PREP_FILL_ALPHA := 0.04               # 준비: 사각 카드는 은은한 바닥 표시만
+const P2_PREP_EDGE_ALPHA := 0.22
+const P2_PREP_PLATFORM_ALPHA := 0.18
+const P2_BATTLE_PLATFORM_ALPHA := 0.0          # 전투: 발판 숨김(발밑 그림자가 대신)
+const P2_NAME_BACK := Color(0.04, 0.06, 0.11, 0.55)
+const P2_KO_OVERLAY_ALPHA := 0.0
+const P2_HIT_OVERLAY_ALPHA := 0.0               # 전투 중 사각 플래시 대신 스프라이트 붉은 틴트만
+const TILE_MODE_CLASSIC := "classic"
+const TILE_MODE_PREP := "prep"
+const TILE_MODE_BATTLE := "battle"
+
 ## 숨쉬기(idle bob): 스프라이트 자식의 y 만 아주 조금 움직인다(타일 position 돌진·피격 트윈과 충돌 없음).
 const BOB_AMP_MIN := 2.0
 const BOB_AMP_MAX := 4.0
@@ -86,6 +104,9 @@ var _bob_tween: Tween = null
 var _bob_amp: float = 3.0
 var _bob_period: float = 1.8
 var _bob_phase: float = 0.0
+var _p2_look: bool = false
+var _tile_mode: String = TILE_MODE_CLASSIC
+var _shadow: Polygon2D = null
 
 
 ## 아군(class_id, personality_id) / 적(enemy_id) → 스프라이트 경로. 없으면 "".
@@ -169,7 +190,7 @@ func _start_idle() -> void:
 func _begin_bob_loop() -> void:
 	if _ko or not is_inside_tree():
 		return
-	var base_y: float = SPRITE_AREA.position.y
+	var base_y: float = _sprite_rect().position.y
 	_bob_tween = create_tween().set_loops()
 	_bob_tween.tween_property(_sprite, "position:y", base_y - _bob_amp, _bob_period * 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_bob_tween.tween_property(_sprite, "position:y", base_y + _bob_amp * 0.5, _bob_period * 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
@@ -180,7 +201,7 @@ func _stop_idle() -> void:
 		_bob_tween.kill()
 	_bob_tween = null
 	if _sprite != null:
-		_sprite.position.y = SPRITE_AREA.position.y
+		_sprite.position.y = _sprite_rect().position.y
 
 
 ## 숨쉬기 동작 중인지(테스트·디버그용)
@@ -291,6 +312,8 @@ func is_selected() -> bool:
 ## 연쇄 대상 등을 잠깐 하늘색/금색 테두리로 알린다(연출 전용).
 func pulse_border(color: Color) -> void:
 	_ensure_built()
+	if _p2_look and _tile_mode == TILE_MODE_BATTLE:
+		return   # 전투 중에는 사각 테두리를 그리지 않는다
 	if _pulse_tween != null and _pulse_tween.is_valid():
 		_pulse_tween.kill()
 	_bg_style.border_color = Color(color.r, color.g, color.b, 0.95)
@@ -315,11 +338,15 @@ func _apply_team_style() -> void:
 	_platform_style.bg_color = ENEMY_PLATFORM if is_enemy else ALLY_PLATFORM
 	_platform_style.border_color = ENEMY_EDGE if is_enemy else ALLY_EDGE
 	_hp_fill.bg_color = Color("#ff7a6b") if is_enemy else Color("#6fe3a1")
+	_apply_p2_tile_style()
 
 
 ## 테두리: 소시오패스 상태가 있으면 그 색(2px), 없으면 진영색(1px).
 func _apply_border() -> void:
 	if _bg_style == null:
+		return
+	if _p2_look:
+		_apply_p2_tile_style()
 		return
 	if _has_solo:
 		_bg_style.border_color = _solo_color
@@ -360,6 +387,165 @@ func weapon_badge_text() -> String:
 	return _weapon_label.text if _weapon_label != null and _weapon_badge.visible else ""
 
 
+# ───────────────────────── PR6: Phase 2 타일 표현 ─────────────────────────
+
+## 스프라이트 표시 영역(타일 좌표). 기본은 SPRITE_AREA, Phase 2 는 발밑 중심 고정으로 P2_SPRITE_SCALE 배.
+func _sprite_rect() -> Rect2:
+	if not _p2_look:
+		return SPRITE_AREA
+	var sz: Vector2 = SPRITE_AREA.size * P2_SPRITE_SCALE
+	var foot_x: float = SPRITE_AREA.position.x + SPRITE_AREA.size.x * 0.5
+	return Rect2(foot_x - sz.x * 0.5, SPRITE_AREA.end.y - sz.y, sz.x, sz.y)
+
+
+func sprite_display_rect() -> Rect2:
+	return _sprite_rect()
+
+
+## Phase 2 타일 표현 켜기/끄기: 확대 스프라이트 + 발밑 타원 그림자 + 은은한 사각 카드. 규칙·판정과 무관한 연출 옵션.
+func set_p2_look(on: bool) -> void:
+	_ensure_built()
+	_p2_look = on
+	if on:
+		_ensure_shadow()
+		_tile_mode = TILE_MODE_PREP if _tile_mode == TILE_MODE_CLASSIC else _tile_mode
+	else:
+		_tile_mode = TILE_MODE_CLASSIC
+	if _shadow != null:
+		_shadow.visible = on
+	_sprite.position = _sprite_rect().position
+	_sprite.size = _sprite_rect().size
+	if on:
+		_name_label.add_theme_stylebox_override("normal", _name_back_style())
+	else:
+		_name_label.remove_theme_stylebox_override("normal")
+	_ko_overlay.color = Color(0.05, 0.07, 0.12, P2_KO_OVERLAY_ALPHA if on else 0.45)
+	_apply_team_style()
+	_apply_border()
+	_stop_idle()
+	_start_idle()
+
+
+func _name_back_style() -> StyleBoxFlat:
+	var nb := StyleBoxFlat.new()
+	nb.bg_color = P2_NAME_BACK
+	nb.set_corner_radius_all(4)
+	nb.content_margin_left = 3.0
+	nb.content_margin_right = 3.0
+	nb.content_margin_top = 0.0
+	nb.content_margin_bottom = 0.0
+	return nb
+
+
+## 타일 모드: "prep"(은은한 카드·발판) / "battle"(카드·발판 숨김, 그림자만). Phase 2 look 이 꺼져 있으면 무시.
+func set_tile_mode(mode: String) -> void:
+	_ensure_built()
+	if not _p2_look:
+		return
+	_tile_mode = TILE_MODE_BATTLE if mode == TILE_MODE_BATTLE else TILE_MODE_PREP
+	_apply_p2_tile_style()
+
+
+func is_p2_look() -> bool:
+	return _p2_look
+
+
+func tile_frame_mode() -> String:
+	return _tile_mode
+
+
+func is_tile_frame_hidden() -> bool:
+	return _p2_look and _tile_mode == TILE_MODE_BATTLE
+
+
+## 사각 카드(채움·테두리) 중 가장 진한 알파. 숨김이면 0.
+func tile_frame_alpha() -> float:
+	if _bg_style == null:
+		return 0.0
+	var a: float = _bg_style.bg_color.a
+	if _bg_style.border_width_left > 0:
+		a = maxf(a, _bg_style.border_color.a)
+	return a
+
+
+## 현재 HP 바의 최대값(강타 판정 같은 연출용 읽기 전용).
+func max_hp_value() -> float:
+	return _hp_bar.max_value if _hp_bar != null else 1.0
+
+
+func platform_alpha() -> float:
+	if _platform_style == null or not _platform.visible:
+		return 0.0
+	return maxf(_platform_style.bg_color.a, _platform_style.border_color.a if _platform_style.border_width_left > 0 else 0.0)
+
+
+func has_ground_shadow() -> bool:
+	return _p2_look and _shadow != null and _shadow.visible
+
+
+## 발밑 그림자 사각 영역(타일 좌표). 없으면 빈 Rect2.
+func shadow_rect() -> Rect2:
+	if _shadow == null:
+		return Rect2()
+	var mn := Vector2(INF, INF)
+	var mx := Vector2(-INF, -INF)
+	for p in _shadow.polygon:
+		mn = Vector2(minf(mn.x, p.x), minf(mn.y, p.y))
+		mx = Vector2(maxf(mx.x, p.x), maxf(mx.y, p.y))
+	return Rect2(_shadow.position + mn, mx - mn)
+
+
+func shadow_node() -> Polygon2D:
+	return _shadow
+
+
+func _ensure_shadow() -> void:
+	if _shadow != null:
+		return
+	_shadow = Polygon2D.new()
+	_shadow.position = P2_SHADOW_CENTER
+	var pts := PackedVector2Array()
+	for i in range(P2_SHADOW_SEGMENTS):
+		var a: float = TAU * float(i) / float(P2_SHADOW_SEGMENTS)
+		pts.append(Vector2(cos(a) * P2_SHADOW_RADIUS.x, sin(a) * P2_SHADOW_RADIUS.y))
+	_shadow.polygon = pts
+	_shadow.color = P2_SHADOW_COLOR
+	add_child(_shadow)
+	move_child(_shadow, _platform.get_index() + 1)   # 스프라이트·본체 뒤, 사각 카드·발판 앞
+
+
+func _apply_p2_tile_style() -> void:
+	if not _p2_look or _bg_style == null or _platform_style == null:
+		return
+	var team_edge: Color = ENEMY_EDGE if is_enemy else ALLY_EDGE
+	var team_fill: Color = ENEMY_FILL if is_enemy else ALLY_FILL
+	if _tile_mode == TILE_MODE_BATTLE:
+		_bg_style.bg_color = Color(team_fill.r, team_fill.g, team_fill.b, 0.0)
+		_bg_style.border_color = Color(team_edge.r, team_edge.g, team_edge.b, 0.0)
+		_bg_style.set_border_width_all(0)
+		var pc: Color = ENEMY_PLATFORM if is_enemy else ALLY_PLATFORM
+		_platform_style.bg_color = Color(pc.r, pc.g, pc.b, P2_BATTLE_PLATFORM_ALPHA)
+		_platform_style.border_color = Color(team_edge.r, team_edge.g, team_edge.b, 0.0)
+		_platform_style.set_border_width_all(0)
+		_platform.visible = false
+	else:
+		_bg_style.bg_color = Color(team_fill.r, team_fill.g, team_fill.b, P2_PREP_FILL_ALPHA)
+		_bg_style.border_color = Color(team_edge.r, team_edge.g, team_edge.b, P2_PREP_EDGE_ALPHA)
+		_bg_style.set_border_width_all(1)
+		var pc2: Color = ENEMY_PLATFORM if is_enemy else ALLY_PLATFORM
+		_platform_style.bg_color = Color(pc2.r, pc2.g, pc2.b, P2_PREP_PLATFORM_ALPHA)
+		_platform_style.border_color = Color(team_edge.r, team_edge.g, team_edge.b, P2_PREP_EDGE_ALPHA)
+		_platform_style.set_border_width_all(1)
+		_platform.visible = true
+
+
+## 잔상용 정보: 현재 스프라이트 텍스처·좌우 반전·타일 좌표 표시 영역. 텍스처가 없으면 빈 딕셔너리.
+func afterimage_info() -> Dictionary:
+	if _sprite == null or _sprite.texture == null or not _sprite.visible:
+		return {}
+	return {"texture": _sprite.texture, "flip_h": _sprite.flip_h, "rect": _sprite_rect()}
+
+
 ## 공격 모션(PR4b): 앞으로 돌진(기본 44px) + 진행 방향으로 살짝 기울기(±7°) → 제자리·0° 복귀. 연출 전용.
 ## 방향 벡터가 없으면 아군은 오른쪽(+x), 적은 왼쪽(-x). 기울기는 돌진 방향의 x 부호를 따른다(오른쪽이면 시계 방향).
 func play_attack(direction: Vector2, distance: float = ATTACK_DISTANCE, tilt_deg: float = ATTACK_TILT_DEG) -> void:
@@ -398,7 +584,7 @@ func play_hit() -> void:
 	_reset_motion()
 	_home = position
 	var home: Vector2 = _home
-	_hit_overlay.color = Color(1.0, 0.18, 0.18, 0.5)
+	_hit_overlay.color = Color(1.0, 0.18, 0.18, P2_HIT_OVERLAY_ALPHA if _p2_look else 0.5)
 	_hit_overlay.visible = true
 	_sprite.self_modulate = Color(1.0, 0.45, 0.45, 1.0)
 	_motion_tween = create_tween()
