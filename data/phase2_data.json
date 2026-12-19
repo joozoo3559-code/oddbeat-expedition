@@ -1309,12 +1309,12 @@
         {
           "enemy_id": "pass_guard",
           "slot_id": "F2",
-          "hp_override": 245
+          "hp_override": 270
         },
         {
           "enemy_id": "frost_hunter",
           "slot_id": "B1",
-          "hp_override": 100
+          "hp_override": 110
         }
       ],
       "boss": false
@@ -1327,17 +1327,17 @@
         {
           "enemy_id": "frost_wolf",
           "slot_id": "F1",
-          "hp_override": 165
+          "hp_override": 180
         },
         {
           "enemy_id": "pass_guard",
           "slot_id": "F3",
-          "hp_override": 245
+          "hp_override": 270
         },
         {
           "enemy_id": "frost_hunter",
           "slot_id": "B2",
-          "hp_override": 120
+          "hp_override": 130
         }
       ],
       "boss": false
@@ -1350,12 +1350,12 @@
         {
           "enemy_id": "ice_king",
           "slot_id": "F2",
-          "hp_override": 980
+          "hp_override": 600
         },
         {
           "enemy_id": "frost_hunter",
           "slot_id": "B2",
-          "hp_override": 100
+          "hp_override": 280
         }
       ],
       "boss": true
