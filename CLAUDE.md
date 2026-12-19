@@ -192,3 +192,17 @@ Phase 1 규칙(위 전부)은 그대로다. Phase 2 는 `data/phase2_data.json` 
 - **화면** `scripts/ui/phase2_run_board.gd`: 로비 → 시작 후보 → 준비 → 전투 재생 → 결과/보상 → 정산. 규칙 하드코딩 금지(코어 호출·`ui_text` 만). `battle_board.gd` 는 비헤드리스일 때만 `open_phase2_run()` 으로 자동 오픈하고, 헤드리스는 1막 준비 화면이 첫 화면이다. 오버레이가 열려 있으면 1막 `_process`/입력은 멈춘다. `2막 미리보기` 버튼(PR2)은 그대로이며 로비의 `2막 체험` 도 같은 오버레이를 연다.
 - **테스트**: `godot --headless --path . --script res://tests/phase2_pr3_test.gd` → `PASS: 461 checks, 0 failed`. 기존 4종(858 / 364 / 764 / 396)과 함께 모두 0 failed.
 - **알려진 한계**: 소시오패스 단련 +1칸은 명세·데이터에 없어 제외. 100시드 밸런스 고정은 별도 작업. 12전투 전체 UI·아트 교체·신규 효과음은 범위 밖.
+
+## 9. Phase 2 PR4a — 여관 상점 · 노드 트리 · 파티 5인 · 난이도
+
+위 규칙은 모두 그대로다. 수치·문구는 `data/phase2_data.json`(`tavern`, `meta.node_tree`, `ui_text`)에 있고 새 `ui_text` 키는 검증기 `UI_TEXT_KEYS` 에 등록한다. 기록: `docs/PR4A-BALANCE.md`.
+
+- **파티 5인**: `RunRules.party_cap(run)` = 모드 상한 + `unlock_party5` 스냅샷 효과(최대 `constants.max_party`). 6칸 보드·`party_scaling` 은 그대로, 숨은 보정 없음.
+- **동전(런 한정)**: 시작 0(+노드), E1~E3 승리 +3, 이월, 런이 끝나면 소멸. 저장·복원·`validate_run` 검사 대상. 영입 -3, 리롤 -1(노드: 첫 리롤 무료), 혼자 단련 0, 판매 +동전(욕심쟁이가 뺏지 않음). 새 필드는 `run.get("coins", 0)` 처럼 기본값으로 읽는다.
+- **여관 상점**: 보상 화면은 한 화면(`b.screen=="REWARD"`). 왼쪽 전리품(`교체`/`흡수`/`판매`) 또는 혼자 단련, 오른쪽 동료 후보(`영입` · 영입용 `리롤`=`b.recruit_reroll_button`, 전리품 리롤 `b.reroll_button` 과 별개). 잭팟은 순수 코어 함수 `jackpot_info`, UI 는 금색 테두리 + `잭팟!` 만 그린다.
+- **노드 트리 11개**(파티·솔로·여관 길): 기존 6종 id·`meta.upgrades`·`buy_upgrade` 는 유지, 신규 5종은 `profile.node_ranks` 와 런 스냅샷 `nodes`. API `node_rank/can_buy_node/buy_node/node_state`, 코드 `NODE_LOCKED`·`META_INSUFFICIENT`·`DATA_RANGE`·`META_IN_RUN`. 로비는 `b.node_buttons`(11) + `b.buy_buttons`(기존 6).
+- **난이도**: E1 은 0노드·초보 배치로 384조합 전부 승리, E2~E4 는 상향. 얼음왕 주기·기본/특수 피해(7/12)는 PR1/PR2 고정값이라 불변.
+- **직업·무기**: 마법사 뒷줄 지팡이 스킬 +20%(`classes[].weapon_row_bonus`). 생존 전사방패앞 > 마법사방패앞 > 마법사지팡이앞.
+- **초보 자동 배치** `Preview.auto_place_beginner`(`RunRules.auto_place`): 전수 탐색 아님. PR2 `auto_place`(순열 최적)와 `phase2_board.gd` 는 그대로.
+- **테스트**: `godot --headless --path . --script tests/phase2_pr4a_test.gd` → `PASS: 132 checks, 0 failed`. 기존 5종(858 / 364 / 764 / 396 / 493)과 함께 모두 0 failed.
+- **알려진 한계**: 데모(4전투)는 대원 최대 4명이라 `unlock_party5` 는 전체 모드에서만 체감. 힐러 점·모션·이펙트는 PR4b.
