@@ -17,3 +17,21 @@
 
 - 소리는 아무도 귀를 들어보고 고른 것이 아니라 파일 설명·길이 기준으로 고른 임시본이다. 마음에 안 들면 **같은 파일 이름으로 교체**하면 된다(코드 수정 불필요).
 - 라이선스 판단은 각 원문 페이지 표기를 기준으로 한 것이며 법률 자문이 아니다.
+
+---
+
+# PR4b 추가 효과음 4종 (CC0 1.0) — 2026-12-19
+
+여관 상점·전투 연출용으로 넣은 효과음 4개. 전부 **CC0 1.0**(출처 표기 불필요, 수정·재배포·상업 이용 가능).
+(원본 후보·검수 기록: `work/game-project-01/audio-candidates-pr4/INDEX.md` · 원본 파일명 매핑은 아래 표 그대로)
+
+| 게임 파일 | 원본 후보 파일 | 길이 | 출처(원본 페이지) | 라이선스 |
+|---|---|---:|---|---|
+| `sfx_coin_sell.ogg` | `01_coin_sell/MU_handleCoins.ogg` | 0.85초 | Kenney — RPG Audio (`handleCoins`) https://kenney.nl/assets/rpg-audio | CC0 1.0 |
+| `sfx_reroll_shuffle.ogg` | `02_reroll_shuffle/MU_cardSlide1.ogg` | 0.60초 | Kenney — Casino Audio (`cardSlide1`) https://kenney.nl/assets/casino-audio | CC0 1.0 |
+| `sfx_jackpot_chime.ogg` | `03_jackpot_chime/MU_jingles_STEEL00.ogg` | 0.93초 | Kenney — Music Jingles (`jingles_STEEL00`, Steel) https://kenney.nl/assets/music-jingles | CC0 1.0 |
+| `sfx_heal_cast.wav` | `04_heal_cast/ARU_spritepilot_heal.wav` | 1.90초 | SpritePilot — Free Magic and Spell Sound Effects (`Heal`) https://spritepilot.com/free-game-assets/sound-effects/magic | CC0 1.0 |
+
+- 소리는 아무도 귀를 들어보고 고른 것이 아니라 파일 설명·길이 기준으로 고른 임시본이다. 마음에 안 들면 **같은 파일 이름으로 교체**하면 된다(코드 수정 불필요).
+- 어떤 효과음인지: `sfx_coin_sell` = 전리품 판매 "동전 짤랑" / `sfx_reroll_shuffle` = 여관 동료 리롤 "카드 넘김" / `sfx_jackpot_chime` = `잭팟!` 후보 등장 "차임" / `sfx_heal_cast` = 힐러 치유 "맑은 회복음". 매핑은 `scripts/ui/audio_manager.gd` 의 `SFX_FILES`.
+- 라이선스 판단은 각 원문 페이지 표기를 기준으로 한 것이며 법률 자문이 아니다.
