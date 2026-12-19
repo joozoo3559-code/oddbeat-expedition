@@ -6,6 +6,8 @@ extends SceneTree
 ##
 ## 확인: Main.tscn 인스턴스화 · 타일 4개(3대원+늑대) · 1×/2×/4× 버튼 · Line2D 빔/떠오르는 라벨 생성 ·
 ##       전투 승리 후 결과 라벨·다음 전투 버튼 · 무기 교체(정석→변칙) · 다음 전투 이동
+##       가로(좌↔우) 전장: 배경 최하층 · 열 배치(x 좌표) · 스프라이트 ≥130px · 타일 안 설명 글자 없음 ·
+##       규칙/로그 접이식 패널 · 대원 선택 시에만 하단 정보/무기 바 · 돌진 방향(아군 +x / 적 -x)
 
 var _board: Control
 var _frames: int = 0
@@ -58,6 +60,7 @@ func _run_checks() -> void:
 	_check(ProjectSettings.has_setting("input/speed_4"), "입력 맵 speed_4")
 	_check(ProjectSettings.has_setting("input/toggle_pause"), "입력 맵 toggle_pause")
 
+	_run_layout_checks()
 	_run_expedition_checks()
 	# ---- 여기부터는 기존 '빠른 데모' (예전 방식: 자동 전투 시작 · 다음 전투) 회귀 ----
 	_board._enter_quick_demo()
@@ -102,7 +105,8 @@ func _run_checks() -> void:
 	_check(av.modulate == Color(1, 1, 1, 1) and av._sprite.modulate.a < 1.0 and av._ko_overlay.visible, "KO: 깜빡임 정리 + 스프라이트 흐려짐")
 	av.refresh({"hp": 10, "max_hp": 10, "shield": 0})
 	_check(av._sprite.modulate.a == 1.0, "KO 해제 시 스프라이트 원래 투명도")
-	_check(_board._ally_grid.get_child_count() == 6, "아군 2×3 보드 칸 6개")
+	_check(_board._ally_grid.get_child_count() == 6 and _board._ally_grid.columns == 2, "아군 2열×3행 보드 칸 6개")
+	_check(_board._enemy_grid.columns == 2, "적 2열×3행 보드")
 	_check(_board._speed_buttons.size() == 3, "배속 버튼 3개 (1×/2×/4×)")
 
 	# ① 정석 무기 기본 장착: 브룬=검, 리아=지팡이, 팁=활
@@ -134,6 +138,7 @@ func _run_checks() -> void:
 	_check(_board._engine.finished, "전투가 끝남 (tick %d)" % _board._engine.tick)
 	_check(saw_beam_or_float, "Line2D 빔 / 떠오르는 라벨 생성됨")
 	_check(_board._last_result == "WIN", "스테이지1 승리 (got %s)" % _board._last_result)
+	_check(_board._log_panel.visible and _board._log_panel.is_ancestor_of(_board._next_button), "전투가 끝나면 로그 패널이 자동으로 열려 결과·다음 버튼이 보임")
 	_check(_board._result_label.text.find("승리") >= 0, "결과 라벨에 승리 표시")
 	_check(_board._next_button.visible, "다음 전투 버튼 표시")
 	_check(_board._log_label.text.length() > 0, "최근 사건 로그 채워짐")
@@ -147,6 +152,7 @@ func _run_checks() -> void:
 	_check(str(_board._engine.get_unit("A")["weapon_kind"]) == "variation", "변칙 표시")
 	_check(_board._engine.tick == 0 and not _board._engine.finished, "무기 교체 후 전투 재시작")
 	_check(_board._result_label.text == "" and not _board._next_button.visible, "재시작 시 결과/버튼 초기화")
+	_check(not _board._log_panel.visible, "자동으로 열린 로그 패널은 다음 전투에서 닫힘")
 	# 되돌리기: 다시 검(정석)
 	_board._on_weapon_choice(0, "S")
 	_check(str(_board._engine.get_unit("A")["skill_id"]) == "W-S", "검으로 되돌리면 힘으로 베기")
@@ -202,6 +208,117 @@ func _run_checks() -> void:
 		for m in _msgs:
 			print("  - " + m)
 	quit(1 if _fail > 0 else 0)
+
+
+# ============================================================
+# 가로(좌↔우) 전장 개편: 배경 · 열 배치 · 큰 스프라이트 · 글자 최소 · 접이식 패널 · 하단 바 · 돌진 방향
+# 시작 직후(준비 단계, 브룬 앞2 + 늑대)에서만 실행하고, 상태를 원래대로 되돌린다.
+# ============================================================
+
+func _run_layout_checks() -> void:
+	# ① 배경: 텍스처·경로·꽉 채움 · 보드보다 뒤(자식 0번)
+	var bg = _board._bg_rect
+	_check(bg != null and bg is TextureRect and bg.texture != null, "배경 텍스처 로드됨")
+	_check(bg != null and bg.texture != null and bg.texture.resource_path == "res://assets/bg/frost_pass_bg.png", "배경 경로 res://assets/bg/frost_pass_bg.png")
+	_check(bg.expand_mode == TextureRect.EXPAND_IGNORE_SIZE and bg.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_COVERED, "배경: EXPAND_IGNORE_SIZE + KEEP_ASPECT_COVERED")
+	_check(bg.get_parent() == _board and bg.get_index() == 0, "배경은 최하층(자식 0번)")
+	_check(bg.get_rect().size.is_equal_approx(_board.get_rect().size), "배경은 화면 전체 크기")
+	var top_child: Node = _board._ally_grid
+	while top_child.get_parent() != _board:
+		top_child = top_child.get_parent()
+	_check(top_child.get_index() > bg.get_index(), "보드(아군 격자)는 배경보다 위")
+	_check(_board.get_node("TopBar").offset_bottom >= 44.0 and _board.get_node("TopBar").offset_bottom <= 52.0, "상단 슬림 바 높이 44~52")
+
+	# ② 좌↔우 매핑 (화면 x 좌표): 아군 뒤1=왼쪽 열 / 앞2=오른쪽 열, 적 앞1=왼쪽 열 / 뒤1=오른쪽 열
+	var ac: Dictionary = _board._ally_cells
+	var ec: Dictionary = _board._enemy_cells
+	_check(ac.size() == 6 and ec.size() == 6, "아군 칸 6개 · 적 칸 6개")
+	_check(ac["B1"].global_position.x < ac["F2"].global_position.x, "아군 뒤1(왼쪽 열) < 앞2(오른쪽 열)")
+	_check(is_equal_approx(ac["B1"].global_position.x, ac["B2"].global_position.x) and is_equal_approx(ac["B2"].global_position.x, ac["B3"].global_position.x), "아군 뒤1~3은 같은 왼쪽 열")
+	_check(is_equal_approx(ac["F1"].global_position.x, ac["F2"].global_position.x) and is_equal_approx(ac["F2"].global_position.x, ac["F3"].global_position.x), "아군 앞1~3은 같은 오른쪽 열")
+	_check(ac["B1"].global_position.y < ac["B2"].global_position.y and ac["B2"].global_position.y < ac["B3"].global_position.y, "아군 뒤1→뒤3 위에서 아래")
+	_check(ac["F1"].global_position.y < ac["F2"].global_position.y and ac["F2"].global_position.y < ac["F3"].global_position.y, "아군 앞1→앞3 위에서 아래")
+	_check(is_equal_approx(ac["B1"].global_position.y, ac["F1"].global_position.y), "아군 뒤1과 앞1은 같은 행")
+	_check(ec["F1"].global_position.x < ec["B1"].global_position.x, "적 앞1(왼쪽 열) < 뒤1(오른쪽 열)")
+	_check(is_equal_approx(ec["F1"].global_position.x, ec["F3"].global_position.x) and is_equal_approx(ec["B1"].global_position.x, ec["B3"].global_position.x), "적 앞줄·뒷줄 각각 같은 열")
+	_check(ec["F1"].global_position.y < ec["F2"].global_position.y and ec["B2"].global_position.y < ec["B3"].global_position.y, "적도 1→3 위에서 아래")
+	_check(ac["F1"].global_position.x < ec["F1"].global_position.x and ac["F3"].global_position.x + ac["F3"].size.x <= ec["F1"].global_position.x, "아군 블록은 왼쪽, 적 블록은 오른쪽(마주 봄)")
+	var av = _board._unit_views["A"]
+	var ev = _board._unit_views["E1"]
+	_check(av.global_position.x < ev.global_position.x, "아군 대원이 적보다 왼쪽")
+
+	# ③ 스프라이트 2배 확대(표시 높이 ≥ 130px) · 타일 크기
+	_check(av._sprite.size.y >= 130.0 and minf(av._sprite.size.x, av._sprite.size.y) >= 130.0, "아군 스프라이트 표시 높이 ≥130px (%s)" % str(av._sprite.size))
+	_check(ev._sprite.size.y >= 130.0, "적 스프라이트 표시 높이 ≥130px")
+	_check(av.custom_minimum_size.x >= 160.0 and av.custom_minimum_size.y >= 140.0 and av.custom_minimum_size.y * 3.0 + 40.0 < 620.0, "타일은 이전(180×120)보다 높고 3행이 화면에 들어감")
+
+	# ④ 타일 안 설명 글자 없음 (성격 설명·스킬 문장·슬롯 문구 제거)
+	for uid in _board._unit_views.keys():
+		var v = _board._unit_views[uid]
+		_check(v.get("_person_label") == null and v.get("_badge_label") == null and v.get("_slot_label") == null, "타일 %s: 설명 라벨(_person/_badge/_slot) 없음" % uid)
+		var long_text: bool = false
+		for n in v.find_children("*", "Label", true, false):
+			var lb: Label = n
+			if lb.is_visible_in_tree() and lb.text.length() > 24:
+				long_text = true
+		_check(not long_text, "타일 %s: 보이는 글자는 이름·배지·HP 등 짧은 것뿐" % uid)
+	_check(av._weapon_badge.visible and av._weapon_label.text != "", "무기 아이콘 뱃지 표시(우하단)")
+	var sv = UnitViewScript.new()
+	sv.configure({"id": "V", "is_enemy": false, "weapon_icon": "X", "weapon_variation": true, "sprite": "res://assets/sprites/mage.png"})
+	_check(sv._weapon_style.border_color == Color("#ffb347"), "변칙 무기 뱃지는 주황색")
+	sv.refresh({"hp": 5, "max_hp": 10, "shield": 3})
+	_check(sv._shield_label.visible and sv._shield_label.text.find("3") >= 0 and sv._hp_bar.value == 5.0, "보호막 N 표시 + HP 바")
+	sv.free()
+
+	# ⑤ 규칙/로그 접이식 패널: 기본 닫힘 → 버튼으로 열고 닫기, 열려 있을 때 실시간 갱신
+	_check(not _board._rules_panel.visible and not _board._log_panel.visible, "기본 상태에서 규칙/로그 패널 숨김")
+	_check(_board._rules_panel.is_ancestor_of(_board._mode_button) and _board._rules_panel.is_ancestor_of(_board._demo_box) and _board._rules_panel.is_ancestor_of(_board._rules_label), "규칙 패널 안: 사건 표시·규칙·빠른 데모 전환")
+	_check(_board._log_panel.is_ancestor_of(_board._log_label) and _board._log_panel.is_ancestor_of(_board._result_label) and _board._log_panel.is_ancestor_of(_board._next_button), "로그 패널 안: 최근 사건·결과·다음 버튼")
+	_check(_board._new_run_button.custom_minimum_size.y >= 34.0 and _board._new_run_button.custom_minimum_size.y <= 40.0, "[새 원정] 버튼 높이 34~40")
+	_check(_board._new_run_button.pressed.is_connected(_board._on_new_run_pressed), "[새 원정] → _on_new_run_pressed")
+	_board._rules_button.emit_signal("pressed")
+	_check(_board._rules_panel.visible and not _board._log_panel.visible and _board._rules_button.button_pressed, "[규칙] 눌러 열기")
+	_board._rules_button.emit_signal("pressed")
+	_check(not _board._rules_panel.visible and not _board._rules_button.button_pressed, "[규칙] 다시 눌러 닫기")
+	_board._log_button.emit_signal("pressed")
+	_check(_board._log_panel.visible and not _board._rules_panel.visible, "[로그] 눌러 열기")
+	_board._append_log("레이아웃 검사 줄")
+	_check(_board._log_label.text.find("레이아웃 검사 줄") >= 0, "로그 패널이 열려 있을 때도 실시간 갱신")
+	_board._log_button.emit_signal("pressed")
+	_check(not _board._log_panel.visible, "[로그] 다시 눌러 닫기")
+	_board._on_rules_button(true)
+	_check(_board._rules_panel.visible, "규칙 패널 열기(코드)")
+	_board._on_rules_button(false)
+	_check(not _board._rules_panel.visible, "규칙 패널 닫기 버튼 경로")
+
+	# ⑥ 대원을 눌렀을 때만 하단 정보/무기 바 · 빈 칸은 이동 안내만 · 선택 중에만 빈 칸 강조
+	_check(not _board._info_bar.visible and _board._start_button.visible, "아무도 선택하지 않으면 정보 바 없음 · 전투 시작 버튼 표시")
+	_check(_board._start_button.custom_minimum_size.y >= 52.0 and _board._start_button.custom_minimum_size.y <= 60.0, "전투 시작 버튼 높이 52~60")
+	var empty_cell: Panel = _board._ally_cells["F1"]
+	var idle_alpha: float = (empty_cell.get_theme_stylebox("panel") as StyleBoxFlat).border_color.a
+	_board._on_cell_pressed("F1")
+	_check(not _board._info_bar.visible and _board._selected_slot == "", "빈 칸을 눌러도 정보 바 없음")
+	_board._on_cell_pressed("F2")
+	_check(_board._info_bar.visible and _board._selected_slot == "F2", "대원 선택 → 하단 정보/무기 바 표시")
+	_check(_board._info_label.text.find("브룬") >= 0 and _board._info_label.text.find("전사") >= 0, "정보 바: 이름·직업 (%s)" % _board._info_label.text)
+	_check(_board._weapon_buttons.size() == 3 and not _board._weapon_buttons["0:S"].disabled and _board._weapon_buttons["0:B"].disabled and _board._weapon_buttons["0:T"].disabled, "무기 교체 버튼: 가진 무기(정석 검)만 활성")
+	_check(_board._banner_label.text.find("선택됨") >= 0, "선택 안내는 상단 배너 한 줄")
+	var hl_alpha: float = (_board._ally_cells["F1"].get_theme_stylebox("panel") as StyleBoxFlat).border_color.a
+	_check(hl_alpha > idle_alpha + 0.3, "선택 중에는 빈 칸이 금색으로 강조")
+	_board._on_cell_pressed("F2")
+	_check(not _board._info_bar.visible and _board._selected_slot == "", "선택 해제 → 정보 바 닫힘")
+	_check((_board._ally_cells["F1"].get_theme_stylebox("panel") as StyleBoxFlat).border_color.a <= idle_alpha + 0.01, "선택 해제 → 빈 칸 강조 꺼짐")
+
+	# ⑦ 돌진 방향: 아군 = 오른쪽(+x), 적 = 왼쪽(-x)
+	_board._play_attack_motion("A", "E1")
+	_check(av._last_attack_dir.x > 0.0, "아군 돌진 방향 +x (%s)" % str(av._last_attack_dir))
+	_board._play_attack_motion("E1", "A")
+	_check(ev._last_attack_dir.x < 0.0, "적 돌진 방향 -x (%s)" % str(ev._last_attack_dir))
+	_check(UnitViewScript.attack_direction(false, Vector2(100, 50), Vector2(900, 200)).x > 0.0, "attack_direction: 아군 → 오른쪽")
+	_check(UnitViewScript.attack_direction(true, Vector2(900, 200), Vector2(100, 50)).x < 0.0, "attack_direction: 적 → 왼쪽")
+	_check(UnitViewScript.attack_direction(false, Vector2.ZERO, Vector2.ZERO).x > 0.0 and UnitViewScript.attack_direction(true, Vector2.ZERO, Vector2.ZERO).x < 0.0, "attack_direction: 같은 x 면 진영 기본 방향")
+	av._reset_motion()
+	ev._reset_motion()
 
 
 # ============================================================
@@ -310,6 +427,7 @@ func _run_expedition_checks() -> void:
 	# 5) 전투 시작 → 승리 → 보상 선택 (전리품 + 영입)
 	_board._on_start_pressed()
 	_check(_board._phase == "BATTLE" and _board._exp.phase == "BATTLE" and not _board._start_button.visible, "'전투 시작' → 전투 진행 상태")
+	_check(not _board._info_bar.visible and _board._selected_slot == "", "전투 중에는 하단 정보/무기 바가 닫힘")
 	_board._on_weapon_choice(0, "T")
 	_check(str(_board._exp.party[0]["weapon_id"]) == "S", "전투 중 무기 교체 금지")
 	_run_to_end()
