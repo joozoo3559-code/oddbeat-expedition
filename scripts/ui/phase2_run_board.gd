@@ -1609,15 +1609,17 @@ func _lift_view(v: UnitView) -> void:
 
 ## 강타 판정(순수 연출 · 규칙 아님): 특수 공격 · 치명타/처치(hp_after 0) · 대상 최대 HP 의 HEAVY_HP_PCT% 이상 한 방.
 func _is_heavy_hit(e: Dictionary, target_id: String) -> bool:
-	var oc: String = str(e["outcome"])
-	if not HEAVY_OUTCOMES.has(oc) or int(e["damage"]) <= 0 or not views.has(target_id):
+	var oc: String = str(e.get("outcome", ""))
+	var dmg: int = int(e.get("damage", 0))
+	if not HEAVY_OUTCOMES.has(oc) or dmg <= 0 or not views.has(target_id):
 		return false
 	if oc == "skill" or oc == "enemy_special":
 		return true
-	if e["hp_after"] != null and int(e["hp_after"]) <= 0:
+	var after = e.get("hp_after", null)
+	if after != null and int(after) <= 0:
 		return true
 	var max_hp: float = (views[target_id] as UnitView).max_hp_value()
-	return float(int(e["damage"]) * 100) >= max_hp * float(HEAVY_HP_PCT)
+	return float(dmg * 100) >= max_hp * float(HEAVY_HP_PCT)
 
 
 ## 공격 연출 종류: "melee" / "bow" / "staff". 아군은 무기, 적은 ENEMY_RANGED 로 정한다(연출 전용).
@@ -1825,7 +1827,7 @@ func _kill_battle_zoom() -> void:
 
 
 func zoom_active() -> bool:
-	return (_zoom_tween != null and _zoom_tween.is_valid()) or (_shake_tween != null and _shake_tween.is_valid())
+	return (_zoom_tween != null and _zoom_tween.is_valid() and _zoom_tween.is_running()) or (_shake_tween != null and _shake_tween.is_valid() and _shake_tween.is_running())
 
 
 func battle_zoom_scale() -> float:
