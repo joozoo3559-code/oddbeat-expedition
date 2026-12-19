@@ -24,7 +24,24 @@ const PR2_BALANCE_KEYS: Array = ["empath_lonely_atk", "empath_party_atk", "cowar
 	"impulsive_rage_atk", "impulsive_rage_incoming", "impulsive_rage_ticks", "cautious_special_reduction_pct"]
 const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopath_frenzy", "empath_lonely", "empath_party",
 	"greedy_watch", "coward_ready", "impulsive_rage", "cautious_guard", "tactical_escape", "greedy_snatch",
-	"impulsive_ready", "cautious_ready", "badge_suffix", "edge_blocked", "warn_row", "result_WIN", "result_LOSS", "result_TIMEOUT", "result_ESCAPE"]
+	"impulsive_ready", "cautious_ready", "badge_suffix", "edge_blocked", "warn_row", "result_WIN", "result_LOSS", "result_TIMEOUT", "result_ESCAPE",
+	## PR3: 런 루프·로비·보상·정산 화면 문구
+	"run_title", "run_shard", "run_lobby_hint", "run_btn_new", "run_btn_continue", "run_btn_abandon",
+	"run_abandon_confirm", "run_abandon_yes", "run_abandon_no", "run_btn_classic", "run_btn_preview",
+	"run_btn_buy", "run_rank", "run_next_cost", "run_max_rank", "run_short", "run_active_run",
+	"meta_label_meta_hp", "meta_label_meta_atk", "meta_label_unlock_start4", "meta_label_unlock_recruit4",
+	"meta_label_unlock_loot_reroll", "meta_label_unlock_starter", "meta_desc_meta_hp", "meta_desc_meta_atk",
+	"meta_desc_unlock_start4", "meta_desc_unlock_recruit4", "meta_desc_unlock_loot_reroll",
+	"meta_desc_unlock_starter", "run_draft_title", "run_draft_confirm", "run_starter_title", "run_unit_line",
+	"run_unit_pers", "run_unit_weapon", "run_unit_grade", "run_progress", "run_prep_hint", "run_place_hint",
+	"run_need_place", "run_auto", "run_start", "run_battling", "run_sound_on", "run_sound_off",
+	"run_btn_reward", "run_btn_settle", "run_loot_title", "run_drop_line", "run_btn_replace", "run_btn_absorb",
+	"run_loss", "run_no_change", "run_reroll", "greedy_snatch_hint", "run_gear_line", "run_skill_same",
+	"run_skill_change", "run_row_warn_gone", "run_row_warn_keep", "run_row_warn_new", "run_recruit_title",
+	"run_train_title", "run_btn_recruit", "run_btn_train", "run_party_full", "run_empath_plus",
+	"run_cand_count", "run_k_max", "run_train_line", "run_recruit_info", "run_settle_title", "run_cleared",
+	"run_gain", "run_gain_base", "run_gain_escape", "run_gain_zero", "run_total", "run_btn_lobby", "run_saved",
+	"run_load_failed"]
 
 # ───────────────────────── 로드 ─────────────────────────
 
