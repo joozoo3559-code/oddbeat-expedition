@@ -144,7 +144,7 @@ func _ready() -> void:
 	_begin_new_expedition()
 	# 웹/데스크톱 실행의 첫 화면은 2막 원정 로비. 헤드리스(테스트)에서는 열지 않아 기존 1막 화면이 그대로 첫 화면이다.
 	if DisplayServer.get_name() != "headless":
-		open_phase2_run()
+		open_phase2_run("", "", true)
 
 
 # ============================================================
@@ -1222,7 +1222,8 @@ func close_phase2() -> void:
 
 ## 2막 원정 화면(로비 → 시작 후보 → 준비 → 전투 → 보상 → 정산). 웹/데스크톱의 첫 화면이며,
 ## 저장 경로를 넘기면(테스트) 그 경로를 쓴다. 열려 있는 동안 1막 _process·입력은 멈춘다.
-func open_phase2_run(profile_path: String = "", run_path: String = "") -> void:
+## start_at_title=true(비헤드리스 첫 진입)면 setup() 뒤에 타이틀 화면부터 보여 준다. 기본(false)·기존 2인자 호출은 로비.
+func open_phase2_run(profile_path: String = "", run_path: String = "", start_at_title: bool = false) -> void:
 	if _p2run_active:
 		return
 	var P2R = load("res://scripts/ui/phase2_run_board.gd")
@@ -1238,6 +1239,8 @@ func open_phase2_run(profile_path: String = "", run_path: String = "") -> void:
 	_p2run.classic_requested.connect(close_phase2_run)
 	_p2run.preview_requested.connect(open_phase2)
 	_p2run_active = true
+	if start_at_title:
+		_p2run.show_title()
 
 
 func close_phase2_run() -> void:
