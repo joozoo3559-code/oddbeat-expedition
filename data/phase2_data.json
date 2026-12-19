@@ -325,7 +325,8 @@
         "target": "enemy",
         "duration_ticks": 0
       },
-      "passive_id": "sociopath"
+      "passive_id": "sociopath",
+      "enabled": true
     },
     {
       "id": "empath",
@@ -341,7 +342,9 @@
         "target": "origin",
         "duration_ticks": 60
       },
-      "passive_id": "none"
+      "passive_id": "none",
+      "recruit_candidate_add": 1,
+      "enabled": true
     },
     {
       "id": "coward",
@@ -357,7 +360,8 @@
         "target": "self",
         "duration_ticks": 60
       },
-      "passive_id": "none"
+      "passive_id": "none",
+      "enabled": true
     },
     {
       "id": "fearless",
@@ -373,7 +377,8 @@
         "target": "enemy",
         "duration_ticks": 0
       },
-      "passive_id": "none"
+      "passive_id": "none",
+      "enabled": false
     },
     {
       "id": "greedy",
@@ -389,7 +394,8 @@
         "target": "enemy",
         "duration_ticks": 0
       },
-      "passive_id": "greedy"
+      "passive_id": "greedy",
+      "enabled": true
     },
     {
       "id": "giver",
@@ -405,7 +411,8 @@
         "target": "origin",
         "duration_ticks": 60
       },
-      "passive_id": "none"
+      "passive_id": "none",
+      "enabled": false
     },
     {
       "id": "impulsive",
@@ -421,7 +428,8 @@
         "target": "enemy",
         "duration_ticks": 0
       },
-      "passive_id": "none"
+      "passive_id": "none",
+      "enabled": true
     },
     {
       "id": "cautious",
@@ -437,7 +445,8 @@
         "target": "self",
         "duration_ticks": 60
       },
-      "passive_id": "none"
+      "passive_id": "none",
+      "enabled": true
     },
     {
       "id": "optimist",
@@ -453,7 +462,8 @@
         "target": "origin",
         "duration_ticks": 60
       },
-      "passive_id": "none"
+      "passive_id": "none",
+      "enabled": false
     },
     {
       "id": "pessimist",
@@ -469,7 +479,8 @@
         "target": "self",
         "duration_ticks": 60
       },
-      "passive_id": "none"
+      "passive_id": "none",
+      "enabled": false
     }
   ],
   "personality_pairs": [
@@ -506,7 +517,32 @@
     "frenzy_hp_pct": 25,
     "frenzy_atk": 60,
     "frenzy_reduction": 30,
-    "greedy_atk_per_grade": 4
+    "greedy_atk_per_grade": 4,
+    "empath_lonely_atk": 4,
+    "empath_party_atk": 6,
+    "coward_escape_hp_pct": 30,
+    "coward_escape_shard_bonus": 1,
+    "impulsive_rage_atk": 15,
+    "impulsive_rage_incoming": 10,
+    "impulsive_rage_ticks": 80,
+    "cautious_special_reduction_pct": 50
+  },
+  "ui_text": {
+    "sociopath_crowded": "아 비켜!",
+    "sociopath_isolated": "혼자가 편해",
+    "sociopath_frenzy": "광란!",
+    "empath_lonely": "시무룩",
+    "empath_party": "반짝!",
+    "greedy_watch": "눈독 중",
+    "coward_ready": "도망 준비",
+    "impulsive_rage": "폭주!",
+    "cautious_guard": "침착 반감!",
+    "tactical_escape": "전술 탈출!",
+    "greedy_snatch": "욕심쟁이가 낼름 뺏음!",
+    "impulsive_ready": "맞으면 폭주",
+    "cautious_ready": "특수 공격 반감",
+    "badge_suffix": " 2인",
+    "edge_blocked": "연쇄 차단"
   },
   "tags": [
     {
