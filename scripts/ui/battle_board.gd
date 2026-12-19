@@ -33,11 +33,29 @@ const ENEMY_CELL_ORDER := ["F1", "B1", "F2", "B2", "F3", "B3"]
 const BG_PATH := "res://assets/bg/frost_pass_bg.png"
 const ALLY_HINT := "위·아래·양옆으로 붙어야 연쇄! (대각선 X)"
 const TOP_BAR_H := 48.0
-const FIELD_TOP := 70.0
-const INFO_BAR_TOP := 556.0
-const START_TOP := 638.0
+const FIELD_TOP := 72.0
+const MID_GAP_W := 250.0        # 아군 블록 ↔ 적 블록 사이 가운데 간격 (220~280)
 const GRID_H_SEP := 8
-const GRID_V_SEP := 4
+const GRID_V_SEP := 2
+const START_TOP := 646.0        # 하단 중앙 큰 버튼(전투 시작 / 보상 고르기 / 다음 전투 / 원정 결과 보기)
+const BIG_BUTTON_H := 56.0
+const INFO_BAR_TOP := 196.0     # 대원 정보/무기 바: 가운데 간격 안(세로로 쌓음)
+## 떠오르는 라벨 레인(타일 중심 기준 오프셋): 피해 숫자는 상단 중앙, 흡수·보호막·버프는 좌측 아래,
+## 사건 태그·경고·특성·소시오패스·KO 는 오른쪽 위. 같은 레인에 연달아 뜨면 STAGGER 만큼씩 비켜 쌓는다.
+const FLOAT_LANES := {
+	"damage": Vector2(0, -34),
+	"buff": Vector2(-58, 30),
+	"event": Vector2(64, -78)
+}
+const FLOAT_STAGGER_PX := 10.0
+const FLOAT_STAGGER_STEPS := 3
+const FLOAT_RISE_PX := 30.0
+## 타격감: 아주 짧고 약한 흔들림(2~4px, 0.1초) + 약한 번쩍임. 주경님 직접 요청 예외(CLAUDE.md §1.10).
+const SHAKE_PX_LIGHT := 2.0
+const SHAKE_PX_HEAVY := 4.0
+const SHAKE_SEC := 0.1
+const FLASH_ALPHA := 0.10
+const SNOW_COUNT := 50
 const WEAPON_ORDER := ["S", "B", "T"]
 
 var _data: Dictionary = {}
@@ -67,7 +85,17 @@ var _log_panel: PanelContainer         # [로그] 오버레이 패널 (기본 �
 var _rules_button: Button
 var _log_button: Button
 var _new_run_button: Button
-var _log_auto_opened: bool = false
+var _audio: Node = null                # Main 씬의 AudioManager (없어도 게임은 돌아간다)
+var _sound_button: Button
+var _snow: CPUParticles2D
+var _field: HBoxContainer
+var _field_home: Vector2 = Vector2.ZERO
+var _shake_tween: Tween = null
+var _flash_rect: ColorRect
+var _flash_tween: Tween = null
+var _float_seq: Dictionary = {}        # 레인 → 지금까지 띄운 개수 (스태거용)
+var _hit_seen: int = 0                 # 이번 틱 소비에서 실제로 HP 가 깎인 횟수 (흔들림 판단)
+var _shake_power: float = 0.0
 var _info_bar: PanelContainer          # 대원을 눌러 선택했을 때만 뜨는 하단 정보/무기 바
 var _info_label: Label
 var _enemy_cells: Dictionary = {}      # "F1" -> 적 UnitView 또는 빈 발판
@@ -103,6 +131,7 @@ var _rules_label: Label
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_audio = get_node_or_null("AudioManager")
 	_data = DataLoader.load_data()
 	_exp = Expedition.new(_data)
 	_init_demo_loadout()
@@ -151,6 +180,7 @@ func _build_ui() -> void:
 	_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_full_rect(_bg_rect)
 	add_child(_bg_rect)
+	move_child(_bg_rect, 0)   # Main 씬의 AudioManager 보다도 뒤(자식 0번)
 
 	var dim := ColorRect.new()
 	dim.name = "BackgroundDim"
@@ -178,16 +208,26 @@ func _build_ui() -> void:
 	_full_rect(vignette)
 	add_child(vignette)
 
+	# 은은한 눈발 (CPUParticles2D 50개, 느리게·반투명) — 캐릭터·글자보다 뒤라 가독성을 해치지 않는다
+	_build_snow()
+
 	# ---- 2) 가로 전장: 왼쪽 = 아군(2열×3행), 오른쪽 = 적(2열×3행) ----
+	# 아군 블록 + 가운데 간격(MID_GAP_W) + 적 블록을 화면 가운데에 밀착 배치 (6차 가운데 여백 약 500px → 250px)
 	var field := HBoxContainer.new()
 	field.name = "Field"
-	field.anchor_right = 1.0
-	field.offset_left = 44.0
-	field.offset_right = -44.0
+	var block_w: float = UnitView.TILE_W * 2.0 + float(GRID_H_SEP)
+	var half_w: float = (block_w * 2.0 + MID_GAP_W) * 0.5
+	field.anchor_left = 0.5
+	field.anchor_right = 0.5
+	field.offset_left = -half_w
+	field.offset_right = half_w
 	field.offset_top = FIELD_TOP
-	field.offset_bottom = FIELD_TOP + 482.0
+	field.offset_bottom = FIELD_TOP + 560.0
+	field.add_theme_constant_override("separation", 0)
 	field.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(field)
+	_field = field
+	_field_home = _field_home_pos()
 
 	var ally_box := VBoxContainer.new()
 	ally_box.add_theme_constant_override("separation", 2)
@@ -202,16 +242,20 @@ func _build_ui() -> void:
 
 	# 가운데 빈 공간: 전투 이름 + 연결 안내 한 줄 (연쇄 빔이 지나가는 곳이라 위쪽에만)
 	var mid_gap := VBoxContainer.new()
-	mid_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid_gap.name = "MidGap"
+	mid_gap.custom_minimum_size = Vector2(MID_GAP_W, 0)
+	mid_gap.size_flags_horizontal = Control.SIZE_FILL
 	mid_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	field.add_child(mid_gap)
 	_enemy_title = _make_label("적", 14, Color("#ffd2c6"))
 	_enemy_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_enemy_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_enemy_title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_enemy_title.add_theme_constant_override("outline_size", 5)
 	mid_gap.add_child(_enemy_title)
 	_ally_title = _make_label(ALLY_HINT, 12, Color("#a1f0c9"))
 	_ally_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ally_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_ally_title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_ally_title.add_theme_constant_override("outline_size", 4)
 	mid_gap.add_child(_ally_title)
@@ -248,10 +292,10 @@ func _build_ui() -> void:
 	_info_bar.name = "InfoBar"
 	_info_bar.anchor_left = 0.5
 	_info_bar.anchor_right = 0.5
-	_info_bar.offset_left = -450.0
-	_info_bar.offset_right = 450.0
+	_info_bar.offset_left = -(MID_GAP_W * 0.5 - 4.0)
+	_info_bar.offset_right = MID_GAP_W * 0.5 - 4.0
 	_info_bar.offset_top = INFO_BAR_TOP
-	_info_bar.offset_bottom = INFO_BAR_TOP + 76.0
+	_info_bar.offset_bottom = INFO_BAR_TOP + 10.0
 	var info_sb := StyleBoxFlat.new()
 	info_sb.bg_color = Color(0.05, 0.07, 0.14, 0.88)
 	info_sb.border_color = Color("#ffd166")
@@ -264,20 +308,17 @@ func _build_ui() -> void:
 	var info_box := VBoxContainer.new()
 	info_box.add_theme_constant_override("separation", 4)
 	_info_bar.add_child(info_box)
-	_info_label = _make_label("", 13, Color("#f2f6ff"))
-	_info_label.clip_text = true
+	_info_label = _make_label("", 12, Color("#f2f6ff"))
+	_info_label.custom_minimum_size = Vector2(MID_GAP_W - 32.0, 0)
+	_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info_box.add_child(_info_label)
-	var info_row := HBoxContainer.new()
-	info_row.add_theme_constant_override("separation", 10)
-	info_box.add_child(info_row)
 	_weapon_rows = VBoxContainer.new()
 	_weapon_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_row.add_child(_weapon_rows)
+	info_box.add_child(_weapon_rows)
 	_stash_label = _make_label("", 11, Color("#ffb347"))
-	_stash_label.custom_minimum_size = Vector2(250, 0)
-	_stash_label.clip_text = true
-	_stash_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	info_row.add_child(_stash_label)
+	_stash_label.custom_minimum_size = Vector2(MID_GAP_W - 32.0, 0)
+	_stash_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info_box.add_child(_stash_label)
 
 	_start_button = Button.new()
 	_start_button.name = "StartButton"
@@ -287,19 +328,37 @@ func _build_ui() -> void:
 	_start_button.offset_left = -170.0
 	_start_button.offset_right = 170.0
 	_start_button.offset_top = START_TOP
-	_start_button.offset_bottom = START_TOP + 56.0
-	_start_button.custom_minimum_size = Vector2(340, 56)
+	_start_button.offset_bottom = START_TOP + BIG_BUTTON_H
+	_start_button.custom_minimum_size = Vector2(340, BIG_BUTTON_H)
 	_start_button.add_theme_font_size_override("font_size", 22)
 	_style_primary_button(_start_button)
 	_start_button.visible = false
 	_start_button.pressed.connect(_on_start_pressed)
 	add_child(_start_button)
 
+	# 전투가 끝나면 같은 자리·같은 강조 스타일로 뜨는 큰 버튼 (보상 고르기 / 다음 전투 / 원정 결과 보기)
+	_next_button = Button.new()
+	_next_button.name = "NextButton"
+	_next_button.text = "다음 전투 →"
+	_next_button.anchor_left = 0.5
+	_next_button.anchor_right = 0.5
+	_next_button.offset_left = -170.0
+	_next_button.offset_right = 170.0
+	_next_button.offset_top = START_TOP
+	_next_button.offset_bottom = START_TOP + BIG_BUTTON_H
+	_next_button.custom_minimum_size = Vector2(340, BIG_BUTTON_H)
+	_next_button.add_theme_font_size_override("font_size", 22)
+	_style_primary_button(_next_button)
+	_next_button.visible = false
+	_next_button.pressed.connect(_on_next_pressed)
+	add_child(_next_button)
+
 	_status_label = _make_label("키보드: 1 / 2 / 4 배속 · Space 일시정지 · R 다시 시작 · N 다음 전투", 10, Color("#a9b6d3"))
 	_status_label.offset_left = 12.0
-	_status_label.offset_top = 700.0
-	_status_label.offset_right = 760.0
+	_status_label.offset_top = 702.0
+	_status_label.offset_right = 452.0
 	_status_label.offset_bottom = 718.0
+	_status_label.clip_text = true
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_status_label.add_theme_constant_override("outline_size", 3)
@@ -314,6 +373,14 @@ func _build_ui() -> void:
 	_preview_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_preview_layer.z_index = 40
 	add_child(_preview_layer)
+
+	_flash_rect = ColorRect.new()
+	_flash_rect.name = "HitFlash"
+	_flash_rect.color = Color(1, 1, 1, 0)
+	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_full_rect(_flash_rect)
+	_flash_rect.z_index = 45
+	add_child(_flash_rect)
 
 	_beam_layer = Control.new()
 	_full_rect(_beam_layer)
@@ -379,6 +446,14 @@ func _build_top_bar() -> void:
 		row.add_child(sbtn)
 		_speed_buttons[float(entry[1])] = sbtn
 
+	_sound_button = Button.new()
+	_sound_button.name = "SoundButton"
+	_sound_button.custom_minimum_size = Vector2(92, 36)
+	_sound_button.add_theme_font_size_override("font_size", 14)
+	_sound_button.pressed.connect(_on_sound_button)
+	row.add_child(_sound_button)
+	_update_sound_button()
+
 	_rules_button = Button.new()
 	_rules_button.text = "규칙"
 	_rules_button.toggle_mode = true
@@ -410,7 +485,7 @@ func _make_overlay_panel(panel_name: String, title_text: String, left: float, wi
 	panel.offset_left = left
 	panel.offset_top = 56.0
 	panel.offset_right = left + width
-	panel.offset_bottom = 640.0
+	panel.offset_bottom = START_TOP - 8.0
 	panel.z_index = 60
 	panel.visible = false
 	var sb := StyleBoxFlat.new()
@@ -517,22 +592,16 @@ func _build_log_panel() -> void:
 	_result_label = _make_label("", 15, Color("#ffd166"))
 	_result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_result_label)
-	_next_button = Button.new()
-	_next_button.text = "다음 전투 →"
-	_next_button.custom_minimum_size = Vector2(0, 40)
-	_next_button.add_theme_font_size_override("font_size", 15)
-	_next_button.visible = false
-	_next_button.pressed.connect(_on_next_pressed)
-	box.add_child(_next_button)
 
 
 ## 패널 열기/닫기. 인자가 없으면 (버튼으로) 반전, 있으면 그 값으로.
 func _on_rules_button(open: Variant = null) -> void:
+	_sfx("click")
 	_set_panel_open(_rules_panel, _rules_button, (not _rules_panel.visible) if open == null else bool(open))
 
 
 func _on_log_button(open: Variant = null) -> void:
-	_log_auto_opened = false
+	_sfx("click")
 	_set_panel_open(_log_panel, _log_button, (not _log_panel.visible) if open == null else bool(open))
 
 
@@ -546,17 +615,99 @@ func _set_panel_open(panel: Control, btn: Button, open: bool) -> void:
 		_redraw_log()
 
 
-## 전투가 끝나면 결과·다음 버튼이 보이도록 로그 패널을 자동으로 연다. 다음 단계로 가면 다시 닫는다.
-func _auto_open_log() -> void:
-	if _log_panel != null and not _log_panel.visible:
-		_set_panel_open(_log_panel, _log_button, true)
-		_log_auto_opened = true
+# ---- 소리 / 눈발 / 타격감 ----
+
+func _sfx(sfx_name: String) -> void:
+	if _audio != null and _audio.has_method("play_sfx"):
+		_audio.play_sfx(sfx_name)
 
 
-func _close_auto_log() -> void:
-	if _log_auto_opened:
-		_log_auto_opened = false
-		_set_panel_open(_log_panel, _log_button, false)
+func _on_sound_button() -> void:
+	if _audio == null:
+		return
+	_audio.toggle_muted()
+	_update_sound_button()
+	_sfx("click")   # 음소거 상태면 자동으로 무시된다
+
+
+func _update_sound_button() -> void:
+	if _sound_button == null:
+		return
+	var muted: bool = _audio != null and bool(_audio.is_muted())
+	_sound_button.text = "소리 OFF" if muted else "소리 ON"
+	_sound_button.tooltip_text = "눌러서 소리를 %s" % ("켜요" if muted else "꺼요")
+
+
+## 서리 고개 눈발: 작은 둥근 점 50개가 느리게 내려온다. 화면 전체, 반투명, CPU 파티클(gl_compatibility·웹 호환).
+func _build_snow() -> void:
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 1.0])
+	grad.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	tex.width = 8
+	tex.height = 8
+	_snow = CPUParticles2D.new()
+	_snow.name = "SnowParticles"
+	_snow.amount = SNOW_COUNT
+	_snow.lifetime = 16.0
+	_snow.preprocess = 16.0
+	_snow.texture = tex
+	_snow.position = Vector2(640, -12)
+	_snow.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_snow.emission_rect_extents = Vector2(660, 4)
+	_snow.direction = Vector2(0.18, 1.0)
+	_snow.spread = 14.0
+	_snow.gravity = Vector2(0, 0)
+	_snow.initial_velocity_min = 24.0
+	_snow.initial_velocity_max = 46.0
+	_snow.scale_amount_min = 0.5
+	_snow.scale_amount_max = 1.1
+	_snow.color = Color(0.92, 0.96, 1.0, 0.5)
+	_snow.local_coords = true
+	_snow.z_index = 0
+	add_child(_snow)
+
+
+## 한 번의 틱 소비에서 실제로 HP 가 깎인 적중이 있었을 때만 호출: 아주 짧고 약한 흔들림 + 번쩍임.
+func _hit_juice(power_px: float) -> void:
+	_shake_field(power_px)
+	_flash_screen()
+
+
+## 전장 블록의 기준 위치(앵커·오프셋에서 계산 — 창 크기가 바뀌어도 맞다)
+func _field_home_pos() -> Vector2:
+	return Vector2(size.x * 0.5 + _field.offset_left, FIELD_TOP)
+
+
+func _shake_field(power_px: float) -> void:
+	if _field == null:
+		return
+	var p: float = clampf(power_px, SHAKE_PX_LIGHT, SHAKE_PX_HEAVY)
+	_field_home = _field_home_pos()
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	_field.position = _field_home
+	_shake_tween = create_tween()
+	var step: float = SHAKE_SEC / 4.0
+	_shake_tween.tween_property(_field, "position", _field_home + Vector2(p, 0), step)
+	_shake_tween.tween_property(_field, "position", _field_home + Vector2(-p, p * 0.5), step)
+	_shake_tween.tween_property(_field, "position", _field_home + Vector2(p * 0.5, -p * 0.5), step)
+	_shake_tween.tween_property(_field, "position", _field_home, step)
+	_shake_tween.tween_callback(func(): _field.position = _field_home)
+
+
+func _flash_screen() -> void:
+	if _flash_rect == null:
+		return
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	_flash_rect.color = Color(1, 1, 1, FLASH_ALPHA)
+	_flash_tween = create_tween()
+	_flash_tween.tween_property(_flash_rect, "color:a", 0.0, SHAKE_SEC)
 
 
 func _make_column_header(names: Array, color: Color) -> HBoxContainer:
@@ -620,13 +771,13 @@ func _start_stage(stage_idx: int) -> void:
 	_selected_slot = ""
 	_clear_preview_layer()
 	_close_overlay()
-	_close_auto_log()
 	if _start_button != null:
 		_start_button.visible = false
 	_acc = 0.0
 	_paused = false
 	_last_result = ""
 	_log_lines = []
+	_float_seq.clear()
 	_result_label.text = ""
 	_next_button.visible = false
 	_clear_beam_layer()
@@ -730,15 +881,15 @@ func _make_placeholder(text: String, is_enemy_side: bool) -> Panel:
 	sb.set_corner_radius_all(10)
 	p.add_theme_stylebox_override("panel", sb)
 	var strip := Panel.new()
-	strip.position = Vector2(10, 110)
-	strip.size = Vector2(148, 28)
+	strip.position = Vector2(12, 150)
+	strip.size = Vector2(UnitView.TILE_W - 24.0, 26)
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ssb := StyleBoxFlat.new()
 	ssb.set_corner_radius_all(14)
 	strip.add_theme_stylebox_override("panel", ssb)
 	p.add_child(strip)
 	var lbl := _make_label(text, 12, Color(0.8, 0.88, 1.0, 0.55))
-	lbl.position = Vector2(0, 118)
+	lbl.position = Vector2(0, 154)
 	lbl.size = Vector2(UnitView.TILE_W, 18)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -841,8 +992,8 @@ func _rebuild_weapon_panel() -> void:
 		str(cur_w.get("icon", "")), str(cur_w.get("name", "")), kind, str(sk.get("name", "")), tag_text
 	]
 	_info_label.add_theme_color_override("font_color", Color("#ffcf8a") if is_var else Color("#f2f6ff"))
-	var line := HBoxContainer.new()
-	line.add_theme_constant_override("separation", 6)
+	var line := VBoxContainer.new()
+	line.add_theme_constant_override("separation", 4)
 	for wid in WEAPON_ORDER:
 		var wkind: String = _engine.weapon_kind_label_for(cid, wid)
 		var wvar: bool = _engine.weapon_kind_for(cid, wid) == "variation"
@@ -958,6 +1109,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_speed_button(speed: float) -> void:
+	_sfx("click")
 	_speed = speed
 	_set_speed_visual(speed)
 
@@ -970,6 +1122,7 @@ func _set_speed_visual(speed: float) -> void:
 
 
 func _on_restart_pressed() -> void:
+	_sfx("click")
 	if _quick_demo:
 		_start_stage(1)
 	else:
@@ -978,6 +1131,7 @@ func _on_restart_pressed() -> void:
 
 
 func _on_next_pressed() -> void:
+	_sfx("click")
 	if not _quick_demo:
 		# 원정: 결과를 본 뒤 보상 선택 / 원정 결과 화면을 연다
 		if _phase == "REWARD":
@@ -1007,10 +1161,12 @@ func _on_weapon_choice(hero_idx: int, weapon_id: String) -> void:
 		if _phase != "PREP" or not _exp.equip(hero_idx, weapon_id):
 			_rebuild_weapon_panel()
 			return
+		_sfx("click")      # 무기 교체
 		_refresh_prep()
 		_append_log("무기 교체 — %s: %s(%s · %s)" % [str(h["name"]), str(_engine.weapons_by_id.get(weapon_id, {}).get("name", weapon_id)), _engine.weapon_kind_label_for(str(h["class_id"]), weapon_id), str(_engine.skill_of(str(h["class_id"]), weapon_id).get("name", ""))])
 		return
 	h["weapon_id"] = weapon_id
+	_sfx("click")
 	var kind: String = _engine.weapon_kind_label_for(str(h["class_id"]), weapon_id)
 	var sk: Dictionary = _engine.skill_of(str(h["class_id"]), weapon_id)
 	# 준비 단계 규칙: 전투 중에는 바꿀 수 없으므로 이 전투를 처음부터 다시 시작한다.
@@ -1069,6 +1225,8 @@ func _clear_beam_layer() -> void:
 
 func _consume_events(evs: Array) -> void:
 	var changed: Dictionary = {}
+	_hit_seen = 0
+	_shake_power = 0.0
 	for ev in evs:
 		var etype: String = str(ev.get("type", ""))
 		match etype:
@@ -1076,7 +1234,8 @@ func _consume_events(evs: Array) -> void:
 				var tag: String = str(ev["tag"])
 				var col: Color = TAG_COLORS.get(tag, Color.WHITE)
 				_spawn_beam(str(ev["anchor_id"]), str(ev["target_id"]), col, 6.0)
-				_spawn_float(DataLoader.tag_label(_data, tag), _unit_center(str(ev["anchor_id"])), col, 22, Vector2(0, -50))
+				_spawn_float(DataLoader.tag_label(_data, tag), _unit_center(str(ev["anchor_id"])), col, 22, "event")
+				_sfx("chain")
 				_pulse_unit(str(ev["target_id"]), Color("#7ad7ff"))
 				_append_log("%s · %s 시작 (%s → %s)" % [_time_text(int(ev["tick"])), DataLoader.tag_label(_data, tag), _unit_name(str(ev["anchor_id"])), _unit_name(str(ev["target_id"]))])
 			"reaction":
@@ -1089,7 +1248,8 @@ func _consume_events(evs: Array) -> void:
 				var pers: Dictionary = _engine.personalities_by_id.get(str(ev["personality_id"]), {})
 				var out_tag: String = str(ev.get("output_tag", ""))
 				var out_icon: String = str(_data["tags"].get(out_tag, {}).get("icon", ""))
-				_spawn_float("%s %s" % [str(pers.get("name", "")), out_icon], _unit_center(actor_id), col2, 24, Vector2(0, -54))
+				_spawn_float("%s %s" % [str(pers.get("name", "")), out_icon], _unit_center(actor_id), col2, 24, "event")
+				_sfx("chain")
 				_append_log("%s · %s(%s) %s %s%s" % [
 					_time_text(int(ev["tick"])), str(pers.get("name", "")), _unit_name(actor_id),
 					str(pers.get("effect_ko", "")),
@@ -1106,10 +1266,13 @@ func _consume_events(evs: Array) -> void:
 				_append_log("%s · %s — %s [%s]" % [_time_text(int(ev["tick"])), _unit_name(str(ev["actor_id"])), str(sk.get("name", "")), kind])
 				_flash_unit(str(ev["actor_id"]), Color("#ffd166"))
 				_play_attack_motion(str(ev["actor_id"]), str(ev["target_id"]))
+				_sfx(_attack_sfx_for(u))
 			"basic_cast":
+				_sfx(_attack_sfx_for(_engine.get_unit(str(ev["actor_id"]))))
 				_flash_unit(str(ev["actor_id"]), Color("#dfe7ff"))
 				_play_attack_motion(str(ev["actor_id"]), str(ev["target_id"]))
 			"enemy_basic_cast":
+				_sfx("sword")
 				_flash_unit(str(ev["actor_id"]), Color("#ffb3a1"))
 				_play_attack_motion(str(ev["actor_id"]), str(ev["target_id"]))
 			"damage":
@@ -1137,25 +1300,28 @@ func _consume_events(evs: Array) -> void:
 				else:
 					fcolor = Color("#ff7b7b")
 					fsize = 28 if cat == "special" or cat == "hazard" else 22
-				var jitter := Vector2(float((int(ev["tick"]) * 7 + tid.hash() % 11) % 5 - 2) * 12.0, 0)
-				_spawn_float("-%d" % nominal, _unit_center(tid), fcolor, fsize, jitter)
+				_spawn_float("-%d" % nominal, _unit_center(tid), fcolor, fsize, "damage")
 				if absorb > 0:
-					_spawn_float("🛡️ 흡수 %d" % absorb, _unit_center(tid), Color("#7ad7ff"), 18, jitter + Vector2(0, 26))
+					_spawn_float("🛡️ 흡수 %d" % absorb, _unit_center(tid), Color("#7ad7ff"), 18, "buff")
+					_sfx("shield")
 				if int(ev.get("reduced_by", 0)) > 0:
-					_spawn_float("%s -%d" % [str(_data.get("labels", {}).get("solo_states", {}).get("frenzy", {}).get("icon", "")), int(ev["reduced_by"])], _unit_center(tid), SOLO_COLORS["frenzy"], 18, jitter + Vector2(0, 48))
+					_spawn_float("%s -%d" % [str(_data.get("labels", {}).get("solo_states", {}).get("frenzy", {}).get("icon", "")), int(ev["reduced_by"])], _unit_center(tid), SOLO_COLORS["frenzy"], 18, "buff")
 				changed[tid] = true
 				if loss > 0:
 					_play_hit_motion(tid)
+					_hit_seen += 1
+					_shake_power = maxf(_shake_power, SHAKE_PX_HEAVY if (cat == "reaction" or cat == "skill" or cat == "special" or cat == "hazard") else SHAKE_PX_LIGHT)
 			"shield":
 				var sid: String = str(ev["target_id"])
-				_spawn_float("🛡️ +%d" % int(ev["amount"]), _unit_center(sid), Color("#7ad7ff"), 24, Vector2(0, 16))
+				_spawn_float("🛡️ +%d" % int(ev["amount"]), _unit_center(sid), Color("#7ad7ff"), 24, "buff")
+				_sfx("shield")
 				_append_log("%s · 🛡️ 보호막 %d → %s" % [_time_text(int(ev["tick"])), int(ev["amount"]), _unit_name(sid)])
 				changed[sid] = true
 			"shield_kept":
 				changed[str(ev["target_id"])] = true
 			"buff":
 				var bid: String = str(ev["target_id"])
-				_spawn_float("⬆ +%d" % int(ev["amount"]), _unit_center(bid), Color("#ffe08a"), 24, Vector2(0, 18))
+				_spawn_float("⬆ +%d" % int(ev["amount"]), _unit_center(bid), Color("#ffe08a"), 24, "buff")
 				_append_log("%s · ⬆ 다음 기본 공격 +%d → %s" % [_time_text(int(ev["tick"])), int(ev["amount"]), _unit_name(bid)])
 				changed[bid] = true
 			"trait":
@@ -1165,6 +1331,7 @@ func _consume_events(evs: Array) -> void:
 			"warning":
 				_consume_warning(ev, changed)
 			"impact":
+				_sfx("magic" if str(ev.get("kind", "")) == "hazard" else "sword")
 				if str(ev.get("kind", "")) == "hazard":
 					_append_log("%s · ❄️ 서리 충격 %d" % [_time_text(int(ev["tick"])), int(ev["damage"])])
 				else:
@@ -1173,7 +1340,7 @@ func _consume_events(evs: Array) -> void:
 				_append_log("%s · ❄️ %s 다음 기본 공격 %s 지연" % [_time_text(int(ev["tick"])), _unit_name(str(ev["unit_id"])), ("1초" if bool(ev["is_origin"]) else "2초")])
 			"ko":
 				var kid: String = str(ev["unit_id"])
-				_spawn_float("KO!", _unit_center(kid), Color("#ff8a8a"), 36, Vector2(0, -10))
+				_spawn_float("KO!", _unit_center(kid), Color("#ff8a8a"), 36, "event")
 				_append_log("%s · KO — %s" % [_time_text(int(ev["tick"])), _unit_name(kid)])
 				changed[kid] = true
 			"result":
@@ -1181,13 +1348,16 @@ func _consume_events(evs: Array) -> void:
 	# 타일 갱신
 	for uid in changed.keys():
 		_refresh_unit_view(str(uid))
+	# 이번 틱에 HP 가 실제로 깎인 적중이 있었다면 짧은 흔들림 + 번쩍임 (틱당 한 번)
+	if _hit_seen > 0:
+		_hit_juice(_shake_power)
 
 
 ## 혼자 단련 특성이 터진 순간: 아이콘+이름으로 병기(색만 쓰지 않는다).
 func _consume_trait(ev: Dictionary, changed: Dictionary) -> void:
 	var tr: Dictionary = _engine.traits_by_id.get(str(ev.get("trait_id", "")), {})
 	var uid: String = str(ev["unit_id"])
-	_spawn_float("%s %s" % [str(tr.get("icon", "")), str(tr.get("name", ""))], _unit_center(uid), Color("#ffd166"), 20, Vector2(0, -50))
+	_spawn_float("%s %s" % [str(tr.get("icon", "")), str(tr.get("name", ""))], _unit_center(uid), Color("#ffd166"), 20, "event")
 	var kind: String = str(tr.get("kind", ""))
 	if kind == "on_kill_shield" or kind == "on_hurt_shield":
 		_append_log("%s · %s %s — %s 보호막 %d" % [_time_text(int(ev["tick"])), str(tr.get("icon", "")), str(tr.get("name", "")), _unit_name(uid), int(ev["amount"])])
@@ -1208,7 +1378,7 @@ func _consume_solo_state(ev: Dictionary, changed: Dictionary) -> void:
 		return
 	var info: Dictionary = _data.get("labels", {}).get("solo_states", {}).get(key, {})
 	var col: Color = SOLO_COLORS.get(key, Color.WHITE)
-	_spawn_float("%s %s!" % [str(info.get("icon", "")), str(info.get("name", key))], _unit_center(uid), col, 22, Vector2(0, -54))
+	_spawn_float("%s %s!" % [str(info.get("icon", "")), str(info.get("name", key))], _unit_center(uid), col, 22, "event")
 	_append_log("%s · %s %s — %s (공격 %d%%)" % [
 		_time_text(int(ev["tick"])), str(info.get("icon", "")), _unit_name(uid), str(info.get("desc", "")), int(ev.get("power_pct", 100))
 	])
@@ -1226,13 +1396,23 @@ func _consume_warning(ev: Dictionary, changed: Dictionary) -> void:
 		var col_num: int = int(ev["col"]) + 1
 		_banner_label.text = "❄️ 서리 경고 — %d번째 가로줄 (%s) · 1초 뒤 %d 피해" % [col_num, names_text, int(ev["damage"])]
 		for tid in targets:
-			_spawn_float("❄️ 경고", _unit_center(str(tid)), Color("#a8c8ff"), 20, Vector2(0, -48))
+			_spawn_float("❄️ 경고", _unit_center(str(tid)), Color("#a8c8ff"), 20, "event")
 		_append_log("%s · ❄️ 서리 경고 — %d번째 가로줄 (%s)" % [_time_text(t), col_num, names_text])
 	else:
 		_banner_label.text = "⚠️ %s 예고 — %s · 1초 뒤 %d 피해" % [str(ev.get("special_name", "")), names_text, int(ev["damage"])]
 		for tid in targets:
-			_spawn_float("🎯 노출 예고", _unit_center(str(tid)), Color("#ffd166"), 20, Vector2(0, -48))
+			_spawn_float("🎯 노출 예고", _unit_center(str(tid)), Color("#ffd166"), 20, "event")
 		_append_log("%s · ⚠️ %s 예고 → %s" % [_time_text(t), str(ev.get("special_name", "")), names_text])
+
+
+## 공격 효과음: 무기 종류(검 S / 활 B / 지팡이 T) 로 고른다. 규칙이 아니라 소리 연결표일 뿐이다.
+func _attack_sfx_for(unit: Dictionary) -> String:
+	match str(unit.get("weapon_id", "")):
+		"B":
+			return "bow"
+		"T":
+			return "magic"
+	return "sword"
 
 
 func _consume_result(ev: Dictionary) -> void:
@@ -1251,6 +1431,8 @@ func _consume_result(ev: Dictionary) -> void:
 		head, t_sec, int(_engine.max_chain), int(_engine.reactions), int(_engine.nom), int(_engine.absorbed)
 	]
 	_result_label.text = stats
+	_banner_label.text = stats      # 로그 패널을 열지 않아도 결과가 보이게 상단 한 줄에도 표시
+	_sfx("win" if res == "WIN" else "lose")
 	_result_label.add_theme_color_override("font_color", Color("#ffd166") if res == "WIN" else Color("#ff9a9a"))
 	if not _quick_demo:
 		var ph: String = _exp.report_result(res)
@@ -1263,7 +1445,6 @@ func _consume_result(ev: Dictionary) -> void:
 			_:
 				_next_button.text = "💀 원정 결과 보기"
 		_next_button.visible = true
-		_auto_open_log()
 		_append_log("%s %.1f초" % [head, t_sec])
 		return
 	if _last_result == "WIN":
@@ -1275,7 +1456,6 @@ func _consume_result(ev: Dictionary) -> void:
 	else:
 		_next_button.text = "이 전투 다시 시도"
 	_next_button.visible = true
-	_auto_open_log()
 	_append_log("%s %.1f초" % [head, t_sec])
 
 
@@ -1311,7 +1491,6 @@ func _enter_prep() -> void:
 	_next_button.visible = false
 	_clear_beam_layer()
 	_close_overlay()
-	_close_auto_log()
 	_refresh_prep()
 	_append_log("▶ 준비 단계 — 전투 %d (자리·무기를 정하고 '전투 시작')" % _stage_idx)
 
@@ -1338,6 +1517,7 @@ func _refresh_prep() -> void:
 func _on_start_pressed() -> void:
 	if _phase != "PREP" or _exp == null:
 		return
+	_sfx("click")
 	if _exp.begin_battle():
 		_start_stage(_exp.stage_idx)
 
@@ -1355,15 +1535,18 @@ func _on_cell_pressed(slot: String) -> void:
 	if _selected_slot == "":
 		if _exp.hero_index_at(slot) >= 0:
 			_selected_slot = slot
+			_sfx("click")
 			_apply_selection()
 		return
 	if slot == _selected_slot:
 		_selected_slot = ""
+		_sfx("click")
 		_apply_selection()
 		return
 	var kind: String = _exp.move_hero(_selected_slot, slot)
 	_selected_slot = ""
 	if kind != "none":
+		_sfx("click")      # 자리 이동 · 맞교환
 		_refresh_prep()
 		_append_log("자리 %s — 연쇄 예상선이 바뀌었어요" % ("이동" if kind == "move" else "맞교환"))
 	else:
@@ -1469,7 +1652,6 @@ func _close_overlay() -> void:
 ## 화면 가운데에 패널을 띄우고 내용 VBox 를 돌려준다. 뒤 화면은 누를 수 없게 막는다.
 func _open_overlay(width: float) -> VBoxContainer:
 	_close_overlay()
-	_close_auto_log()
 	_overlay = Control.new()
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay.z_index = 80
@@ -1501,6 +1683,7 @@ func _overlay_button(text: String, enabled: bool, cb: Callable, min_h: float = 5
 	b.add_theme_font_size_override("font_size", 13)
 	b.disabled = not enabled
 	b.pressed.connect(cb)
+	b.pressed.connect(_sfx.bind("click"))
 	return b
 
 
@@ -1665,6 +1848,7 @@ func _show_end_overlay() -> void:
 
 
 func _on_new_run_pressed() -> void:
+	_sfx("click")
 	_run_no += 1
 	_begin_new_expedition()
 
@@ -1672,6 +1856,7 @@ func _on_new_run_pressed() -> void:
 # ---- 원정 ↔ 빠른 데모 전환 ----
 
 func _on_mode_button() -> void:
+	_sfx("click")
 	if _quick_demo:
 		_resume_expedition()
 	else:
@@ -1869,10 +2054,11 @@ func _spawn_beam(from_id: String, to_id: String, color: Color, width: float) -> 
 	)
 
 
-## 떠오르는 피해/보호막 라벨 (18~36px, 두꺼운 외곽선)
-func _spawn_float(text: String, world_pos: Vector2, color: Color, font_size: int = 22, offset: Vector2 = Vector2.ZERO) -> void:
+## 떠오르는 라벨 (두꺼운 외곽선). 종류별 레인(FLOAT_LANES)에서 시작하고, 같은 레인에 연달아 뜨면
+## 10px 씩 비켜 쌓는다(3칸 순환). 텍스트 크기에 맞춰 라벨 상자를 줄여 서로 덜 겹친다.
+func _spawn_float(text: String, world_pos: Vector2, color: Color, font_size: int = 22, lane: String = "event") -> Label:
 	if _beam_layer == null:
-		return
+		return null
 	var lbl := Label.new()
 	lbl.text = text
 	lbl.add_theme_font_size_override("font_size", font_size)
@@ -1880,21 +2066,30 @@ func _spawn_float(text: String, world_pos: Vector2, color: Color, font_size: int
 	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
 	lbl.add_theme_constant_override("outline_size", 8)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.size = Vector2(240, float(font_size) + 14.0)
-	var p: Vector2 = world_pos + offset - Vector2(120, 50)
+	var seq: int = int(_float_seq.get(lane, 0))
+	_float_seq[lane] = seq + 1
+	var k: int = seq % FLOAT_STAGGER_STEPS
+	# 순번 0,1,2 → 왼쪽 아래 / 오른쪽 가운데 / 왼쪽 위 로 번갈아 비껴 겹침을 줄인다 (각 10px)
+	var stagger := Vector2(-FLOAT_STAGGER_PX if k % 2 == 0 else FLOAT_STAGGER_PX, -float(k) * FLOAT_STAGGER_PX)
+	var box: Vector2 = lbl.get_minimum_size()
+	lbl.size = box
+	var p: Vector2 = world_pos + (FLOAT_LANES.get(lane, FLOAT_LANES["event"]) as Vector2) + stagger - box * 0.5
 	lbl.position = p
 	lbl.z_index = 20
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.set_meta("lane", lane)
+	lbl.set_meta("center", world_pos + (FLOAT_LANES.get(lane, FLOAT_LANES["event"]) as Vector2) + stagger)
 	_beam_layer.add_child(lbl)
 	var tw := lbl.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(lbl, "position", p + Vector2(0, -44), 0.85).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(lbl, "position", p + Vector2(0, -FLOAT_RISE_PX), 0.85).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	tw.tween_property(lbl, "modulate:a", 0.0, 0.75).set_delay(0.30)
 	tw.set_parallel(false)
 	tw.tween_callback(func():
 		if is_instance_valid(lbl):
 			lbl.queue_free()
 	)
+	return lbl
 
 
 # ============================================================

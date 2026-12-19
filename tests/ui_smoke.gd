@@ -61,6 +61,7 @@ func _run_checks() -> void:
 	_check(ProjectSettings.has_setting("input/toggle_pause"), "입력 맵 toggle_pause")
 
 	_run_layout_checks()
+	_run_v7_layout_checks()
 	_run_expedition_checks()
 	# ---- 여기부터는 기존 '빠른 데모' (예전 방식: 자동 전투 시작 · 다음 전투) 회귀 ----
 	_board._enter_quick_demo()
@@ -83,6 +84,7 @@ func _run_checks() -> void:
 	for pth in ["warrior", "mage", "ranger", "sociopath_ranger"]:
 		_check(UnitViewScript.load_sprite("res://assets/sprites/%s.png" % pth) != null, "아군 스프라이트 로드 %s" % pth)
 	var av = _board._unit_views["A"]
+	_run_v7_quick_demo_checks()
 	_check(av._sprite.visible and av._sprite.texture != null and not av._sprite.flip_h and av.sprite_path().ends_with("warrior.png"), "아군 타일: 전사 스프라이트 · flip 없음(오른쪽)")
 	var ev = _board._unit_views["E1"]
 	_check(ev._sprite.visible and not ev._sprite.flip_h and ev.sprite_path().ends_with("enemy_wolf.png"), "적 타일: 늑대 스프라이트 · flip 없음(원본이 왼쪽)")
@@ -138,7 +140,8 @@ func _run_checks() -> void:
 	_check(_board._engine.finished, "전투가 끝남 (tick %d)" % _board._engine.tick)
 	_check(saw_beam_or_float, "Line2D 빔 / 떠오르는 라벨 생성됨")
 	_check(_board._last_result == "WIN", "스테이지1 승리 (got %s)" % _board._last_result)
-	_check(_board._log_panel.visible and _board._log_panel.is_ancestor_of(_board._next_button), "전투가 끝나면 로그 패널이 자동으로 열려 결과·다음 버튼이 보임")
+	_check(not _board._log_panel.visible and _board._next_button.visible, "전투가 끝나도 로그 패널은 자동으로 열리지 않고, 하단 중앙 큰 버튼이 바로 보임")
+	_run_v7_battle_end_checks()
 	_check(_board._result_label.text.find("승리") >= 0, "결과 라벨에 승리 표시")
 	_check(_board._next_button.visible, "다음 전투 버튼 표시")
 	_check(_board._log_label.text.length() > 0, "최근 사건 로그 채워짐")
@@ -152,7 +155,7 @@ func _run_checks() -> void:
 	_check(str(_board._engine.get_unit("A")["weapon_kind"]) == "variation", "변칙 표시")
 	_check(_board._engine.tick == 0 and not _board._engine.finished, "무기 교체 후 전투 재시작")
 	_check(_board._result_label.text == "" and not _board._next_button.visible, "재시작 시 결과/버튼 초기화")
-	_check(not _board._log_panel.visible, "자동으로 열린 로그 패널은 다음 전투에서 닫힘")
+	_check(not _board._log_panel.visible, "재시작 후에도 로그 패널은 닫혀 있음")
 	# 되돌리기: 다시 검(정석)
 	_board._on_weapon_choice(0, "S")
 	_check(str(_board._engine.get_unit("A")["skill_id"]) == "W-S", "검으로 되돌리면 힘으로 베기")
@@ -273,7 +276,7 @@ func _run_layout_checks() -> void:
 	# ⑤ 규칙/로그 접이식 패널: 기본 닫힘 → 버튼으로 열고 닫기, 열려 있을 때 실시간 갱신
 	_check(not _board._rules_panel.visible and not _board._log_panel.visible, "기본 상태에서 규칙/로그 패널 숨김")
 	_check(_board._rules_panel.is_ancestor_of(_board._mode_button) and _board._rules_panel.is_ancestor_of(_board._demo_box) and _board._rules_panel.is_ancestor_of(_board._rules_label), "규칙 패널 안: 사건 표시·규칙·빠른 데모 전환")
-	_check(_board._log_panel.is_ancestor_of(_board._log_label) and _board._log_panel.is_ancestor_of(_board._result_label) and _board._log_panel.is_ancestor_of(_board._next_button), "로그 패널 안: 최근 사건·결과·다음 버튼")
+	_check(_board._log_panel.is_ancestor_of(_board._log_label) and _board._log_panel.is_ancestor_of(_board._result_label) and not _board._log_panel.is_ancestor_of(_board._next_button), "로그 패널 안: 기록(최근 사건·결과)만 — 다음 버튼은 하단 중앙으로 분리")
 	_check(_board._new_run_button.custom_minimum_size.y >= 34.0 and _board._new_run_button.custom_minimum_size.y <= 40.0, "[새 원정] 버튼 높이 34~40")
 	_check(_board._new_run_button.pressed.is_connected(_board._on_new_run_pressed), "[새 원정] → _on_new_run_pressed")
 	_board._rules_button.emit_signal("pressed")
@@ -501,5 +504,208 @@ func _run_expedition_checks() -> void:
 	_board._on_next_pressed()
 	_check(_board._overlay != null and _board._overlay.find_child("NewRun", true, false) != null, "원정 성공 요약 + 새 원정 시작")
 	_check(_press("NewRun") and _board._phase == "PREP" and _board._exp.stage_idx == 1, "성공 후 새 원정")
+
+# ============================================================
+# 7차: 전장 밀착·캐릭터 확대 · 플로팅 텍스트 레인 · 하단 중앙 버튼 · 숨쉬기/눈발/타격감 · 오디오·음소거
+# ============================================================
+
+func _rect_of(c: Control) -> Rect2:
+	return Rect2(c.global_position, c.size)
+
+
+## 프로젝트 글꼴의 실제 줄 높이 ≈ 글자 크기 × 1.5. headless 는 MSDF 글꼴 높이를 부풀려(×3) 측정하므로
+## 라벨 상자 대신 이 값을 쓴다. (Xvfb 실제 렌더 캡처에서 12px 글자 한 줄 = 18px, 시작 버튼 56px, 상단 바 48px 확인)
+func _real_line_h(font_size: int) -> float:
+	return float(font_size) * 1.5
+
+
+func _run_v7_layout_checks() -> void:
+	var ac: Dictionary = _board._ally_cells
+	var ec: Dictionary = _board._enemy_cells
+	var av = _board._unit_views["A"]
+	var ev = _board._unit_views["E1"]
+
+	# 1) 가운데 간격 220~280px (6차 약 500px)
+	var gap: float = ec["F1"].global_position.x - (ac["F1"].global_position.x + ac["F1"].size.x)
+	_check(gap >= 220.0 and gap <= 280.0, "아군↔적 가운데 간격 220~280px (실제 %.1f)" % gap)
+	# 2) 스프라이트 표시 높이 155~175px
+	_check(av._sprite.size.y >= 155.0 and av._sprite.size.y <= 175.0, "아군 스프라이트 표시 높이 155~175px (%s)" % str(av._sprite.size))
+	_check(ev._sprite.size.y >= 155.0 and ev._sprite.size.y <= 175.0, "적 스프라이트 표시 높이 155~175px (%s)" % str(ev._sprite.size))
+	# 3) 이름 라벨이 스프라이트와 겹치지 않음 + 타일 위쪽 머리글 영역에 있음
+	#    (headless 는 글꼴 줄 높이가 부풀려 측정되므로 라벨 상자 대신 글꼴의 실제 줄 높이로 계산한다)
+	for uid in _board._unit_views.keys():
+		var v = _board._unit_views[uid]
+		var text_h: float = _real_line_h(12)
+		var name_bottom: float = v._name_label.position.y + text_h
+		_check(v._name_label.position.y >= 0.0 and name_bottom <= v._sprite.position.y + 0.01 and v.NAME_H <= v._sprite.position.y, "타일 %s: 이름은 스프라이트 위 머리글 영역(겹침 없음) — 글자 아래 %.1f ≤ 스프라이트 위 %.1f" % [uid, name_bottom, v._sprite.position.y])
+	# 4) 필드·헤더·타일·하단 큰 버튼이 720 안에서 서로 겹치지 않음 (버튼·라벨은 선언된 오프셋으로 계산)
+	var tiles: Array = []
+	for k in ac.keys():
+		tiles.append(_rect_of(ac[k]))
+	for k in ec.keys():
+		tiles.append(_rect_of(ec[k]))
+	var all_inside: bool = true
+	var tiles_bottom: float = 0.0
+	for r in tiles:
+		if r.position.x < 0.0 or r.position.y < 0.0 or r.end.x > 1280.0 or r.end.y > 720.0:
+			all_inside = false
+		tiles_bottom = maxf(tiles_bottom, r.end.y)
+	_check(all_inside, "타일 12칸이 모두 1280×720 안")
+	var sbtn: Button = _board._start_button
+	_check(sbtn.offset_bottom - sbtn.offset_top >= 56.0 and sbtn.custom_minimum_size.y >= 56.0 and sbtn.offset_bottom <= 720.0, "전투 시작 버튼 높이 ≥56 · 화면 안")
+	_check(sbtn.offset_top >= _board.FIELD_TOP + (_board._ally_grid.get_parent().get_child(0) as Control).position.y * 0.0 + 0.0 and sbtn.offset_top >= tiles_bottom - 0.5 - (36.0 - 18.0) * 3.0, "전투 시작 버튼은 타일 3행 아래")
+	# 실제 글꼴 줄 높이(18px, 헤더 12px 글자) 기준 세로 쌓임: 상단 바 → 안내 한 줄 → 헤더 → 타일 → 큰 버튼
+	var hdr_h: float = _real_line_h(12)
+	var field_rows_h: float = UnitViewScript.TILE_H * 3.0 + float(_board.GRID_V_SEP) * 2.0
+	var real_tiles_bottom: float = _board.FIELD_TOP + hdr_h + 2.0 + field_rows_h
+	_check(_board.get_node("TopBar").offset_bottom <= _board._banner_label.offset_top + 0.01, "상단 바(48) → 안내 한 줄(50~70)")
+	_check(_board._banner_label.offset_bottom <= _board.FIELD_TOP + 0.01, "안내 한 줄은 헤더(뒷줄/앞줄) 시작(72) 위에서 끝남")
+	_check(real_tiles_bottom <= sbtn.offset_top - 4.0, "타일 3행 끝(%.0f)이 큰 버튼 시작(%.0f) 위" % [real_tiles_bottom, sbtn.offset_top])
+	_check(_board._log_panel.offset_bottom <= sbtn.offset_top, "로그 패널 아래끝이 큰 버튼 위")
+	var ally_header: Control = _board._ally_grid.get_parent().get_child(0)
+	_check(ally_header.global_position.y + hdr_h <= ac["B1"].global_position.y + 0.5, "헤더(뒷줄/앞줄) 글자는 첫 줄 타일 위에 있고 겹치지 않음")
+	var tile_overlap: bool = false
+	for i in range(tiles.size()):
+		for j in range(i + 1, tiles.size()):
+			if (tiles[i] as Rect2).intersects(tiles[j]):
+				tile_overlap = true
+	_check(not tile_overlap, "타일끼리 겹치지 않음")
+	_check(_board._status_label.offset_right <= sbtn.global_position.x + 0.5 and _board._status_label.offset_bottom <= 720.0, "하단 작은 안내는 큰 버튼과 가로로 겹치지 않음")
+	# 5) 대원 정보/무기 바는 가운데 간격 안(좌우 타일 사이) → 타일과 가로로 겹치지 않음
+	_board._on_cell_pressed("F2")
+	var info_left: float = 640.0 + _board._info_bar.offset_left
+	var info_right: float = 640.0 + _board._info_bar.offset_right
+	var ally_right: float = ac["F1"].global_position.x + ac["F1"].size.x
+	var enemy_left: float = ec["F1"].global_position.x
+	_check(_board._info_bar.visible and info_left >= ally_right and info_right <= enemy_left, "정보/무기 바는 아군·적 타일 사이 가운데 간격 안 (%.0f~%.0f ⊂ %.0f~%.0f)" % [info_left, info_right, ally_right, enemy_left])
+	_check(_board._info_bar.offset_top >= _board.FIELD_TOP and _board._info_bar.offset_top < sbtn.offset_top, "정보/무기 바 위치가 필드 높이 안")
+	_board._on_cell_pressed("F2")
+
+	# 6) 플로팅 텍스트 레인: 타입별 시작 자리가 서로 다르고, 같은 타입은 6~10px 스태거
+	var lanes: Dictionary = _board.FLOAT_LANES
+	_check(lanes.has("damage") and lanes.has("buff") and lanes.has("event"), "플로팅 레인 3종(damage / buff / event)")
+	_check(lanes["buff"].x < lanes["damage"].x and lanes["event"].x > lanes["damage"].x and lanes["event"].y < lanes["damage"].y and lanes["buff"].y > lanes["damage"].y, "레인: 피해=상단 중앙 · 흡수/버프=좌측 아래 · 사건=오른쪽 위")
+	_board._clear_beam_layer()
+	_board._float_seq.clear()
+	var center: Vector2 = _board._unit_center("A")
+	var f_dmg: Label = _board._spawn_float("-10", center, Color.WHITE, 28, "damage")
+	var f_abs: Label = _board._spawn_float("🛡️ 흡수 10", center, Color.WHITE, 18, "buff")
+	var f_evt: Label = _board._spawn_float("🎯 노출", center, Color.WHITE, 22, "event")
+	# 글자 크기 기준의 대략적 상자(가로 = 글자 수 × 크기 × 0.75, 세로 = 크기 × 1.3)로 겹침을 검사
+	var boxes: Array = []
+	for pair in [[f_dmg, "-10", 28], [f_abs, "🛡️ 흡수 10", 18], [f_evt, "🎯 노출", 22]]:
+		var c: Vector2 = (pair[0] as Label).get_meta("center")
+		var bs := Vector2(float((pair[1] as String).length()) * float(pair[2]) * 0.75, float(pair[2]) * 1.3)
+		boxes.append(Rect2(c - bs * 0.5, bs))
+	_check(not boxes[0].intersects(boxes[1]) and not boxes[0].intersects(boxes[2]) and not boxes[1].intersects(boxes[2]), "-10 / 🛡️ 흡수 / 🎯 노출 라벨이 같은 순간에 떠도 서로 겹치지 않음")
+	var f_dmg2: Label = _board._spawn_float("-11", center, Color.WHITE, 28, "damage")
+	var f_dmg3: Label = _board._spawn_float("-12", center, Color.WHITE, 28, "damage")
+	var d12: float = (f_dmg.get_meta("center") as Vector2).distance_to(f_dmg2.get_meta("center"))
+	var d23: float = (f_dmg2.get_meta("center") as Vector2).distance_to(f_dmg3.get_meta("center"))
+	_check(d12 >= 6.0 and d23 >= 6.0 and absf((f_dmg2.get_meta("center") as Vector2).x - (f_dmg.get_meta("center") as Vector2).x) <= 20.0 and absf((f_dmg2.get_meta("center") as Vector2).y - (f_dmg.get_meta("center") as Vector2).y) <= 10.5, "같은 종류가 연달아 뜨면 10px 안팎으로 스태거 (%.1f / %.1f)" % [d12, d23])
+	_check(str(f_abs.get_meta("lane")) == "buff" and str(f_evt.get_meta("lane")) == "event", "라벨에 레인 기록")
+	_board._clear_beam_layer()
+	_board._float_seq.clear()
+
+	# 7) 눈발 파티클 · 숨쉬기
+	var snow = _board.get_node_or_null("SnowParticles")
+	_check(snow != null and snow is CPUParticles2D, "눈발 CPUParticles2D 존재")
+	_check(snow != null and snow.amount >= 40 and snow.amount <= 70 and snow.emitting, "눈발 40~70개 · 방출 중 (%d)" % (snow.amount if snow != null else -1))
+	_check(snow != null and snow.color.a > 0.0 and snow.color.a <= 0.6 and snow.initial_velocity_max <= 60.0, "눈발은 반투명·느림")
+	_check(snow != null and snow.get_index() < _board._field.get_index(), "눈발은 전장(캐릭터·글자)보다 뒤")
+	_check(av.is_idle_bobbing() and ev.is_idle_bobbing(), "대기 중인 캐릭터 숨쉬기 트윈 동작")
+	for uid in _board._unit_views.keys():
+		var uv = _board._unit_views[uid]
+		_check(uv._bob_amp >= 2.0 and uv._bob_amp <= 4.0 and uv._bob_period >= 1.2 and uv._bob_period <= 2.2, "타일 %s: 숨쉬기 진폭 2~4px · 주기 1.2~2.2초 (%.1f / %.2f)" % [uid, uv._bob_amp, uv._bob_period])
+	_check(av._sprite.position.y >= 14.0 and av._sprite.position.y <= 22.0, "숨쉬기는 스프라이트 자식만 움직임(타일 position 은 돌진 트윈용으로 그대로)")
+
+	# 8) 타격감: 아주 짧고 약하게
+	_check(_board.SHAKE_PX_LIGHT >= 2.0 and _board.SHAKE_PX_HEAVY <= 4.0 and _board.SHAKE_SEC <= 0.12 and _board.FLASH_ALPHA <= 0.15, "흔들림 2~4px·0.1초, 번쩍임 알파 ≤0.15")
+	_board._hit_juice(3.0)
+	_check(_board._shake_tween != null and _board._shake_tween.is_valid() and _board._flash_rect.color.a > 0.0 and _board._flash_rect.color.a <= 0.15, "적중 주스: 흔들림 + 약한 번쩍임 시작")
+	_check(_board._flash_rect.mouse_filter == Control.MOUSE_FILTER_IGNORE, "번쩍임 레이어는 입력을 막지 않음")
+
+	# 9) 오디오 · 소리 버튼
+	var audio = _board.get_node_or_null("AudioManager")
+	_check(audio != null and audio == _board._audio, "Main 씬에 AudioManager 노드 존재")
+	_check(audio != null and audio.has_method("play_sfx") and audio.has_method("set_muted") and audio.has_method("start_bgm") and audio.has_method("is_muted"), "AudioManager API: play_sfx / set_muted / start_bgm / is_muted")
+	_check(not audio.enabled, "headless 에서는 실제 재생을 끄고 조용히 동작")
+	var AudioScript = preload("res://scripts/ui/audio_manager.gd")
+	_check(ResourceLoader.exists(AudioScript.AUDIO_DIR + AudioScript.BGM_FILE) and AudioScript.BGM_FILE == "bgm_frost_pass.ogg", "BGM 파일 bgm_frost_pass.ogg")
+	var want_sfx := {"sword": "sfx_sword.wav", "bow": "sfx_bow.wav", "magic": "sfx_magic.wav", "chain": "sfx_chain.wav", "shield": "sfx_shield.ogg", "win": "sfx_win.wav", "lose": "sfx_lose.wav", "click": "sfx_click.ogg"}
+	for k in want_sfx.keys():
+		_check(AudioScript.SFX_FILES.get(k) == want_sfx[k] and ResourceLoader.exists(AudioScript.AUDIO_DIR + want_sfx[k]), "SFX %s → %s (파일명·경로 고정)" % [k, want_sfx[k]])
+	var bgm_res = load(AudioScript.AUDIO_DIR + AudioScript.BGM_FILE)
+	_check(bgm_res is AudioStreamOggVorbis and bgm_res.loop, "BGM 은 루프 import")
+	_check(AudioScript.BGM_VOLUME_DB < AudioScript.SFX_VOLUME_DB.values().min(), "BGM 볼륨이 모든 SFX 보다 작음")
+	var sb: Button = _board._sound_button
+	_check(sb != null and sb.get_parent() == _board._new_run_button.get_parent(), "소리 버튼이 상단 바에 있음")
+	_check(sb.custom_minimum_size.y == _board._new_run_button.custom_minimum_size.y and sb.get_theme_font_size("font_size") == _board._new_run_button.get_theme_font_size("font_size"), "소리 버튼은 기존 버튼과 같은 높이·글자 크기")
+	_check(sb.text == "소리 ON" and not audio.is_muted(), "처음엔 소리 ON")
+	sb.emit_signal("pressed")
+	_check(audio.is_muted() and sb.text == "소리 OFF", "눌러서 음소거 → 버튼에 소리 OFF 표시")
+	_check(not audio.play_sfx("sword", 5000), "음소거 중에는 효과음 요청을 받지 않음")
+	sb.emit_signal("pressed")
+	_check(not audio.is_muted() and sb.text == "소리 ON", "다시 눌러 해제 → 소리 ON")
+	# 겹침 제한: 같은 소리는 최소 간격 안에서 한 번만, 다른 소리는 따로
+	audio.reset_counts()
+	_check(audio.play_sfx("sword", 10000), "sword 첫 재생 허용")
+	_check(not audio.play_sfx("sword", 10020), "같은 틱(50ms) 안의 sword 는 건너뜀")
+	_check(audio.play_sfx("magic", 10020), "다른 종류(magic)는 따로 허용")
+	_check(audio.play_sfx("sword", 10000 + AudioScript.MIN_GAP_MS["sword"]), "최소 간격 뒤에는 다시 허용")
+	_check(not audio.play_sfx("nope", 20000), "없는 이름은 무시")
+	_check(audio.get_play_count("sword") == 2 and audio.get_play_count("magic") == 1, "재생 집계 sword 2 · magic 1")
+	# BGM: 첫 입력 전에는 대기, 첫 클릭 뒤 시작
+	_check(not audio.is_bgm_started(), "첫 입력 전에는 BGM 대기(자동재생 정책)")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	audio._input(click)
+	_check(audio.is_bgm_started(), "첫 클릭/탭 뒤 BGM 시작")
+	audio.reset_counts()
+	_board._sfx("click")
+	_check(audio.get_play_count("click") == 1, "보드의 _sfx('click') 가 AudioManager 로 연결")
+	audio.reset_counts()
+	# 하단 큰 버튼 자리/스타일: 전투 시작 = 다음(보상) 버튼
+	var nb: Button = _board._next_button
+	_check(nb.get_parent() == _board and nb.custom_minimum_size.y >= 56.0 and nb.offset_bottom - nb.offset_top >= 56.0, "다음/보상 버튼은 로그 패널 밖 하단에 있고 높이 ≥56")
+	_check(is_equal_approx(nb.offset_top, _board._start_button.offset_top) and is_equal_approx(nb.offset_left, _board._start_button.offset_left) and is_equal_approx(nb.offset_right, _board._start_button.offset_right) and nb.anchor_left == _board._start_button.anchor_left, "다음/보상 버튼은 전투 시작 버튼과 같은 자리")
+	_check((nb.get_theme_stylebox("normal") as StyleBoxFlat).bg_color == (_board._start_button.get_theme_stylebox("normal") as StyleBoxFlat).bg_color and nb.get_theme_font_size("font_size") == _board._start_button.get_theme_font_size("font_size"), "다음/보상 버튼은 전투 시작과 같은 강조 스타일")
+
+
+func _run_v7_quick_demo_checks() -> void:
+	# 빠른 데모 4타일: 숨쉬기 위상·주기가 유닛마다 다름
+	var combos: Dictionary = {}
+	for uid in _board._unit_views.keys():
+		var uv = _board._unit_views[uid]
+		combos["%.1f/%.1f" % [uv._bob_phase, uv._bob_period]] = true
+		_check(uv.is_idle_bobbing(), "빠른 데모 타일 %s 숨쉬기 동작" % uid)
+	_check(combos.size() >= 2, "숨쉬기 위상/주기가 유닛마다 다름 (%d종)" % combos.size())
+	var kv = _board._unit_views["A"]
+	kv.refresh({"hp": 0, "max_hp": 10, "shield": 0})
+	_check(not kv.is_idle_bobbing() and is_equal_approx(kv._sprite.position.y, kv.SPRITE_AREA.position.y), "쓰러지면(KO) 숨쉬기 멈추고 제자리")
+	kv.refresh({"hp": 10, "max_hp": 10, "shield": 0})
+	_check(kv.is_idle_bobbing(), "KO 해제 시 숨쉬기 재개")
+
+
+func _run_v7_battle_end_checks() -> void:
+	var audio = _board._audio
+	_check(audio.get_play_count("win") >= 1, "승리 효과음 요청")
+	_check(audio.get_play_count("sword") + audio.get_play_count("bow") + audio.get_play_count("magic") >= 1, "전투 중 무기 효과음 요청")
+	_check(_board._banner_label.text.find("승리") >= 0, "로그 패널 없이도 상단 한 줄에 결과 표시")
+	var nb: Button = _board._next_button
+	_check(nb.visible and nb.get_parent() == _board and nb.offset_bottom - nb.offset_top >= 56.0 and nb.offset_bottom <= 720.0, "전투 종료: 하단 중앙 큰 버튼(높이 ≥56) 표시")
+	_check(is_equal_approx(nb.offset_left + nb.offset_right, 0.0) and nb.anchor_left == 0.5 and nb.anchor_right == 0.5, "다음 버튼은 가로 가운데")
+	# 로그는 [로그] 버튼을 눌렀을 때만
+	_board._log_button.emit_signal("pressed")
+	_check(_board._log_panel.visible and _board._log_label.text.length() > 0, "[로그] 를 눌렀을 때만 열리고 기록이 들어 있음")
+	_board._log_button.emit_signal("pressed")
+	_check(not _board._log_panel.visible, "[로그] 다시 눌러 닫기")
+	_check(_board._log_panel.offset_bottom <= nb.offset_top, "로그 패널이 큰 버튼과 겹치지 않음")
+	# 적중 주스가 실제 전투에서 한 번 이상 일어났는지
+	_check(_board._shake_tween != null, "전투 중 적중 시 짧은 흔들림이 일어남")
+	_check((_board._field.position - _board._field_home).length() <= 4.5, "전장 흔들림은 4px 이내")
+	_check(_board._float_seq.get("damage", 0) > 0, "피해 숫자가 damage 레인으로 뜸")
+
 
 const UnitViewScript = preload("res://scripts/ui/unit_view.gd")

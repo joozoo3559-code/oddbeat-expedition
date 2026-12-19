@@ -10,11 +10,19 @@ const ENEMY_SPRITES := {"wolf": "enemy_wolf.png", "hunter": "enemy_hunter.png", 
 ## 원본이 오른쪽을 보는 적만 뒤집는다(적은 왼쪽을 봐야 함). 늑대·경비병·보스는 원본이 이미 왼쪽.
 const ENEMY_FLIP_H := {"hunter": true}
 const SOCIO_RANGER_SPRITE := "sociopath_ranger.png"
-## 스프라이트 표시 영역: 높이 134px (이전 76px 의 약 1.8배, 256×256 원본 비율 유지)
-const SPRITE_AREA := Rect2(4, 0, 160, 134)
+## 스프라이트 표시 영역: 높이 160px (6차 134px → 7차 160px, 256×256 원본 비율 유지).
+## 위쪽 NAME_H 만큼은 이름 머리글 영역이라 스프라이트와 겹치지 않는다.
+const NAME_H := 18.0
+const SPRITE_AREA := Rect2(4, NAME_H, 184, 160)
 
-const TILE_W := 168.0
-const TILE_H := 150.0
+const TILE_W := 192.0
+const TILE_H := 178.0
+
+## 숨쉬기(idle bob): 스프라이트 자식의 y 만 아주 조금 움직인다(타일 position 돌진·피격 트윈과 충돌 없음).
+const BOB_AMP_MIN := 2.0
+const BOB_AMP_MAX := 4.0
+const BOB_PERIOD_MIN := 1.2
+const BOB_PERIOD_MAX := 2.2
 
 const ALLY_FILL := Color(0.45, 0.70, 1.0, 0.13)
 const ALLY_EDGE := Color(0.62, 0.82, 1.0, 0.50)
@@ -61,6 +69,10 @@ var _body_color: Color = Color("#8fb4ff")
 var _select_frame: Panel
 var _select_label: Label
 var _selected: bool = false
+var _bob_tween: Tween = null
+var _bob_amp: float = 3.0
+var _bob_period: float = 1.8
+var _bob_phase: float = 0.0
 
 
 ## 아군(class_id, personality_id) / 적(enemy_id) → 스프라이트 경로. 없으면 "".
@@ -107,6 +119,52 @@ func _init() -> void:
 	clip_contents = false
 
 
+func _ready() -> void:
+	_start_idle()
+
+
+## 유닛 id 로 진폭(2~4px)·주기(1.2~2.2초)·위상을 정한다(같은 id → 항상 같은 값, RNG 미사용).
+func _setup_bob_params() -> void:
+	var h: int = absi(unit_id.hash())
+	_bob_amp = BOB_AMP_MIN + float(h % 3) * (BOB_AMP_MAX - BOB_AMP_MIN) * 0.5
+	_bob_period = BOB_PERIOD_MIN + float(floori(float(h) / 3.0) % 11) * 0.1
+	_bob_phase = float(floori(float(h) / 33.0) % 10) / 10.0
+
+
+func _start_idle() -> void:
+	if not _built or not is_inside_tree():
+		return
+	_stop_idle()
+	if _ko:
+		return
+	_setup_bob_params()
+	_bob_tween = create_tween()
+	_bob_tween.tween_interval(_bob_phase * _bob_period)
+	_bob_tween.tween_callback(_begin_bob_loop)
+
+
+func _begin_bob_loop() -> void:
+	if _ko or not is_inside_tree():
+		return
+	var base_y: float = SPRITE_AREA.position.y
+	_bob_tween = create_tween().set_loops()
+	_bob_tween.tween_property(_sprite, "position:y", base_y - _bob_amp, _bob_period * 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_bob_tween.tween_property(_sprite, "position:y", base_y + _bob_amp * 0.5, _bob_period * 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func _stop_idle() -> void:
+	if _bob_tween != null and _bob_tween.is_valid():
+		_bob_tween.kill()
+	_bob_tween = null
+	if _sprite != null:
+		_sprite.position.y = SPRITE_AREA.position.y
+
+
+## 숨쉬기 동작 중인지(테스트·디버그용)
+func is_idle_bobbing() -> bool:
+	return _bob_tween != null and _bob_tween.is_valid()
+
+
 func configure(info: Dictionary) -> void:
 	_ensure_built()
 	unit_id = str(info.get("id", ""))
@@ -133,6 +191,7 @@ func configure(info: Dictionary) -> void:
 	modulate = Color(1, 1, 1, 1)
 	_apply_border()
 	_apply_sprite_state()
+	_start_idle()
 
 
 func refresh(unit: Dictionary) -> void:
@@ -159,7 +218,12 @@ func refresh(unit: Dictionary) -> void:
 		_body.color = _body_color
 	if ko and not _ko:
 		_reset_motion()  # KO 뒤에 붉은 플래시·흰 깜빡임이 남지 않게 정리
+	var was_ko: bool = _ko
 	_ko = ko
+	if ko and not was_ko:
+		_stop_idle()      # 쓰러지면 숨쉬기 멈춤
+	elif was_ko and not ko:
+		_start_idle()
 	_apply_sprite_state()
 
 
@@ -365,8 +429,8 @@ func _ensure_built() -> void:
 
 	# 발판: 캐릭터 발밑의 납작한 반투명 얼음판
 	_platform = Panel.new()
-	_platform.position = Vector2(10, 110)
-	_platform.size = Vector2(148, 28)
+	_platform.position = Vector2(12, 150)
+	_platform.size = Vector2(TILE_W - 24.0, 26)
 	_platform.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var psb := StyleBoxFlat.new()
 	psb.bg_color = ALLY_PLATFORM
@@ -379,8 +443,8 @@ func _ensure_built() -> void:
 
 	# 몸체: Polygon2D 육각형 플레이스홀더 (스프라이트를 못 불러올 때만 보임)
 	_body = Polygon2D.new()
-	_body.position = Vector2(TILE_W * 0.5, 70)
-	_body.scale = Vector2(1.8, 1.8)
+	_body.position = Vector2(TILE_W * 0.5, 98)
+	_body.scale = Vector2(2.2, 2.2)
 	_body.polygon = PackedVector2Array([
 		Vector2(0, -28), Vector2(22, -13), Vector2(22, 13),
 		Vector2(0, 28), Vector2(-22, 13), Vector2(-22, -13)
@@ -399,28 +463,29 @@ func _ensure_built() -> void:
 	_sprite.visible = false
 	add_child(_sprite)
 
-	# 이름(작게) — 왼쪽 위
-	_name_label = _make_text(Vector2(6, 2), Vector2(92, 18), 12, Color("#f2f6ff"))
+	# 이름(작게) — 타일 맨 위 머리글 영역(스프라이트보다 위, 겹치지 않음)
+	_name_label = _make_text(Vector2(6, 0), Vector2(TILE_W - 84.0, NAME_H), 12, Color("#f2f6ff"))
 	_name_label.clip_text = true
 	add_child(_name_label)
 
 	# 소시오패스 상태 배지(각성 / 광란 / 붙어 있음) — 엔진 상태를 읽어 battle_board 가 채운다
-	_solo_label = _make_text(Vector2(6, 19), Vector2(156, 16), 11, Color("#c9a8ff"))
+	_solo_label = _make_text(Vector2(6, 146), Vector2(TILE_W - 52.0, 16), 11, Color("#c9a8ff"))
 	_solo_label.clip_text = true
 	_solo_label.visible = false
 	add_child(_solo_label)
 
 	# 보호막 표시: 🛡️ N
-	_shield_label = _make_text(Vector2(8, 118), Vector2(80, 16), 12, Color("#7ad7ff"))
+	_shield_label = _make_text(Vector2(TILE_W - 74.0, 0), Vector2(68, NAME_H), 12, Color("#7ad7ff"))
+	_shield_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_shield_label.visible = false
 	add_child(_shield_label)
 
 	# 발치의 얇은 HP 바
 	_hp_bar = ProgressBar.new()
 	_hp_bar.show_percentage = false  # 먼저 꺼야 최소 높이가 글자 높이로 커지지 않는다
-	_hp_bar.custom_minimum_size = Vector2(124, 11)
-	_hp_bar.position = Vector2(8, 137)
-	_hp_bar.size = Vector2(124, 11)
+	_hp_bar.custom_minimum_size = Vector2(TILE_W - 52.0, 11)
+	_hp_bar.position = Vector2(8, 164)
+	_hp_bar.size = Vector2(TILE_W - 52.0, 11)
 	_hp_bar.min_value = 0.0
 	_hp_bar.max_value = 100.0
 	_hp_bar.value = 100.0
@@ -436,8 +501,8 @@ func _ensure_built() -> void:
 	add_child(_hp_bar)
 
 	_hp_label = Label.new()
-	_hp_label.position = Vector2(8, 134)
-	_hp_label.size = Vector2(124, 13)
+	_hp_label.position = Vector2(8, 163)
+	_hp_label.size = Vector2(TILE_W - 52.0, 13)
 	_hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hp_label.add_theme_font_size_override("font_size", 9)
@@ -447,7 +512,7 @@ func _ensure_built() -> void:
 
 	# 무기 아이콘 — 오른쪽 아래 작은 뱃지(변칙이면 주황 테두리)
 	_weapon_badge = Panel.new()
-	_weapon_badge.position = Vector2(136, 122)
+	_weapon_badge.position = Vector2(TILE_W - 36.0, 148)
 	_weapon_badge.size = Vector2(28, 26)
 	_weapon_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_weapon_style = StyleBoxFlat.new()
@@ -474,7 +539,7 @@ func _ensure_built() -> void:
 	add_child(_hit_overlay)
 
 	_spark = Polygon2D.new()
-	_spark.position = Vector2(TILE_W * 0.5, 70)
+	_spark.position = Vector2(TILE_W * 0.5, 98)
 	_spark.polygon = PackedVector2Array([
 		Vector2(0, -34), Vector2(7, -10), Vector2(30, 0), Vector2(7, 10),
 		Vector2(0, 34), Vector2(-7, 10), Vector2(-30, 0), Vector2(-7, -10)
@@ -494,7 +559,7 @@ func _ensure_built() -> void:
 	_select_frame.visible = false
 	add_child(_select_frame)
 
-	_select_label = _make_text(Vector2(96, 2), Vector2(68, 18), 12, Color("#ffd166"))
+	_select_label = _make_text(Vector2(TILE_W - 74.0, 0), Vector2(68, NAME_H), 12, Color("#ffd166"))
 	_select_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_select_label.visible = false
 	add_child(_select_label)
