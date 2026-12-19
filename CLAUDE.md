@@ -72,6 +72,8 @@
     - `rendering_method="gl_compatibility"` (mobile 포함), `1280×720`, `stretch/mode="canvas_items"`, `aspect="keep"`. UI는 1280×720 논리 해상도 기준으로 확인.
     - 파티클·고해상도 셰이더·과한 광원·고해상도 전용 효과 금지. 목표는 주경님 PC(i5-9400F / GTX 1650 / RAM 16GB)에서 60fps, 최소 30fps 안정. 2D 도형·`Line2D`·`Label`·`ProgressBar` 수준을 선호.
     - 화면 흔들림/강한 섬광은 기본 끔. 사건은 색만이 아니라 아이콘+이름으로 병기.
+    - **7차 예외(주경님 직접 요청)**: 적중 시 `battle_board.gd` 의 `_hit_juice()` 만 전장을 2~4px·0.1초 흔들고 흰 번쩍임(알파 ≤0.10)을 낸다. 상수는 `SHAKE_PX_*`/`SHAKE_SEC`/`FLASH_ALPHA`. 이 이상 강하게·길게 만들지 않는다. 눈발은 `CPUParticles2D` 50개(반투명, 캐릭터·글자 뒤).
+    - 번들 폰트(NotoSansKR + NotoEmoji)에 없는 이모지는 새로 쓰지 않는다. 소리 버튼은 글자(`소리 ON`/`소리 OFF`)만 쓴다.
 
 ## 2. 코드 구조와 소유권
 
@@ -85,6 +87,8 @@ scripts/core/relay_system.gd     기점 사건 → 성격 후보 검색 → 반�
 scripts/core/expedition.gd       원정 루프 규칙(준비·자리 이동·무기 보관함·보상 후보 추첨·영입/단련·승패 단계). Node 를 모른다
 scripts/ui/battle_board.gd       보드·로그·배속·준비 화면(선택/이동·예상선)·보상/결과 오버레이·이벤트→연출(빔, 떠오르는 라벨)
 scripts/ui/unit_view.gd          캐릭터 타일(Polygon2D 몸체·무기 아이콘·HP바·보호막·KO·선택 테두리)
+scripts/ui/audio_manager.gd      Main 씬의 `AudioManager` 노드: BGM 루프·SFX 8종·음소거(연출 전용, 규칙 무관)
+assets/audio/*                   CC0 오디오 9개(+CREDITS.md). 파일 이름·경로 고정 — 소리만 갈아끼울 수 있게 코드는 이름으로만 참조
 tests/test_runner.gd             엔진 회귀 테스트 (SceneTree 스크립트)
 tests/ui_smoke.gd                메인 씬 스모크 테스트 (SceneTree 스크립트)
 ```
@@ -118,6 +122,10 @@ tests/ui_smoke.gd                메인 씬 스모크 테스트 (SceneTree 스�
 - 연출: `_spawn_beam(from_id, to_id, color, width)` (`Line2D`), `_spawn_float(text, world_pos, color, font_size, offset)` (`Label` 트윈). 좌표는 `_unit_center(uid)` (타일 전역 중심 → `_beam_layer` 로컬).
 - 타일 갱신: `_refresh_unit_view(uid)` → `UnitView.refresh(unit)`. 새 상태 키를 타일에 보여주려면 `unit_view.gd` 도 수정.
 - 무기 교체: `_on_weapon_choice(hero_idx, weapon_id)` — 원정은 `PREP` 에서만 `Expedition.equip()` 후 `_refresh_prep()`(전투 시작 안 함), 빠른 데모는 `_start_stage(_stage_idx)` 재시작.
+- 7차 화면: 아군·적 블록 사이 가운데 간격 `MID_GAP_W`(250px), 타일 192×178(스프라이트 160px, 이름은 위 `NAME_H` 머리글 영역). 대원 정보/무기 바는 가운데 간격 안. 전투 시작·보상 고르기·다음 전투·원정 결과 보기 버튼은 모두 하단 중앙 같은 자리(`START_TOP`, 높이 56). `[로그]` 패널은 사용자가 눌렀을 때만 열린다(자동 열림 없음).
+- 떠오르는 라벨은 `_spawn_float(text, pos, color, size, lane)` — 레인 `damage`(상단 중앙) / `buff`(좌측 아래: 흡수·보호막·버프) / `event`(오른쪽 위: 사건·경고·특성·KO). 같은 레인 연속 출현은 10px 스태거.
+- 소리: `_sfx("sword" 등)` → `AudioManager.play_sfx()`. 같은 소리 최소 간격·동시 6음 제한, headless 에서는 재생 없이 판정·집계만. BGM 은 첫 클릭/탭/키 뒤 시작.
+- 테스트 주의: headless 는 MSDF 글꼴 줄 높이를 ×3 으로 부풀려 측정한다(Label/Button `size` 신뢰 불가). 레이아웃 검사는 선언된 오프셋·상수로 하고, 실제 모습은 Xvfb(`xvfb-run … --rendering-driver opengl3`)로 캡처해 확인한다.
 - 스테이지 이동: 원정은 보상 오버레이의 `다음 준비 단계 →`(`Expedition.advance()` → `_enter_prep()`). 빠른 데모의 `_on_next_pressed()` 만 WIN이면 다음 전투(4전투 후 처음으로), 아니면 같은 전투 재시도.
 - 아이콘은 번들 폰트에 있는 글리프(★ ◆ ▲ ♪ ❖ ☀ ✓ ▶ 등)만 쓴다. 🎁🎉🧭🎒🔗✔ 등은 네모로 나오므로 금지.
 
