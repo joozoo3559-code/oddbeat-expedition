@@ -270,3 +270,18 @@ Phase 1 규칙(위 전부)은 그대로다. Phase 2 는 `data/phase2_data.json` 
 ## 13. 타격감·도트·UI 참고 문서
 
 수치·체크리스트만 따로 모은 `docs/GAME-FEEL-AND-UI-GUIDE.md` (히트스톱·피격 번쩍임·화면 흔들림·도트 정수 스냅·다키스트 8요소·Godot 4 UI/테마 주의). **연출·UI 를 새로 만들거나 손볼 때만** 읽는다 — 최종 기준은 위 규칙(§1-10·§10·§12)이고 이 문서는 참고·출발점이다.
+
+## 14. Phase 2 PR7 — 던파식 바닥 띠 재배치 · 발바닥 기준점 + 타원 그림자 PIN · Y-Sort · HP 숫자 잘림 수정
+
+위 규칙은 모두 그대로다. 이번 절은 **UI 레이아웃·연출만** 바꾼다(규칙·RNG·판정·`phase1_*`·1막 클래식 무수정). 데이터·`ui_text`·코어 변경 없음.
+
+- **바닥 띠(벨트스크롤)**: `phase2_run_board.gd` — `GROUND_BAND_TOP` 452 · `GROUND_BAND_BOTTOM` 638(하단 바 윗선) · `ROW_STEP` 70 · `FOOT_Y0` 462 · `FIELD_Y0` 294(= 462 − `UnitView.P2_FOOT_Y` 168). `_ally_pos`/`_enemy_pos` 는 그대로 `FIELD_Y0 + ROW_STEP*row` → 3줄 발바닥 462/532/602 가 서리 고개·잿불 숲 배경 모두의 돌바닥/지면 띠 안에 들어간다(앞줄 HP 바 밑 636 ≤ 638).
+- **발바닥 기준점**: `UnitView` — `P2_FOOT_X` 96 · `P2_FOOT_Y` 168 · `P2_SPRITE_FOOT_U` 0.5 · `P2_SPRITE_FOOT_V` 244/256(스프라이트 13종 PNG 불투명 bbox 세로 12..244 · 가로 중심 128 로 동일 — `phase2_pr7_test` 가 픽셀 대조). `_sprite_rect()` 가 1.16배(213.44×185.6) 표시 사각형에서 발바닥 지점을 (96,168)에 맞춘다. 훅: `foot_local()` · `sprite_foot_local()`.
+- **그림자**: `P2_SHADOW_CENTER` (96,172) · `P2_SHADOW_RADIUS` (57,10) → 114×20 · 28각 · `Color(0.02,0.04,0.10,0.42)` — 발바닥 바로 아래, HP 바(y 184~)보다 위. 그리기 순서 `bg → platform → 그림자 → body/sprite → UI`. 그림자는 **바닥 고정**: `_apply_pose`/`_pin_shadow_to_ground`(타일 위치·회전·스케일의 역변환으로 그림자를 `home + P2_SHADOW_CENTER` 에 고정 — 돌진·반동·피격 흔들림·연쇄 점프·펀치 스케일 중에도 Δ0) · `_reset_shadow_to_home()` · 훅 `shadow_global_center()` · `shadow_expected_rect()`.
+- **Y-Sort**: 유닛 `z_index` = `YSORT_Z_BASE` 10 + 발바닥 y 오름차순(같은 y 는 id 순) = 10..15, `_line_layer` 40 · `_fx_layer` 50 아래. `ground_y` 메타(배치 당시 타일 y)로 정렬해 돌진·점프로 타일이 움직여도 순서가 흔들리지 않는다. `_apply_y_sort()` 를 `_refresh_prep()`·`start_battle()` 에서 호출. 돌진 lift 는 `YSORT_LIFT_Z` 39(0.25초 뒤 `ysort_z` 복원). 훅 `_ground_foot_y(v)`.
+- **HP 숫자 잘림**: Phase 2 HP 바 `P2_HP_BAR_POS` (8,184) · `P2_HP_BAR_W` 106 · `P2_HP_BAR_H` 18 · `P2_HP_FONT_SIZE` 10(줄 높이 14.5px + 여백 3.5). 라벨은 바와 같은 사각형·가운데 정렬, 밝은 글자 `#f4f8ff` + 어두운 테두리 3px(남은 HP 가 적어 어두운 바탕 위에서도 읽힘). 1막 클래식 HP 바 (8,164,140,11) · 라벨 (8,163,140,13) 9px 어두운 글자 그대로(`set_p2_look(false)` 시 정확히 복원).
+- **준비 화면**: 사각 카드(`_bg`)·선택 테두리(`_select_frame`)·슬롯 프레임(`cell_frames`)을 발밑 바닥 발판 `P2_PLATE_RECT` (0,137,192,64)로 — 겹친 줄에서도 6개 발판이 겹치지 않는다(은은한 알파 0.04/0.22 · 발판 알파 0.18 유지, 전투 시 숨김 그대로). `_bg`·`_select_frame` 앵커를 TOP_LEFT 고정으로 바꿔 크기 변경이 가능하게 함(클래식 크기 192×178 동일).
+- **간선 마커**: 겹친 줄에서 마커가 유닛 UI 와 겹치지 않게 크기·자리 조정 — `EDGE_RED_BAR_HALF` 20 · `EDGE_RED_X_HALF` 10 · `EDGE_RED_W` 4 · `EDGE_GREEN_HALF` 18 · `EDGE_GREEN_HEAD` 7 · `EDGE_GREEN_W` 3.5 · `EDGE_GREEN_OFF` 5. `_edge_point`: 가로(같은 줄)는 `EDGE_H_DY [44,34,31]`(줄마다 유저 UI 밴드 사이 빈 줄) · 세로(다른 줄)는 `lower.x + EDGE_V_X` 135(이름·HP 바 끝 114 와 배지 156 사이 42px 통로) · y = 두 타일 중심 중간 − 8. `WARN_PILL_DY` −24(머리 위). 훅: `_edge_point(e)`.
+- **명시적 갱신(PR6 테스트 3곳)**: `tests/phase2_pr6_test.gd` — ① HP 바 위치 기대값 (8,164)→`UnitView.P2_HP_BAR_POS`, ② HP 바 rect 높이 11→`v._hp_bar.size`, ③ 이웃 스프라이트 겹침 검사를 다른 열끼리만(같은 열 다른 줄은 PR7 Y-Sort 의도된 겹침).
+- **알려진 한계**: 같은 열에서 앞줄 유닛이 뒷줄 유닛을 가리면(벨트스크롤 겹침) 뒷줄의 HP 바·배지도 앞 유닛 스프라이트에 가려질 수 있다 — 전투 중 Y-Sort 의도된 결과. 이름·후면 발판은 가려지지 않는다.
+- **테스트**: `godot --headless --path . --script res://tests/phase2_pr7_test.gd` → `PASS: 90 checks, 0 failed`. 기존 9종 무수정 통과(pr6 는 위 3곳만 갱신): 858 / 364 / 764 / 396 / 506 / 170 / 615 / 305 / 272 → 합계 **4,340 checks, 0 failed**.

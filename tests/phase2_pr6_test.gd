@@ -521,11 +521,11 @@ func _t_shadow_scale() -> void:
 		for v in _units_of(b):
 			var nm := Rect2(v._name_label.position, Vector2(UnitView.TILE_W - 84.0, UnitView.NAME_H))
 			var sd := Rect2(v._shield_label.position, Vector2(68, UnitView.NAME_H))
-			var hp := Rect2(v._hp_bar.position, Vector2(UnitView.TILE_W - 52.0, 11))
+			var hp := Rect2(v._hp_bar.position, v._hp_bar.size)
 			var cb := Rect2(v._class_badge.position, v._class_badge.size)
 			var wb := Rect2(v._weapon_badge.position, v._weapon_badge.size)
 			var so := Rect2(v._solo_label.position, Vector2(UnitView.TILE_W - 52.0, 18))
-			if v._name_label.position != Vector2(6, 0) or v._hp_bar.position != Vector2(8, 164) or v._class_badge.position != Vector2(UnitView.TILE_W - 36.0, 120) \
+			if v._name_label.position != Vector2(6, 0) or v._hp_bar.position != UnitView.P2_HP_BAR_POS or v._class_badge.position != Vector2(UnitView.TILE_W - 36.0, 120) \
 					or v._weapon_badge.position != Vector2(UnitView.TILE_W - 36.0, 148) or v._solo_label.position != Vector2(6, 138) or v._shield_label.position != Vector2(UnitView.TILE_W - 74.0, 0):
 				lay += "[%s 위치 변경]" % v.unit_id
 			if cb.position.y < 120.0 or cb.end.y > 144.0 or wb.position.y < 148.0 or wb.end.y > 174.0 or hp.position.y < 164.0:
@@ -538,19 +538,23 @@ func _t_shadow_scale() -> void:
 				if c.get_index() < v._sprite.get_index():
 					lay += "[%s 그리기 순서]" % v.unit_id
 		check(lay == "", "%s: 이름·HP 바·직업/장비 배지·상태 문구 위치 그대로 · 서로 겹치지 않음 · 스프라이트 위에 그림 %s" % [phase, lay])
-	# 이웃 타일과 심하게 겹치지 않음(스프라이트 폭 213 vs 타일 간격 200)
+	# 이웃 타일과 심하게 겹치지 않음(스프라이트 폭 213 vs 타일 간격 200). PR7: 같은 열의 다른 줄은 바닥 띠 Y-Sort 겹침이 의도된 것 — 다른 열끼리만 본다.
 	var sp_ok: bool = true
-	var rects: Array = []
+	var col_rects: Dictionary = {}
 	for k in b.views.keys():
 		var v: UnitView = b.views[k]
 		var r: Rect2 = v.sprite_display_rect()
-		rects.append(Rect2(v.position + r.position, r.size))
-	for i in range(rects.size()):
-		for j in range(i + 1, rects.size()):
-			var inter: Rect2 = rects[i].intersection(rects[j])
+		col_rects[k] = [v.position.x, Rect2(v.position + r.position, r.size)]
+	for ka in col_rects.keys():
+		for kb in col_rects.keys():
+			if str(ka) >= str(kb):
+				continue
+			if absf(float(col_rects[ka][0]) - float(col_rects[kb][0])) < 1.0:
+				continue
+			var inter: Rect2 = (col_rects[ka][1] as Rect2).intersection(col_rects[kb][1])
 			if inter.size.x > 20.0 and inter.size.y > 20.0:
 				sp_ok = false
-	check(sp_ok, "확대: 이웃 스프라이트와 가로 20px 넘게 겹치지 않음")
+	check(sp_ok, "확대: 다른 열 스프라이트와 가로 20px 넘게 겹치지 않음(같은 열 다른 줄은 PR7 Y-Sort 겹침)")
 	# 숨쉬기(bob) 와 충돌 없음: 기준 y = 확대 영역 y, 그림자는 제자리
 	var v1: UnitView = b.views["a_w"]
 	var sh_pos: Vector2 = v1.shadow_node().position

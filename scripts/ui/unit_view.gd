@@ -27,13 +27,28 @@ const PUNCH_SCALE := 1.08
 const TILE_W := 192.0
 const TILE_H := 178.0
 
-## PR6: Phase 2 타일 전용 표현(기본 off → 1막 클래식은 그대로). `set_p2_look(true)` 로만 켜진다.
-## 스프라이트는 발밑 기준선(SPRITE_AREA.end.y)·가로 중심을 고정한 채 위·좌우로 키우고, 발밑에 타원 그림자를 깐다.
+## PR6/PR7: Phase 2 타일 전용 표현(기본 off → 1막 클래식은 그대로). `set_p2_look(true)` 로만 켜진다.
+## PR7: 스프라이트의 불투명 하단(발바닥) 중앙을 타일 로컬 (P2_FOOT_X, P2_FOOT_Y) 에 딱 맞춘다.
+## 원본 PNG(256×256) 13종 모두 불투명 bbox 세로 12..244(하단선 244/256) · 가로 중심 128(0.5) 로 같다(phase2_pr7_test 가 픽셀로 대조).
 const P2_SPRITE_SCALE := 1.16
-const P2_SHADOW_CENTER := Vector2(96, 173)      # 발바닥 선 근처(타일 좌표)
-const P2_SHADOW_RADIUS := Vector2(57, 11)       # 가로 114 · 세로 22
+const P2_SPRITE_FOOT_U := 0.5                   # 텍스처 가로 중심 = 발바닥 중앙
+const P2_SPRITE_FOOT_V := 244.0 / 256.0         # 텍스처 불투명 하단 = 발바닥선
+const P2_FOOT_X := 96.0                         # 타일 로컬 발바닥 x = TILE_W * 0.5
+const P2_FOOT_Y := 168.0                        # 타일 로컬 발바닥 기준선 y
+const P2_SHADOW_CENTER := Vector2(96, 172)      # 발바닥 바로 아래(4px 아래) — HP 바(y 184~202)보다 위 · 겹치지 않는다
+const P2_SHADOW_RADIUS := Vector2(57, 10)       # 가로 114 · 세로 20
 const P2_SHADOW_SEGMENTS := 28
-const P2_SHADOW_COLOR := Color(0.02, 0.04, 0.10, 0.38)
+const P2_SHADOW_COLOR := Color(0.02, 0.04, 0.10, 0.42)
+const P2_HP_BAR_POS := Vector2(8, 184)          # PR7: HP 바는 그림자(y 162~182) 아래 2px — 그림자를 가리지 않는다
+const P2_HP_BAR_W := 106.0                      # PR7: 폭 106(x 8~114) — 오른쪽 기둥(x 114~156)은 연쇄 화살표·빨간 X 전용 통로
+const P2_HP_BAR_H := 18.0                       # 높이 18: 숫자(10px · 줄 높이 14.5px)가 위아래로 잘리지 않는다
+const P2_HP_FONT_SIZE := 10
+const P2_HP_FONT_COLOR := Color("#f4f8ff")   # PR7: 남은 HP 가 적어 어두운 바탕 위에 숫자가 놓여도 또렷하게
+const P2_HP_OUTLINE_COLOR := Color(0.03, 0.05, 0.10, 0.95)
+const P2_HP_OUTLINE_SIZE := 3
+const P2_PLATE_TOP := 137.0                     # PR6 준비 카드(은은한 발판·테두리)를 발밑 바닥 발판 영역으로: 137..201 (발바닥 -31..+33)
+const P2_PLATE_H := 64.0
+const P2_PLATE_RECT := Rect2(0, 137, 192, 64)   # = (0, P2_PLATE_TOP, TILE_W, P2_PLATE_H)
 const P2_PREP_FILL_ALPHA := 0.04               # 준비: 사각 카드는 은은한 바닥 표시만
 const P2_PREP_EDGE_ALPHA := 0.22
 const P2_PREP_PLATFORM_ALPHA := 0.18
@@ -393,13 +408,36 @@ func weapon_badge_text() -> String:
 func _sprite_rect() -> Rect2:
 	if not _p2_look:
 		return SPRITE_AREA
-	var sz: Vector2 = SPRITE_AREA.size * P2_SPRITE_SCALE
-	var foot_x: float = SPRITE_AREA.position.x + SPRITE_AREA.size.x * 0.5
-	return Rect2(foot_x - sz.x * 0.5, SPRITE_AREA.end.y - sz.y, sz.x, sz.y)
+	# PR7: 256×256 텍스처를 KEEP_ASPECT_CENTERED 로 그리면 한 변 side 정사각형이 표시된다.
+	# 그 사각형 안에서 텍스처 (P2_SPRITE_FOOT_U, P2_SPRITE_FOOT_V) 지점이 (P2_FOOT_X, P2_FOOT_Y) 에 오도록 사각형을 놓는다.
+	var sz: Vector2 = SPRITE_AREA.size * P2_SPRITE_SCALE          # 213.44 × 185.6
+	var side: float = minf(sz.x, sz.y)                            # 185.6 (표시 정사각형 한 변)
+	var sq: Vector2 = Vector2(P2_FOOT_X - P2_SPRITE_FOOT_U * side, P2_FOOT_Y - P2_SPRITE_FOOT_V * side)
+	return Rect2(sq.x - (sz.x - side) * 0.5, sq.y, sz.x, sz.y)
 
 
 func sprite_display_rect() -> Rect2:
 	return _sprite_rect()
+
+
+## 발바닥 기준점(타일 로컬). Phase 2 는 (P2_FOOT_X, P2_FOOT_Y) = (96, 168).
+func foot_local() -> Vector2:
+	if _p2_look:
+		return Vector2(P2_FOOT_X, P2_FOOT_Y)
+	return Vector2(SPRITE_AREA.position.x + SPRITE_AREA.size.x * 0.5, SPRITE_AREA.end.y)
+
+
+## 스프라이트의 불투명 하단 중앙(발바닥)이 실제로 그려지는 타일 로컬 좌표. foot_local() 과 같아야 한다.
+func sprite_foot_local() -> Vector2:
+	var r: Rect2 = _sprite_rect()
+	var side: float = minf(r.size.x, r.size.y)
+	var left: float = r.position.x + (r.size.x - side) * 0.5
+	return Vector2(left + P2_SPRITE_FOOT_U * side, r.position.y + P2_SPRITE_FOOT_V * side)
+
+
+## 그림자 타원의 타일 로컬 영역(중심 ± 반지름).
+func shadow_expected_rect() -> Rect2:
+	return Rect2(P2_SHADOW_CENTER - P2_SHADOW_RADIUS, P2_SHADOW_RADIUS * 2.0)
 
 
 ## Phase 2 타일 표현 켜기/끄기: 확대 스프라이트 + 발밑 타원 그림자 + 은은한 사각 카드. 규칙·판정과 무관한 연출 옵션.
@@ -413,6 +451,7 @@ func set_p2_look(on: bool) -> void:
 		_tile_mode = TILE_MODE_CLASSIC
 	if _shadow != null:
 		_shadow.visible = on
+	_apply_p2_layout(on)
 	_sprite.position = _sprite_rect().position
 	_sprite.size = _sprite_rect().size
 	if on:
@@ -424,6 +463,46 @@ func set_p2_look(on: bool) -> void:
 	_apply_border()
 	_stop_idle()
 	_start_idle()
+
+
+## PR7: Phase 2 레이아웃(발밑 바닥 발판·HP 바 18px·그림자 y172) 적용 / 1막 클래식 값 복원.
+## 1막 클래식 값은 PR6 이전 그대로다(사각 카드 192×178 · HP 바 (8,164,140,11) · 라벨 (8,163,140,13) 9px).
+func _apply_p2_layout(on: bool) -> void:
+	if on:
+		_bg.position = P2_PLATE_RECT.position
+		_bg.size = P2_PLATE_RECT.size
+		_select_frame.position = P2_PLATE_RECT.position
+		_select_frame.size = P2_PLATE_RECT.size
+		_platform.position = Vector2(12, P2_FOOT_Y - 12.0)
+		_platform.size = Vector2(TILE_W - 24.0, 26)
+		_hp_bar.custom_minimum_size = Vector2(P2_HP_BAR_W, P2_HP_BAR_H)
+		_hp_bar.position = P2_HP_BAR_POS
+		_hp_bar.size = Vector2(P2_HP_BAR_W, P2_HP_BAR_H)
+		_hp_label.position = P2_HP_BAR_POS
+		_hp_label.size = Vector2(P2_HP_BAR_W, P2_HP_BAR_H)
+		_hp_label.add_theme_font_size_override("font_size", P2_HP_FONT_SIZE)
+		# PR7: 남은 HP 가 적어 바 채움원이 짧아도(어두운 바탕 위) 숫자가 또렷이 읽히게 밝은 글자 + 어두운 테두리.
+		_hp_label.add_theme_color_override("font_color", P2_HP_FONT_COLOR)
+		_hp_label.add_theme_color_override("font_outline_color", P2_HP_OUTLINE_COLOR)
+		_hp_label.add_theme_constant_override("outline_size", P2_HP_OUTLINE_SIZE)
+		if _shadow != null:
+			_reset_shadow_to_home()
+	else:
+		_bg.position = Vector2.ZERO
+		_bg.size = Vector2(TILE_W, TILE_H)
+		_select_frame.position = Vector2.ZERO
+		_select_frame.size = Vector2(TILE_W, TILE_H)
+		_platform.position = Vector2(12, 150)
+		_platform.size = Vector2(TILE_W - 24.0, 26)
+		_hp_bar.custom_minimum_size = Vector2(TILE_W - 52.0, 11)
+		_hp_bar.position = Vector2(8, 164)
+		_hp_bar.size = Vector2(TILE_W - 52.0, 11)
+		_hp_label.position = Vector2(8, 163)
+		_hp_label.size = Vector2(TILE_W - 52.0, 13)
+		_hp_label.add_theme_font_size_override("font_size", 9)
+		_hp_label.add_theme_color_override("font_color", Color("#0b0f1a"))
+		_hp_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0))
+		_hp_label.add_theme_constant_override("outline_size", 0)
 
 
 func _name_back_style() -> StyleBoxFlat:
@@ -504,6 +583,7 @@ func _ensure_shadow() -> void:
 		return
 	_shadow = Polygon2D.new()
 	_shadow.position = P2_SHADOW_CENTER
+	_shadow.name = "GroundShadow"
 	var pts := PackedVector2Array()
 	for i in range(P2_SHADOW_SEGMENTS):
 		var a: float = TAU * float(i) / float(P2_SHADOW_SEGMENTS)
@@ -548,6 +628,47 @@ func afterimage_info() -> Dictionary:
 
 ## 공격 모션(PR4b): 앞으로 돌진(기본 44px) + 진행 방향으로 살짝 기울기(±7°) → 제자리·0° 복귀. 연출 전용.
 ## 방향 벡터가 없으면 아군은 오른쪽(+x), 적은 왼쪽(-x). 기울기는 돌진 방향의 x 부호를 따른다(오른쪽이면 시계 방향).
+## PR7: 타일 pose = Vector3(offset_x, offset_y, rotation). 타일을 움직이면서 그림자는 바닥 원위치에 고정한다.
+func _apply_pose(pose: Vector3, home: Vector2) -> void:
+	position = home + Vector2(pose.x, pose.y)
+	rotation = pose.z
+	_pin_shadow_to_ground(home)
+
+
+## PR7: 그림자를 타일이 제자리(home · 회전 0 · 스케일 1)일 때의 월드 좌표(home + P2_SHADOW_CENTER)에 고정한다.
+## 돌진·반동·피격 흔들림·점프·펀치로 타일이 움직여도 그림자는 같은 바닥 자리에서 수평(0°)을 유지한다(공중 부양 방지).
+func _pin_shadow_to_ground(home: Vector2) -> void:
+	if _shadow == null or not _p2_look:
+		return
+	var pivot: Vector2 = pivot_offset
+	var target: Vector2 = home + P2_SHADOW_CENTER
+	var sx: float = scale.x if absf(scale.x) > 0.001 else 1.0
+	var sy: float = scale.y if absf(scale.y) > 0.001 else 1.0
+	var local: Vector2 = (target - position - pivot).rotated(-rotation)   # 부모(타일) 변환의 역변환
+	local = Vector2(local.x / sx, local.y / sy)
+	_shadow.position = pivot + local
+	_shadow.rotation = -rotation
+	_shadow.scale = Vector2(1.0 / sx, 1.0 / sy)
+
+
+func _reset_shadow_to_home() -> void:
+	if _shadow == null:
+		return
+	_shadow.position = P2_SHADOW_CENTER
+	_shadow.rotation = 0.0
+	_shadow.scale = Vector2.ONE
+
+
+## 그림자가 실제로 그려지는 월드(글로벌) 중심 좌표. 돌진 중에도 이 값이 바닥 원위치 그대로인지 검증한다.
+func shadow_global_center() -> Vector2:
+	if _shadow == null:
+		return Vector2.ZERO
+	return _shadow.get_global_transform().origin
+
+
+## 공격 모션(PR4b/PR7): 앞으로 돌진(기본 44px) + 진행 방향으로 살짝 기울기(±7°) → 제자리·0° 복귀. 연출 전용.
+## 방향 벡터가 없으면 아군은 오른쪽(+x), 적은 왼쪽(-x). 기울기는 돌진 방향의 x 부호를 따른다(오른쪽이면 시계 방향).
+## PR7: 그림자는 돌진·복귀 동안 바닥 원위치에 고정된다.
 func play_attack(direction: Vector2, distance: float = ATTACK_DISTANCE, tilt_deg: float = ATTACK_TILT_DEG) -> void:
 	_reset_motion()
 	_home = position
@@ -557,14 +678,14 @@ func play_attack(direction: Vector2, distance: float = ATTACK_DISTANCE, tilt_deg
 	_last_attack_dir = dir
 	var home: Vector2 = _home
 	var tilt: float = deg_to_rad(tilt_deg) * (1.0 if dir.x >= 0.0 else -1.0)
+	var peak := Vector3(dir.x * distance, dir.y * distance, tilt)
 	_motion_tween = create_tween()
-	_motion_tween.tween_property(self, "position", home + dir * distance, 0.07).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	_motion_tween.parallel().tween_property(self, "rotation", tilt, 0.07).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	_motion_tween.tween_property(self, "position", home, 0.13).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	_motion_tween.parallel().tween_property(self, "rotation", 0.0, 0.13).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.tween_method(_apply_pose.bind(home), Vector3.ZERO, peak, 0.07).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.tween_method(_apply_pose.bind(home), peak, Vector3.ZERO, 0.13).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
 	_motion_tween.tween_callback(func():
 		position = home
 		rotation = 0.0
+		_reset_shadow_to_home()
 	)
 
 
@@ -572,14 +693,23 @@ func play_attack(direction: Vector2, distance: float = ATTACK_DISTANCE, tilt_deg
 func play_punch() -> void:
 	if _punch_tween != null and _punch_tween.is_valid():
 		_punch_tween.kill()
+	var home: Vector2 = position
 	scale = Vector2.ONE
+	_pin_shadow_to_ground(home)
 	_punch_tween = create_tween()
-	_punch_tween.tween_property(self, "scale", Vector2(PUNCH_SCALE, PUNCH_SCALE), 0.05)
-	_punch_tween.tween_property(self, "scale", Vector2.ONE, 0.07)
-	_punch_tween.tween_callback(func(): scale = Vector2.ONE)
+	_punch_tween.tween_method(_apply_punch_scale.bind(home), 1.0, PUNCH_SCALE, 0.05)
+	_punch_tween.tween_method(_apply_punch_scale.bind(home), PUNCH_SCALE, 1.0, 0.07)
+	_punch_tween.tween_callback(func():
+		scale = Vector2.ONE
+		_reset_shadow_to_home())
 
 
-## 피격 모션: 붉은 플래시 + 작은 좌우 흔들림(화면 전체 흔들림 아님).
+func _apply_punch_scale(s: float, home: Vector2) -> void:
+	scale = Vector2(s, s)
+	_pin_shadow_to_ground(home)
+
+
+## 피격 모션: 붉은 플래시 + 작은 좌우 흔들림(화면 전체 흔들림 아님). 그림자는 제자리.
 func play_hit() -> void:
 	_reset_motion()
 	_home = position
@@ -588,19 +718,20 @@ func play_hit() -> void:
 	_hit_overlay.visible = true
 	_sprite.self_modulate = Color(1.0, 0.45, 0.45, 1.0)
 	_motion_tween = create_tween()
-	_motion_tween.tween_property(self, "position", home + Vector2(5, 0), 0.04)
-	_motion_tween.tween_property(self, "position", home + Vector2(-5, 0), 0.06)
-	_motion_tween.tween_property(self, "position", home, 0.05)
+	_motion_tween.tween_method(_apply_pose.bind(home), Vector3.ZERO, Vector3(5, 0, 0), 0.04)
+	_motion_tween.tween_method(_apply_pose.bind(home), Vector3(5, 0, 0), Vector3(-5, 0, 0), 0.06)
+	_motion_tween.tween_method(_apply_pose.bind(home), Vector3(-5, 0, 0), Vector3.ZERO, 0.05)
 	_motion_tween.parallel().tween_property(_hit_overlay, "color:a", 0.0, 0.18)
 	_motion_tween.parallel().tween_property(_sprite, "self_modulate", Color(1, 1, 1, 1), 0.18)
 	_motion_tween.tween_callback(func():
 		position = home
 		_hit_overlay.visible = false
 		_apply_sprite_state()
+		_reset_shadow_to_home()
 	)
 
 
-## 성격 연쇄 발동 모션: 짧은 점프 + 반짝임(Polygon2D 별).
+## 성격 연쇄 발동 모션: 짧은 점프 + 반짝임(Polygon2D 별). 그림자는 바닥에 남는다.
 func play_reaction_jump(color: Color = Color(1, 0.9, 0.5, 1)) -> void:
 	_reset_motion()
 	_home = position
@@ -609,12 +740,13 @@ func play_reaction_jump(color: Color = Color(1, 0.9, 0.5, 1)) -> void:
 	_spark.visible = true
 	_spark.scale = Vector2(0.9, 0.9)
 	_motion_tween = create_tween()
-	_motion_tween.tween_property(self, "position", home + Vector2(0, -16), 0.09).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.tween_method(_apply_pose.bind(home), Vector3.ZERO, Vector3(0, -16, 0), 0.09).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	_motion_tween.parallel().tween_property(_spark, "scale", Vector2(2.0, 2.0), 0.09)
-	_motion_tween.tween_property(self, "position", home, 0.11).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	_motion_tween.tween_method(_apply_pose.bind(home), Vector3(0, -16, 0), Vector3.ZERO, 0.11).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
 	_motion_tween.parallel().tween_property(_spark, "color:a", 0.0, 0.11)
 	_motion_tween.tween_callback(func():
 		position = home
+		_reset_shadow_to_home()
 		_spark.visible = false
 	)
 
@@ -641,6 +773,7 @@ func _reset_motion() -> void:
 		_hit_overlay.color = Color(1.0, 0.18, 0.18, 0.0)
 	if _spark != null:
 		_spark.visible = false
+	_reset_shadow_to_home()
 
 
 func _make_text(pos: Vector2, sz: Vector2, font_size: int, color: Color) -> Label:
@@ -662,7 +795,9 @@ func _ensure_built() -> void:
 
 	# 타일 바탕: 거의 투명한 얇은 얼음/돌 판 (불투명 카드 아님)
 	_bg = Panel.new()
-	_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bg.set_anchors_preset(Control.PRESET_TOP_LEFT)   # PR7: p2 에서 발밑 발판 크기로 바꿀 수 있게 고정 앵커(기본 크기는 같다 192×178)
+	_bg.position = Vector2.ZERO
+	_bg.size = Vector2(TILE_W, TILE_H)
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = ALLY_FILL
@@ -822,7 +957,9 @@ func _ensure_built() -> void:
 	add_child(_spark)
 
 	_select_frame = Panel.new()
-	_select_frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_select_frame.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_select_frame.position = Vector2.ZERO
+	_select_frame.size = Vector2(TILE_W, TILE_H)
 	_select_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sel := StyleBoxFlat.new()
 	sel.bg_color = Color(1.0, 0.82, 0.25, 0.10)
