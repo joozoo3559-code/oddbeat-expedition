@@ -258,3 +258,7 @@ Phase 1 규칙(위 전부)은 그대로다. Phase 2 는 `data/phase2_data.json` 
 - **강화 UI** `_build_pick` → `_build_forge`: 왼쪽 열 `혼자 단련` 행 아래 `forge_panel`(700×70, 단련 행 높이는 `min(76, 450/n)`), 제목 `forge_title_label` · 안내 `forge_hint_label`(`동전 10 → 장비 경험 +1 (이번 여관 0/2)`) · 사유 `forge_reason_label`(동전 부족 `tavern_need_coins` / 한도 `tavern_forge_max` / 경험 최대 `tavern_forge_xp_max`) · 보유자별 `forge_buttons[eid]`(`엘프 힐러 강화`, 높이 34). 파티가 가득 차 오른쪽 영입 영역이 조기 return 해도 보인다. 누르면 `forge(eid)`: 클릭음 → `forge_gear` → 저장 → `tavern_forge_done` 메시지 → `show_reward()`(화면 유지).
 - **밸런스 리포트**: `tests/balance_report_pr5.gd -- --sink=0`(기본, PR5 정책 그대로) / `--sink=1`(여분 동전으로 강화). 표는 PR 본문, 수치는 `docs/PR6-BALANCE.md`.
 - **테스트**: `godot --headless --path . --script res://tests/phase2_pr6_test.gd` → `PASS: N checks, 0 failed`(신규). 기존 8종은 858 / 364 / 764 / 396 / **506** / 170 / 615 / 305 (pr3 의 +6 은 `UI_TEXT_KEYS` 순회 검사가 새 키 6개를 더 보기 때문 — 검사 코드 수정 없음).
+
+## 13. 타격감·도트·UI 참고 문서
+
+수치·체크리스트만 따로 모은 `docs/GAME-FEEL-AND-UI-GUIDE.md` (히트스톱·피격 번쩍임·화면 흔들림·도트 정수 스냅·다키스트 8요소·Godot 4 UI/테마 주의). **연출·UI 를 새로 만들거나 손볼 때만** 읽는다 — 최종 기준은 위 규칙(§1-10·§10·§12)이고 이 문서는 참고·출발점이다.
