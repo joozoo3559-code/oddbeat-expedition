@@ -16,11 +16,30 @@ signal preview_requested      # `2막 체험` — 샘플 6인 미리보기 오�
 const DEFAULT_PROFILE_PATH := "user://oddbeat_p2_profile.json"
 const DEFAULT_RUN_PATH := "user://oddbeat_p2_run.json"
 const TILE := Vector2(192, 178)
-const ROW_STEP := 180.0
+const ROW_STEP := 70.0              # PR7: 벨트스크롤 3줄 간격(발바닥 Y 차). 겹치는 줄은 Y-Sort 로 앞줄이 앞에 선다.
 const ALLY_X0 := 123.0
 const FRONT_DX := 200.0
 const ENEMY_X0 := 765.0
-const FIELD_Y0 := 94.0
+## PR7: 던파식 바닥 띠 — 서리 고개·잿불 숲 배경 모두에서 돌바닥/지면이 보이는 화면 하단 [452, 638) 안에 3줄 발바닥을 내려 앉힌다.
+## (638 은 하단 바 윗선. 발바닥 y = 필드 타일 y + UnitView.P2_FOOT_Y(168).)
+const GROUND_BAND_TOP := 452.0
+const GROUND_BAND_BOTTOM := 638.0
+const FOOT_Y0 := 462.0              # 맨 뒷줄(1번 칸) 발바닥 월드 y — 띠 시작 452 보다 10px 아래
+const FIELD_Y0 := 294.0             # = FOOT_Y0(462) - UnitView.P2_FOOT_Y(168). 타일(UnitView) top-left y
+const YSORT_Z_BASE := 10            # PR7: 유닛 z_index 밴드(10..) — _line_layer(40)·_fx_layer(50) 아래
+const YSORT_LIFT_Z := 39            # 돌진하는 타일 잠깐 맨 앞(같은 유닛 레이어 안) → 0.25초 뒤 Y-Sort z 복원
+const WARN_PILL_DY := -24.0         # PR7: 줄 불리 경고 pill 을 타일 맨 위(머리·이름) 위로
+## PR7: 연쇄 화살표·상극 X 마커 — 겹친 줄에서도 유닛 UI(이름·HP 바·상태 문구·배지)와 겹치지 않게 크기·자리를 조정
+const EDGE_RED_BAR_HALF := 20.0
+const EDGE_RED_X_HALF := 10.0
+const EDGE_RED_W := 4.0
+const EDGE_GREEN_HALF := 18.0
+const EDGE_GREEN_HEAD := 7.0
+const EDGE_GREEN_W := 3.5
+const EDGE_GREEN_OFF := 5.0
+const EDGE_V_X := 135.0             # 세로 간선 마커 x = 아래쪽 타일 x + 135 (이름·HP 바 끝 114 와 배지 시작 156 사이 통로)
+const EDGE_V_DY := -8.0             # 세로 간선 마커 y = 두 타일 중심 중간 − 8 (앞줄 상태 문구 밴드를 비킨다)
+const EDGE_H_DY := [44.0, 34.0, 31.0]   # 가로 간선 마커 y = 그 줄 타일 top + 값 (줄마다 유닛 UI 밴드 사이 빈 줄)
 const GREEN := Color("#4be38a")
 const RED := Color("#ff5a5a")
 const YELLOW := Color("#ffd24a")
@@ -986,6 +1005,28 @@ func _enemy_pos(sid: String) -> Vector2:
 	return Vector2(col_x, FIELD_Y0 + ROW_STEP * row)
 
 
+## PR7: 유닛의 바닥(발바닥) 월드 y — 배치 당시 타일 y(ground_y 메타) + 발바닥 기준선. 돌진·점프로 타일이 움직여도 값이 변하지 않는다.
+func _ground_foot_y(v: Control) -> float:
+	return float(v.get_meta("ground_y", v.position.y)) + UnitView.P2_FOOT_Y
+
+
+## PR7: Y-Sort — 모든 유닛(아군·적)을 발바닥 Y 오름차순으로 z_index 정렬한다.
+## 아래쪽(카메라에 가까운) 유닛이 더 높은 z 로 그려져 위쪽(먼) 유닛 앞에 자연스럽게 겹친다. 같은 Y 는 id 순으로 결정한다.
+func _apply_y_sort() -> void:
+	var ids: Array = views.keys()
+	ids.sort_custom(func(a, b):
+		var ya: float = _ground_foot_y(views[a])
+		var yb: float = _ground_foot_y(views[b])
+		if absf(ya - yb) > 0.001:
+			return ya < yb
+		return str(a) < str(b))
+	for i in range(ids.size()):
+		var v: Control = views[ids[i]]
+		var z: int = mini(YSORT_Z_BASE + i, YSORT_LIFT_Z - 1)
+		v.z_index = z
+		v.set_meta("ysort_z", z)
+
+
 func _tile_center(uid: String) -> Vector2:
 	if views.has(uid):
 		var v: Control = views[uid]
@@ -1043,7 +1084,8 @@ func show_prep() -> void:
 		c.mouse_filter = Control.MOUSE_FILTER_STOP
 		c.gui_input.connect(_on_cell_input.bind(sid))
 		var frame := Panel.new()
-		frame.size = TILE
+		frame.position = Vector2(0, UnitView.P2_PLATE_TOP)      # PR7: 준비 바닥 발판(은은한 테두리)은 발밑 띠에만 — 겹친 줄에서도 서로 겹치지 않는다
+		frame.size = Vector2(TILE.x, UnitView.P2_PLATE_H)
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var st := StyleBoxFlat.new()
 		st.bg_color = Color(0.45, 0.70, 1.0, 0.03)       # PR6: 은은한 칸(표에 갇힌 느낌 제거) — 전투가 시작되면 숨긴다
@@ -1066,6 +1108,7 @@ func _make_ally_view(eid: String, sid: String) -> UnitView:
 	var v := UnitView.new()
 	_field.add_child(v)
 	v.position = _ally_pos(sid)
+	v.set_meta("ground_y", v.position.y)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var cls: String = str(r["class_id"])
 	v.configure({"id": eid, "is_enemy": false, "slot": sid,
@@ -1083,6 +1126,7 @@ func _make_enemy_view(uid: String, sid: String, enemy_id: String, label: String)
 	var v := UnitView.new()
 	_field.add_child(v)
 	v.position = _enemy_pos(sid)
+	v.set_meta("ground_y", v.position.y)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sprite_key: String = str(ENEMY_SPRITE.get(enemy_id, "wolf"))
 	v.configure({"id": uid, "is_enemy": true, "slot": sid, "body_color": "#ff8a7a",
@@ -1158,6 +1202,7 @@ func _refresh_prep() -> void:
 			v.clear_solo_badge()
 		v.set_selected(selected_id == str(u["id"]))
 	_spawn_enemies_preview(enc_id)
+	_apply_y_sort()
 	_draw_edges()
 	_draw_warnings()
 	_draw_badges()
@@ -1203,10 +1248,16 @@ func _bubble_color(kind: String) -> Color:
 func _edge_point(e: Dictionary) -> Vector2:
 	var pa: Vector2 = _ally_pos(str(e["a"]))
 	var pb: Vector2 = _ally_pos(str(e["b"]))
-	if str(e["a"]).substr(1, 1) == str(e["b"]).substr(1, 1):
-		return Vector2((pa.x + pb.x) * 0.5 + TILE.x * 0.5, pa.y + 92.0)
+	var da: String = str(e["a"]).substr(1, 1)
+	var db: String = str(e["b"]).substr(1, 1)
+	if da == db:
+		# 같은 줄(가로 이웃): 열 사이 가운데 · 그 줄 타일 top 에서 유닛 UI 밴드 사이 빈 줄
+		var row: int = int(da) - 1
+		var dy: float = float(EDGE_H_DY[clampi(row, 0, EDGE_H_DY.size() - 1)])
+		return Vector2((pa.x + pb.x) * 0.5 + TILE.x * 0.5, minf(pa.y, pb.y) + dy)
+	# 다른 줄(세로 이웃): 아래(가까운) 타일의 오른쪽 통로 · 두 타일 중심의 중간보다 살짝 위
 	var lower: Vector2 = pa if pa.y > pb.y else pb
-	return Vector2(lower.x + 124.0, lower.y)
+	return Vector2(lower.x + EDGE_V_X, (pa.y + pb.y) * 0.5 + TILE.y * 0.5 + EDGE_V_DY)
 
 
 func _line(a: Vector2, b: Vector2, color: Color, w: float, kind: String) -> void:
@@ -1229,21 +1280,21 @@ func _draw_edges() -> void:
 		var axis: Vector2 = Vector2(1, 0) if horizontal else Vector2(0, 1)
 		var perp: Vector2 = Vector2(0, 1) if horizontal else Vector2(1, 0)
 		if e["kind"] == "red":
-			_line(c - axis * 24, c + axis * 24, RED, 4.0, "red")
-			_line(c + Vector2(-12, -12), c + Vector2(12, 12), RED, 5.0, "red_x")
-			_line(c + Vector2(-12, 12), c + Vector2(12, -12), RED, 5.0, "red_x")
+			_line(c - axis * EDGE_RED_BAR_HALF, c + axis * EDGE_RED_BAR_HALF, RED, EDGE_RED_W, "red")
+			_line(c + Vector2(-EDGE_RED_X_HALF, -EDGE_RED_X_HALF), c + Vector2(EDGE_RED_X_HALF, EDGE_RED_X_HALF), RED, EDGE_RED_W, "red_x")
+			_line(c + Vector2(-EDGE_RED_X_HALF, EDGE_RED_X_HALF), c + Vector2(EDGE_RED_X_HALF, -EDGE_RED_X_HALF), RED, EDGE_RED_W, "red_x")
 		elif e["kind"] == "green":
 			var dirs: Array = e["dirs"]
 			for i in range(dirs.size()):
 				var dr: Dictionary = dirs[i]
 				var from_slot: String = str(_slot_of_entity.get(str(dr["from_id"]), ""))
 				var sgn: float = 1.0 if from_slot == str(e["a"]) else -1.0
-				var off: Vector2 = perp * (7.0 if dirs.size() > 1 and i == 1 else (-7.0 if dirs.size() > 1 else 0.0))
-				var p0: Vector2 = c + off - axis * 26 * sgn
-				var p1: Vector2 = c + off + axis * 26 * sgn
-				_line(p0, p1, GREEN, 4.0, "green")
-				_line(p1, p1 - axis * 11 * sgn + perp * 8, GREEN, 4.0, "green_head")
-				_line(p1, p1 - axis * 11 * sgn - perp * 8, GREEN, 4.0, "green_head")
+				var off: Vector2 = perp * (EDGE_GREEN_OFF if dirs.size() > 1 and i == 1 else (-EDGE_GREEN_OFF if dirs.size() > 1 else 0.0))
+				var p0: Vector2 = c + off - axis * EDGE_GREEN_HALF * sgn
+				var p1: Vector2 = c + off + axis * EDGE_GREEN_HALF * sgn
+				_line(p0, p1, GREEN, EDGE_GREEN_W, "green")
+				_line(p1, p1 - axis * EDGE_GREEN_HEAD * sgn + perp * EDGE_GREEN_HEAD, GREEN, EDGE_GREEN_W, "green_head")
+				_line(p1, p1 - axis * EDGE_GREEN_HEAD * sgn - perp * EDGE_GREEN_HEAD, GREEN, EDGE_GREEN_W, "green_head")
 
 
 func _draw_warnings() -> void:
@@ -1255,7 +1306,7 @@ func _draw_warnings() -> void:
 		st.content_margin_left = 6
 		st.content_margin_right = 6
 		pill.add_theme_stylebox_override("panel", st)
-		pill.position = _ally_pos(str(sid)) + Vector2(4, 22)
+		pill.position = _ally_pos(str(sid)) + Vector2(4, WARN_PILL_DY)
 		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var l := _label(pill, "▲ " + str(ui["warn_row"]), 13, Color("#2b2200"))
 		l.position = Vector2.ZERO
@@ -1436,6 +1487,7 @@ func start_battle() -> void:
 	for u in runner.enemies:
 		var ev: UnitView = _make_enemy_view(str(u["id"]), str(u["slot_id"]), str(u["enemy_id"]), _label_of("enemies", str(u["enemy_id"])))
 		ev.refresh(u)
+	_apply_y_sort()
 	preview = pv.build_preview(run["roster"], rr.placed_slots(run), rr.meta_args(run), rr.encounter_id_for(run))
 	_slot_of_entity.clear()
 	for sid in rr.slot_ids:
@@ -1599,12 +1651,13 @@ func _melee_dash(actor_id: String, target_id: String) -> float:
 	return clampf(dist - TILE.x * MELEE_STOP_FRAC, MELEE_DASH_MIN, MELEE_DASH_MAX)
 
 
-## 돌진하는 타일이 같은 줄 동료 타일에 가리지 않게 잠깐 위로(z_index 1 → 0.25초 뒤 복원).
+## 돌진하는 타일이 같은 줄 동료 타일에 가리지 않게 잠깐 맨 앞으로(z_index 39 → 0.25초 뒤 Y-Sort z 복원).
 func _lift_view(v: UnitView) -> void:
-	v.z_index = 1
+	var base: int = int(v.get_meta("ysort_z", YSORT_Z_BASE))
+	v.z_index = YSORT_LIFT_Z
 	var tw: Tween = v.create_tween()
 	tw.tween_interval(0.25)
-	tw.tween_callback(func(): v.z_index = 0)
+	tw.tween_callback(func(): v.z_index = base)
 
 
 ## 강타 판정(순수 연출 · 규칙 아님): 특수 공격 · 치명타/처치(hp_after 0) · 대상 최대 HP 의 HEAVY_HP_PCT% 이상 한 방.
