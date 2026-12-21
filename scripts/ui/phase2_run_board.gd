@@ -41,6 +41,7 @@ const ROSTER_CHIP_H := 34.0
 const ROSTER_CHIP_DX := 202.0
 const ROSTER_CHIP_DY := 38.0
 const ROSTER_CHIP_COLS := 3
+const FX_FLOAT_W := 280.0             # PR8-b: 떠오르는 1줄 팝업 폭 — 긴 한글 문구(`방벽의 마력 각인!`)도 줄바꿈 없이
 const CLASS_POPUP_POS := Vector2(400, 246)
 const CLASS_POPUP_SIZE := Vector2(480, 150)
 ## PR8-a: 같은 열에 3명 이상 몰릴 때 겹침 완화 — 줄별 가로 엇갈림(앞열 중간이 오른쪽) · 스프라이트 축소 · 가운데 줄 이름/HP 바 오른쪽 정렬
@@ -1270,8 +1271,7 @@ func show_prep() -> void:
 	result_button = _button(_content, "", Vector2(640, 646), Vector2(340, 56), 22, apply_result)
 	result_button.visible = false
 	_threat = _label(_content, "", 13, Color("#b8c8e8"), Vector2(990, 646), 285, 66)
-	_info = _label(_content, "", 11, INK, CARD_POS + Vector2(14, 30), CARD_SIZE.x - 28, 124)
-	_info.add_theme_constant_override("line_spacing", -15)
+	_info = _label(_content, "", 12, INK, CARD_POS + Vector2(14, 30), CARD_SIZE.x - 28, 130)
 	_info.z_index = 21
 	card_panel = _panel(_content, CARD_POS, CARD_SIZE, PANEL_FILL, PANEL_BORDER, 2)
 	card_panel.z_index = 20
@@ -1596,6 +1596,7 @@ func _update_roster_panel() -> void:
 		b.toggle_mode = true
 		b.button_pressed = eid == selected_id or swap_source_id == eid
 		b.name = "Roster_" + eid
+		b.z_index = 22
 		roster_buttons[eid] = b
 	var sel_u: Dictionary = _r_of(selected_id) if selected_id != "" else {}
 	var has_sel: bool = not sel_u.is_empty()
@@ -1632,6 +1633,7 @@ func _update_roster_panel() -> void:
 			wb.toggle_mode = true
 			wb.button_pressed = w == str(sel_u["gear"]["weapon_id"])
 			wb.name = "WeaponPick_" + w
+			wb.z_index = 22
 			weapon_pick_buttons[w] = wb
 		return
 	# 2) 장신구 고르기(가진 것 + 지금 장착 중인 것 + 없음)
@@ -1651,6 +1653,7 @@ func _update_roster_panel() -> void:
 			ab.toggle_mode = true
 			ab.button_pressed = aid == cur_acc
 			ab.name = "AccPick_" + (aid if aid != "" else "none")
+			ab.z_index = 22
 			acc_pick_buttons[aid] = ab
 		return
 	# 3) 평소: [무기 맞바꾸기(검증 모드: 무기 바꾸기)] [장신구 바꾸기]
@@ -1661,10 +1664,12 @@ func _update_roster_panel() -> void:
 		sb_text = T("pr8_swap_pick") if swap_source_id == selected_id else T("pr8_swap_btn")
 	swap_button = _compact_button(_content, sb_text, Vector2(btn_x, btn_y), Vector2(186, 38), 12, toggle_swap_mode)
 	swap_button.name = "SwapButton"
+	swap_button.z_index = 22
 	if not phase_ok:
 		swap_button.disabled = true
 	acc_button = _compact_button(_content, T("pr8_acc_btn"), Vector2(btn_x + 194, btn_y), Vector2(186, 38), 12, toggle_acc_picker)
 	acc_button.name = "AccButton"
+	acc_button.z_index = 22
 	if not phase_ok:
 		acc_button.disabled = true
 
@@ -2092,7 +2097,7 @@ func _consume(evs: Array) -> void:
 				if ptxt != "" and actor != null and views.has(str(actor)):
 					var lane: int = _popup_seq % 3
 					_popup_seq += 1
-					_float(ptxt, _tile_center(str(actor)) + Vector2(0, -102 - 22 * lane), Color("#ffe08a"), 21)
+					_float(ptxt, _tile_center(str(actor)) + Vector2(0, -96 - 28 * lane), Color("#ffe08a"), 20)
 					views[str(actor)].play_punch()
 					var ae: String = str(e["payload"].get("effect", ""))
 					if ae == "mark_bonus_damage" or ae == "break_bonus_damage" or ae == "taken_bonus_damage":
@@ -2301,7 +2306,7 @@ func _float(text: String, pos: Vector2, color: Color, size: int) -> void:
 	if _fx_layer == null:
 		return
 	_fx_trim()
-	var l := _label(_fx_layer, text, size, color, pos - Vector2(40, 0), 120)
+	var l := _label(_fx_layer, text, size, color, pos - Vector2(140, 0), FX_FLOAT_W)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.08, 0.95))
 	l.add_theme_constant_override("outline_size", 4)
