@@ -69,7 +69,11 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"pr8_acc_btn", "pr8_acc_pick", "pr8_acc_none_btn", "pr8_acc_done", "pr8_weapon_done", "pr8_verify_btn", "pr8_verify_banner",
 	"pr8_verify_retry", "pr8_verify_win", "pr8_verify_progress", "pr8_boss_choice_title", "pr8_boss_choice_hint",
 	"pr8_boss_confirm_btn", "pr8_boss_settle_btn", "pr8_boss_deeper_btn", "pr8_boss_floor_line", "pr8_boss_confirm_line", "pr8_boss_extra_line",
-	"pr8_boss_drop_line", "pr8_boss_lost_line", "pr8_gain_extra", "pr8_progress_extra", "pr8_run_battling"]
+	"pr8_boss_drop_line", "pr8_boss_lost_line", "pr8_gain_extra", "pr8_progress_extra", "pr8_run_battling",
+	## PR8-c: 단순 시작(3장 중 1명) · 랜덤 이름 · 안내 문구 3줄 · 소질/성향 툴팁
+	"pr8_draft_title", "pr8_guide_accessory", "pr8_guide_swap",
+	"pr8_pers_tip_sociopath", "pr8_pers_tip_empath", "pr8_pers_tip_coward", "pr8_pers_tip_greedy", "pr8_pers_tip_impulsive", "pr8_pers_tip_cautious",
+	"pr8_roster_chip_name", "pr8_card_title_name"]
 ## PR8-a: 공통 전투 이벤트 버스 훅 8종(순서 고정)
 const PR8_HOOKS: Array = ["on_attack_hit", "on_damage_taken", "on_heal", "on_shield_gained",
 	"on_shield_broken", "on_mark_applied", "on_kill", "on_bonus_damage"]
@@ -568,6 +572,19 @@ static func _validate_pr8(d: Dictionary, errs: Array) -> void:
 		_int(ef8, "atk_pct_add", "pr8.extra_floor", "", errs, 1, 200)
 		_int(ef8, "gold_per_floor", "pr8.extra_floor", "", errs, 0, BIG)
 		_int(ef8, "accessory_drop", "pr8.extra_floor", "", errs, 0, 6)
+	# PR8-c: 랜덤 이름 풀 — 짧은 이름 8개 이상, 중복 없음, 16자 이하
+	var np = p8.get("name_pool", null)
+	if typeof(np) != TYPE_ARRAY or (np as Array).size() < 8:
+		errs.append(_e("DATA_COUNT", "pr8.name_pool", "", "이름 풀은 8개 이상 배열"))
+	else:
+		var seen_nm: Dictionary = {}
+		for i in range((np as Array).size()):
+			var nm = np[i]
+			if typeof(nm) != TYPE_STRING or str(nm).strip_edges() == "" or str(nm).length() > 16:
+				errs.append(_e("DATA_RANGE", "pr8.name_pool[%d]" % i, "", "이름은 1~16자 문자열"))
+			elif seen_nm.has(str(nm)):
+				errs.append(_e("DATA_DUP_ID", "pr8.name_pool[%d]" % i, str(nm), "이름 풀 중복"))
+			seen_nm[str(nm)] = true
 	# PR8-b: 검증 모드 — 고정 전투·고정 시드·고정 파티(파티원은 후보 풀에 존재하는 조합)
 	var vf: Dictionary = _obj(p8, "verify", "pr8", "", errs)
 	if not vf.is_empty():
@@ -1301,6 +1318,8 @@ static func validate(d: Dictionary) -> Dictionary:
 	_enum(rng, "algorithm", ["xorshift32"], "rng", "", errs)
 	for k in ["start_salt", "recruit_salt", "loot_salt", "environment_salt"]:
 		_int(rng, k, "rng", "", errs, 0, BIG)
+	if rng.has("name_salt"):
+		_int(rng, "name_salt", "rng", "", errs, 0, BIG)
 
 	# qa_fixtures 스키마
 	for i in range(fx_a.size()):

@@ -1261,7 +1261,7 @@ func _t_ui_verify_mode() -> void:
 	await process_frame
 	b.verify_exit_button.pressed.emit()
 	await process_frame
-	check(b.screen == "LOBBY" and not bool(b.run.get("verify", false)) and str(b.run["phase"]) == "PREPARE", "검증 모드 `타이틀로` → 아까 그 일반 런 그대로 로비 복귀")
+	check(b.screen == "TITLE" and not bool(b.run.get("verify", false)) and str(b.run["phase"]) == "PREPARE" and b.find_button("게임 시작") != null, "검증 모드(PR8-c) `타이틀로` → 아까 그 일반 런 그대로 타이틀 복귀(로비 건너뜀)")
 	check(FileAccess.get_file_as_string(R_PATH) == saved_before, "나가기 뒤에도 일반 런 저장본 그대로")
 	b.queue_free()
 	await process_frame

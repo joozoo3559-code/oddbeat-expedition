@@ -756,6 +756,17 @@
     "pr8_gain_extra": " + 한 층 더 보상 {x}",
     "pr8_progress_extra": "{region} · 보스 +{n}층",
     "pr8_run_battling": "전투 중",
+    "pr8_draft_title": "함께 떠날 동료를 골라요",
+    "pr8_guide_accessory": "장신구 1개 획득! 원하는 동료에게 장착하세요.",
+    "pr8_guide_swap": "무기를 맞바꾸면 다른 전직을 발견할 수 있습니다.",
+    "pr8_pers_tip_sociopath": "혼자면 강해지고, 옆에 동료가 있으면 약해져요.",
+    "pr8_pers_tip_empath": "보호 사건에 반응해 발동 아군에게 보호막 12를 줘요.",
+    "pr8_pers_tip_coward": "경고 사건에 반응해 자신에게 보호막 16을 둘러요.",
+    "pr8_pers_tip_greedy": "공명 사건에 반응해 적에게 피해 12를 주고, 장비 등급만큼 공격이 올라요.",
+    "pr8_pers_tip_impulsive": "노출 사건에 반응해 적에게 피해 13을 줘요.",
+    "pr8_pers_tip_cautious": "경고 사건에 반응해 자신에게 보호막 10을 둘러요.",
+    "pr8_roster_chip_name": "{s} · {n}",
+    "pr8_card_title_name": "{s} · {n} · {r} · {t}",
     "pr8_boss_confirm_btn": "보상 확정"
   },
   "tags": [
@@ -1884,7 +1895,8 @@
     "recruit_salt": 610839777,
     "loot_salt": 2779096485,
     "environment_salt": 1515870810,
-    "accessory_salt": 1432778632
+    "accessory_salt": 1432778632,
+    "name_salt": 1380005729
   },
   "qa_fixtures": [
     {
@@ -2765,6 +2777,40 @@
           "weapon_id": "staff"
         }
       ]
-    }
+    },
+    "name_pool": [
+      "레온",
+      "루카",
+      "엘리",
+      "아린",
+      "카이",
+      "세라",
+      "미르",
+      "로안",
+      "하린",
+      "시온",
+      "도윤",
+      "유리",
+      "테오",
+      "노아",
+      "라온",
+      "가온",
+      "이든",
+      "아엘",
+      "베르",
+      "카린",
+      "엘린",
+      "소라",
+      "나린",
+      "레아",
+      "루안",
+      "토리",
+      "모아",
+      "세인",
+      "하루",
+      "아스",
+      "빈",
+      "린"
+    ]
   }
 }

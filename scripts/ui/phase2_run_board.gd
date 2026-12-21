@@ -147,6 +147,11 @@ var starter_weapon: String = ""
 var cand_buttons: Dictionary = {}
 var starter_buttons: Dictionary = {}
 var confirm_button: Button
+var cand_tips: Dictionary = {}           # PR8-c: cid -> {talent: Control, personality: Control} 호버 툴팁 영역
+var draft_tip_panel: Panel = null        # PR8-c: 후보 카드 소질·성향 1줄 설명 툴팁
+var draft_tip_label: Label = null
+var guide_label: Label = null            # PR8-c: 준비 화면 안내 문구(초기 장신구 등)
+var guide_text: String = ""
 # 로비
 var upgrade_cards: Dictionary = {}       # node id -> {panel, buy:Button, reason:Label, state:String}
 var buy_buttons: Dictionary = {}         # 기존 6종 노드 id -> 구매 버튼
@@ -604,6 +609,11 @@ func _clear_content() -> void:
 	class_popup_labels.clear()
 	class_popup_panel = null
 	confirm_button = null
+	cand_tips.clear()
+	draft_tip_panel = null
+	draft_tip_label = null
+	guide_label = null
+	guide_text = ""
 	swap_button = null
 	swap_source_id = ""
 	start_game_button = null
@@ -794,14 +804,20 @@ func exit_verify() -> void:
 	_verify_backup_run = null
 	message = ""
 	_sfx("click")
-	show_lobby()
+	show_title()   # PR8-c: 로비 숨김 — 검증 모드 종료 후 타이틀로
 
 
+## PR8-c: 타이틀 `게임 시작` → 노드 로비를 건너뛰고 바로 시작 후보 3장(진행 중 원정이 있으면 이어서).
+## 로비/노드 화면 함수(show_lobby 등)는 나중을 위해 그대로 두고 진입만 우회한다.
 func start_game() -> void:
 	if screen != "TITLE":
 		return
 	_sfx("click")
-	show_lobby()
+	message = ""
+	if rr.has_active_run(run):
+		continue_run()
+		return
+	start_new_run()
 
 
 func show_title_pressed() -> void:
@@ -947,7 +963,7 @@ func start_new_run(seed_in: int = 0) -> bool:
 		_set_message(T("run_active_run"))
 		return false
 	var s: int = seed_in if seed_in != 0 else _fresh_seed()
-	var r: Dictionary = rr.start_run(profile, s)
+	var r: Dictionary = rr.start_run(profile, s, "demo", true)   # PR8-c: 단순 시작 — 후보 3장 · 1명 선택 · 랜덤 이름
 	if not r["ok"]:
 		_set_message(str(r["errors"][0]["message"]))
 		return false
@@ -1017,11 +1033,17 @@ func confirm_abandon() -> void:
 
 func show_draft() -> void:
 	screen = "DRAFT"
+	cand_tips.clear()
 	_clear_content()
 	_topbar("DRAFT")
+	var simple: bool = bool(run.get("simple_start", false))
 	var cands: Array = run["pending_candidates"]
 	var picks: int = rr.start_pick_count(run)
-	var title: String = T("run_draft_title") if picks <= 1 else T("run_draft_title_multi", {"n": picks, "a": run["roster"].size() + 1})
+	var title: String
+	if simple:
+		title = T("pr8_draft_title")
+	else:
+		title = T("run_draft_title") if picks <= 1 else T("run_draft_title_multi", {"n": picks, "a": run["roster"].size() + 1})
 	_label(_content, title, 28, TH_GOLD_BRIGHT, Vector2(40, 70), 1200)
 	var n: int = cands.size()
 	var cw: float = 300.0 if n <= 3 else 262.0
@@ -1029,7 +1051,7 @@ func show_draft() -> void:
 	var x0: float = (1280.0 - (cw * n + gap * (n - 1))) * 0.5
 	for i in range(n):
 		_build_cand_card(cands[i], Vector2(x0 + float(i) * (cw + gap), 126), cw, true)
-	if rr.starter_choice_unlocked(run["meta_snapshot"]):
+	if rr.starter_choice_unlocked(run["meta_snapshot"]) and not simple:
 		_label(_content, T("run_starter_title"), 17, Color("#dfe8ff"), Vector2(40, 480), 700)
 	confirm_button = _button(_content, T("run_draft_confirm"), Vector2(490, 600), Vector2(300, 64), 24, confirm_start)
 	confirm_button.disabled = cand_selected == ""
@@ -1090,6 +1112,67 @@ func _gear_name_line(u: Dictionary) -> String:
 	return "%s · %s" % [_label_of("weapons", str(g["weapon_id"])), str(sk.get("label", ""))]
 
 
+func _unit_name(u: Dictionary) -> String:
+	return str(u.get("name", ""))
+
+
+## PR8-c: 성향 1줄 설명(툴팁) — 데이터 ui_text, 없으면 성향 short_desc.
+func _pers_tip(u: Dictionary) -> String:
+	var pid: String = str(u.get("personality_id", ""))
+	var k: String = "pr8_pers_tip_" + pid
+	if ui.has(k):
+		return str(ui[k])
+	for p in d.get("personalities", []):
+		if str(p["id"]) == pid:
+			return str(p.get("short_desc", pid))
+	return pid
+
+
+## PR8-c: 후보 카드의 소질·성향 호버 영역(1줄 설명 툴팁). 영역을 눌러도 후보가 선택된다.
+func _hover_tip_zone(parent: Control, cid: String, pos: Vector2, sz: Vector2, tip: String, node_name: String) -> Control:
+	var z := Control.new()
+	z.name = node_name
+	z.position = pos
+	z.size = sz
+	z.mouse_filter = Control.MOUSE_FILTER_STOP
+	z.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	z.set_meta("tip_text", tip)
+	z.mouse_entered.connect(_show_draft_tip.bind(tip))
+	z.mouse_exited.connect(_hide_draft_tip)
+	z.gui_input.connect(_on_tip_input.bind(cid))
+	parent.add_child(z)
+	return z
+
+
+func _on_tip_input(event: InputEvent, cid: String) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_hide_draft_tip()
+		select_candidate(cid)
+	elif event is InputEventScreenTouch and event.pressed:
+		_hide_draft_tip()
+		select_candidate(cid)
+
+
+func _show_draft_tip(tip: String) -> void:
+	if screen != "DRAFT":
+		return
+	if draft_tip_panel == null or not is_instance_valid(draft_tip_panel):
+		draft_tip_panel = _panel(_content, Vector2(270, 466), Vector2(740, 38), Color(0.07, 0.09, 0.16, 0.98), TH_GOLD_EDGE, 2)
+		draft_tip_panel.z_index = 30
+		draft_tip_panel.name = "DraftTipPanel"
+		draft_tip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		draft_tip_label = _label(draft_tip_panel, "", 14, TH_TEXT, Vector2(12, 6), 716, 26)
+		draft_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		draft_tip_label.name = "DraftTipLabel"
+	draft_tip_label.text = tip
+	draft_tip_panel.visible = true
+
+
+func _hide_draft_tip() -> void:
+	if draft_tip_panel != null and is_instance_valid(draft_tip_panel):
+		draft_tip_panel.visible = false
+
+
 func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) -> Panel:
 	var cid: String = str(u["entity_id"])
 	var p := _panel(_content, pos, Vector2(w, 330), PANEL_FILL, PANEL_BORDER)
@@ -1098,20 +1181,25 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 	tr.texture = UnitView.load_sprite(_ally_sprite_path(u))
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	tr.position = Vector2(w * 0.5 - 70, 10)
-	tr.size = Vector2(140, 140)
+	tr.position = Vector2(w * 0.5 - 76, 14) if _is_pr8_unit(u) else Vector2(w * 0.5 - 70, 10)
+	tr.size = Vector2(152, 152) if _is_pr8_unit(u) else Vector2(140, 140)
 	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(tr)
-	_card_badges(p, u, Vector2(12, 14), Vector2(w - 12.0 - 38.0, 14), Vector2(38, 32), 18)
 	if _is_pr8_unit(u):
-		# PR8: 소질 · 무기 기본 역할 · 성향 · [무기][장신구] 2슬롯
-		_label(p, "%s · %s" % [_talent_label(u), _class_label(cls)], 21, UnitView.class_badge_color_for(cls), Vector2(14, 158), w - 28)
-		_label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 17, INK, Vector2(14, 194), w - 28)
-		_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 15, INK, Vector2(14, 226), w - 28)
-		_label(p, T("pr8_slots_line", {"w": _label_of("weapons", str(u["gear"]["weapon_id"])), "a": T("pr8_slot_empty")}), 14, GOLD, Vector2(14, 256), w - 28)
-		_label(p, T("run_unit_grade", {"k": int(u["k"]), "g": int(rr.gear_summary(cls, u["gear"])["g"])}), 14, DIM_INK, Vector2(14, 286), w - 28)
+		# PR8-c: 후보 카드는 랜덤 이름 · 외형(임시 도트) · 소질 · 성향만 표시 (직업·무기·기량·등급·수치 숨김)
+		var nm: String = _unit_name(u)
+		var name_l := _label(p, nm, 28, TH_GOLD_BRIGHT, Vector2(14, 170), w - 28.0, 38)
+		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_l.name = "CandName"
+		var tal_l := _label(p, T("pr8_talent_line", {"t": _talent_label(u)}), 20, Color("#eaf2ff"), Vector2(14, 214), w - 28.0, 30)
+		tal_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tal_l.name = "TalentLabel"
+		var per_l := _label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 18, Color("#cfe0ff"), Vector2(14, 250), w - 28.0, 28)
+		per_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		per_l.name = "PersLabel"
 	else:
+		_card_badges(p, u, Vector2(12, 14), Vector2(w - 12.0 - 38.0, 14), Vector2(38, 32), 18)
 		_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}), 21, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(14, 158), w - 28)
 		_label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 17, INK, Vector2(14, 194), w - 28)
 		_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 15, INK, Vector2(14, 226), w - 28)
@@ -1128,12 +1216,17 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 		b.pressed.connect(select_candidate.bind(cid))
 		p.add_child(b)
 		cand_buttons[cid] = {"panel": p, "button": b}
+	if clickable and _is_pr8_unit(u):
+		var t_tip: Control = _hover_tip_zone(p, cid, Vector2(10, 214), Vector2(w - 20.0, 30), _talent_desc(u), "TalentTip")
+		var p_tip: Control = _hover_tip_zone(p, cid, Vector2(10, 250), Vector2(w - 20.0, 28), _pers_tip(u), "PersTip")
+		cand_tips[cid] = {"talent": t_tip, "personality": p_tip}
 	return p
 
 
 func select_candidate(cid: String) -> void:
 	if screen != "DRAFT":
 		return
+	_hide_draft_tip()
 	cand_selected = cid
 	starter_weapon = ""
 	for c in run["pending_candidates"]:
@@ -1144,7 +1237,7 @@ func select_candidate(cid: String) -> void:
 
 
 func select_starter_weapon(w: String) -> void:
-	if screen != "DRAFT" or cand_selected == "" or not rr.starter_choice_unlocked(run["meta_snapshot"]):
+	if screen != "DRAFT" or cand_selected == "" or bool(run.get("simple_start", false)) or not rr.starter_choice_unlocked(run["meta_snapshot"]):
 		return
 	starter_weapon = w
 	_sfx("click")
@@ -1157,7 +1250,8 @@ func _refresh_draft() -> void:
 	for c in starter_buttons.values():
 		_free_node(c)
 	starter_buttons.clear()
-	if rr.starter_choice_unlocked(run["meta_snapshot"]) and cand_selected != "":
+	var starter_ok: bool = rr.starter_choice_unlocked(run["meta_snapshot"]) and not bool(run.get("simple_start", false))
+	if starter_ok and cand_selected != "":
 		var x: float = 40.0
 		for w in rr.weapon_ids:
 			var b := _button(_content, _label_of("weapons", w), Vector2(x, 512), Vector2(120, 48), 18, select_starter_weapon.bind(w))
@@ -1172,7 +1266,7 @@ func _refresh_draft() -> void:
 func confirm_start() -> bool:
 	if screen != "DRAFT" or cand_selected == "":
 		return false
-	var weapon: String = starter_weapon if rr.starter_choice_unlocked(run["meta_snapshot"]) else ""
+	var weapon: String = starter_weapon if (rr.starter_choice_unlocked(run["meta_snapshot"]) and not bool(run.get("simple_start", false))) else ""
 	var r: Dictionary = rr.choose_start(run, cand_selected, weapon)
 	if not r["ok"]:
 		_set_message(str(r["errors"][0]["message"]))
@@ -1459,6 +1553,7 @@ func _refresh_prep() -> void:
 	_draw_warnings()
 	_draw_badges()
 	_update_roster_panel()
+	_update_guide()
 	_update_threat()
 	_update_party_cap()
 	_update_prep_buttons()
@@ -1587,7 +1682,11 @@ func _update_roster_panel() -> void:
 		var sid: String = str(_slot_of_entity.get(eid, ""))
 		var txt: String
 		if _is_pr8_unit(u0):
-			txt = T("pr8_roster_chip", {"s": _slot_display(sid), "t": _talent_label(u0)})
+			var nm0: String = _unit_name(u0)
+			if nm0 != "":
+				txt = T("pr8_roster_chip_name", {"s": _slot_display(sid), "n": nm0})
+			else:
+				txt = T("pr8_roster_chip", {"s": _slot_display(sid), "t": _talent_label(u0)})
 		else:
 			txt = "%s · %s" % [_slot_display(sid), _label_of("classes", str(u0["class_id"]))]
 		var col: int = i % ROSTER_CHIP_COLS
@@ -1612,8 +1711,12 @@ func _update_roster_panel() -> void:
 		_info.text = _detail_text()
 		return
 	var sid2: String = str(_slot_of_entity.get(selected_id, ""))
-	card_title.text = T("pr8_card_title", {"s": _slot_display(sid2), "r": _class_display(sel_u),
-		"t": _talent_label(sel_u) if _is_pr8_unit(sel_u) else _label_of("races", str(sel_u.get("race_id", "")))})
+	var nm_sel: String = _unit_name(sel_u)
+	if nm_sel != "" and _is_pr8_unit(sel_u):
+		card_title.text = T("pr8_card_title_name", {"s": _slot_display(sid2), "n": nm_sel, "r": _class_display(sel_u), "t": _talent_label(sel_u)})
+	else:
+		card_title.text = T("pr8_card_title", {"s": _slot_display(sid2), "r": _class_display(sel_u),
+			"t": _talent_label(sel_u) if _is_pr8_unit(sel_u) else _label_of("races", str(sel_u.get("race_id", "")))})
 	_info.position = CARD_POS + Vector2(14, 30)
 	_info.size = Vector2(CARD_SIZE.x - 28, 124)
 	_info.text = _detail_text()
@@ -1672,6 +1775,39 @@ func _update_roster_panel() -> void:
 	acc_button.z_index = 22
 	if not phase_ok:
 		acc_button.disabled = true
+
+
+## PR8-c: 준비 화면 안내 문구 — 초기 장신구가 아직 가방에 있을 때 1줄.
+func _guide_text() -> String:
+	if run == null or bool(run.get("verify", false)):
+		return ""
+	if int(run.get("cleared_count", 0)) != 0:
+		return ""
+	var bag: Array = run.get("accessories", [])
+	if bag.is_empty():
+		return ""
+	var start_acc: String = str(run.get("starter_accessory", ""))
+	if start_acc != "" and not bag.has(start_acc):
+		return ""
+	return T("pr8_guide_accessory")
+
+
+func _update_guide() -> void:
+	guide_text = _guide_text()
+	if guide_text == "":
+		if guide_label != null and is_instance_valid(guide_label):
+			guide_label.visible = false
+		return
+	if guide_label == null or not is_instance_valid(guide_label):
+		guide_label = _label(_content, guide_text, 15, GOLD, Vector2(ROSTER_CHIP_X0, 0), 610, 24)
+		guide_label.name = "GuideLabel"
+		guide_label.z_index = 22
+		guide_label.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.08, 0.95))
+		guide_label.add_theme_constant_override("outline_size", 3)
+	var rows: int = int(ceil(float(run["roster"].size()) / float(ROSTER_CHIP_COLS)))
+	guide_label.position = Vector2(ROSTER_CHIP_X0, ROSTER_CHIP_Y0 + float(maxi(rows, 1)) * ROSTER_CHIP_DY + 2.0)
+	guide_label.text = guide_text
+	guide_label.visible = true
 
 
 ## PR8-b 정보 카드 본문: 소질·성향·직업·[무기][장신구]·숙련·전직 조건 힌트(이름 숨김).
@@ -1971,6 +2107,8 @@ func start_battle() -> void:
 		card_panel.visible = false
 	if card_title != null:
 		card_title.visible = false
+	if guide_label != null and is_instance_valid(guide_label):
+		guide_label.visible = false
 	if _info != null:
 		_info.text = ""
 		_info.visible = false
@@ -2231,7 +2369,11 @@ func _finish_battle(res: String) -> void:
 			result_button.text = T("pr8_boss_confirm_btn")
 		else:
 			result_button.text = T("run_btn_settle")
-		_banner.text = T("run_result_hint")
+		# PR8-c: 첫 전투(승리) 종료 안내 — 무기 맞바꾸기 → 다른 전직 발견
+		if res == "WIN" and int(run["e"]) == 1:
+			_banner.text = T("pr8_guide_swap")
+		else:
+			_banner.text = T("run_result_hint")
 	result_button.visible = true
 
 
@@ -3168,7 +3310,8 @@ func show_settle(_f: Dictionary = {}) -> void:
 		settle_lines.append(_label(panel, str(ui["result_ESCAPE"]), 18, DIM_INK, Vector2(30, 340), 620))
 	elif boss and bool(run.get("extra_failed", false)):
 		settle_lines.append(_label(panel, T("pr8_boss_lost_line"), 17, DIM_INK, Vector2(30, 340), 620, 44))
-	lobby_button = _button(panel, T("run_btn_lobby"), Vector2(190, 400), Vector2(300, 64), 24, back_to_lobby)
+	# PR8-c: 로비(노드) 숨김 — 정산 뒤에는 타이틀로 (버튼 변수명은 테스트 호환을 위해 lobby_button 유지)
+	lobby_button = _button(panel, T("run_btn_to_title"), Vector2(190, 400), Vector2(300, 64), 24, back_to_lobby)
 	message = ""
 	_banner.text = ""
 
@@ -3176,4 +3319,4 @@ func show_settle(_f: Dictionary = {}) -> void:
 func back_to_lobby() -> void:
 	_sfx("click")
 	message = ""
-	show_lobby()
+	show_title()

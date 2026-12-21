@@ -829,7 +829,8 @@ func _t_flow() -> void:
 	b.show_title()
 	check(b.screen == "TITLE", "흐름: 타이틀")
 	b.find_button("게임 시작").pressed.emit()
-	check(b.screen == "LOBBY", "흐름: 로비")
+	check(b.screen == "DRAFT" and b.cand_buttons.size() == 3, "흐름(PR8-c): 타이틀 → 로비 건너뛰고 시작 후보 3장")
+	b.run = null
 	b.start_new_run(42)
 	while b.screen == "DRAFT":
 		b.cand_buttons[b.cand_buttons.keys()[0]]["button"].pressed.emit()
