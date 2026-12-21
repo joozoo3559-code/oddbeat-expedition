@@ -3807,6 +3807,10 @@ func _draw_inspect_arrow(info: Dictionary) -> void:
 func _show_swap_prompt() -> void:
 	if swap_prompt_open or runner == null or screen != "BATTLE":
 		return
+	# 선택 패널이 정보 카드·화살표와 겹치지 않도록 클릭 정보는 닫고 연다
+	if inspect_id != "":
+		inspect_id = ""
+		_clear_inspect_ui()
 	swap_prompt_open = true
 	swap_pick_first = ""
 	if swap_panel == null or not is_instance_valid(swap_panel):

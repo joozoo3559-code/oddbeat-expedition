@@ -784,12 +784,16 @@ func _t_ui_battle_pr9() -> void:
 	check(b.pvfx_played.has("magic-circle") and b.views["a_0004"].charged_mark_visible() and _texts(b._fx_layer).has(str(d["ui_text"]["pr9_charge_float"])),
 		"PR9 UI 연출: 1R 지팡이 충전(22틱) — magic-circle · 머리 위 충전 표시 · `마력 충전!`")
 	check(b.pvfx_played.has("aegis-ward"), "PR9 UI PVFX: 1R 방패 후열 보호(aegis-ward) 재생 %s" % str(b.pvfx_played))
-	# 29틱: 1R 종료 → 자리 교체 선택 패널(기본 강조 [그대로 진행])
+	# 29틱: 1R 종료 → 자리 교체 선택 패널(기본 강조 [그대로 진행]) — 열 때 클릭 정보 카드·화살표는 정리
+	b.inspect_unit("a_0001")
+	await process_frame
+	check(b.inspect_id == "a_0001" and b.inspect_arrow != null, "PR9 UI: 패널 전 클릭 정보 표시 중")
 	while b.runner.tick < 29 and not b.swap_prompt_open and guard < 80:
 		b.advance_ticks(1)
 		guard += 1
 	await process_frame
 	check(b.runner.tick == 29 and b.swap_prompt_open and b.swap_panel.visible, "PR9 UI 자리 교체: 28→29틱에서 선택 패널 열림 · 틱 정지")
+	check(b.inspect_id == "" and b.inspect_arrow == null and not b.card_panel.visible and not b._info.visible, "PR9 UI 자리 교체: 패널이 열릴 때 정보 카드·화살표를 닫아 겹치지 않음")
 	check(b.swap_keep_button != null and b.swap_keep_button.text == str(d["ui_text"]["pr9_swap_keep_btn"]) and b.swap_keep_button.name == "SwapKeepButton", "PR9 UI 자리 교체: 기본 버튼 `그대로 진행`")
 	check(b.swap_keep_button.has_focus() and b.swap_pick_buttons.size() == 4, "PR9 UI 자리 교체: [그대로 진행] 기본 포커스 · 생존 아군 4명 칩")
 	check(_texts(b.swap_panel).has(str(d["ui_text"]["pr9_swap_hint"])), "PR9 UI 자리 교체: 안내 문구 표시(전투당 1회)")
