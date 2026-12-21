@@ -912,11 +912,16 @@ func _t_ui_swap() -> void:
 	b.press_cell("B1")
 	await process_frame
 	check(str(rr.unit_of(b.run, "a_0001")["gear"]["weapon_id"]) == "sword" and str(rr.unit_of(b.run, "a_0002")["gear"]["weapon_id"]) == "bow", "칸 클릭으로 맞바꾸기: B1(a_0002)을 눌러 원래 무기로 복귀")
-	# 전투 시작 후 스왑 버튼 비활성
-	b.auto_place()
+	# 선택된 채로 바로 전투 시작해도 무기 맞바꾸기 버튼이 남지 않는다(준비 화면 전용)
+	if b.selected_id != "a_0001":
+		b.select_entity("a_0001")
+		await process_frame
+	check(b.selected_id == "a_0001" and b.swap_button != null, "전투 시작 전: 선택·맞바꾸기 버튼 있음")
 	b.start_battle()
 	await process_frame
-	check(b.screen == "BATTLE" and b.swap_button == null, "전투 중에는 무기 맞바꾸기 버튼 없음")
+	check(b.screen == "BATTLE" and b.swap_button == null and b.swap_source_id == "", "전투 중에는 무기 맞바꾸기 버튼 없음(전투 시작 시 정리)")
+	var swap_node = b._content.find_child("SwapButton", true, false)
+	check(swap_node == null or not is_instance_valid(swap_node) or not (swap_node as Control).is_visible_in_tree(), "전투 시작 후 내부 버튼도 안 보임")
 	b.queue_free()
 	await process_frame
 

@@ -18,7 +18,7 @@
 | `assets/`·`fonts/` | `sprites/`·`bg/`·`audio/`(CC0 `CREDITS.md`) · `GameFont.tres`(번들 글리프만) |
 | `tests/`·`docs/` | 회귀 9종(§3)+`balance_report_pr5.gd`(표만) · 상세 문서(§5) |
 
-## 3. 실행 · 테스트 (11종 모두 0 failed · 합계 4,467 checks)
+## 3. 실행 · 테스트 (11종 모두 0 failed · 합계 4,469 checks)
 
 새 클론이면 먼저 `godot --headless --path . --import`(에셋 캐시; 없으면 UI 계열이 폰트·텍스처 로드 실패).
 
@@ -34,7 +34,7 @@ phase2_pr4b_test.gd   # 502
 phase2_pr5_test.gd    # 310
 phase2_pr6_test.gd    # 224
 phase2_pr7_test.gd    # 90
-test_pr8a.gd          # 259  (PR8-a: 소질·역할·2슬롯·맞바꾸기·이벤트 버스·보호막 상한·숙련·겹침 완화)
+test_pr8a.gd          # 261  (PR8-a: 소질·역할·2슬롯·맞바꾸기·이벤트 버스·보호막 상한·숙련·겹침 완화)
 ```
 
 - 화면 확인 `xvfb-run -a godot --path . --rendering-driver opengl3 --script …` + `get_viewport().get_texture().get_image().save_png()`; 헤드리스 MSDF 줄 높이는 ×3 이라 레이아웃 검사는 `want_size`·선언 오프셋으로. 밸런스 표 `tests/balance_report_pr5.gd -- --sink=0|1`. Godot 없으면 4.3 stable Linux. 새 기대값은 손계산·독립 구현.

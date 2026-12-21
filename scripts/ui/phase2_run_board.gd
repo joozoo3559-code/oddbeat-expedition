@@ -1709,6 +1709,10 @@ func start_battle() -> void:
 	for c in roster_buttons.values():
 		_free_node(c)
 	roster_buttons.clear()
+	if swap_button != null:                     # PR8-a: 무기 맞바꾸기 버튼은 준비 화면 전용
+		_free_node(swap_button)
+		swap_button = null
+	swap_source_id = ""
 	for sid in cell_frames.keys():               # PR6: 전투 중에는 6칸 격자(표)를 숨긴다. cells(좌표·클릭 로직)는 유지.
 		cell_frames[sid].visible = false
 		if cells.has(sid):
