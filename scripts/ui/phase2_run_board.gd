@@ -2089,7 +2089,7 @@ func _consume(evs: Array) -> void:
 						_sfx("shield")
 			"talent_trigger":
 				if actor != null and views.has(str(actor)):
-					_float(str(ui["pr8_talent_trigger"]), _tile_center(str(actor)) + Vector2(0, -88), GOLD, 20)
+					_float(str(ui["pr8_talent_trigger"]), _tile_center(str(actor)) + Vector2(0, -84), GOLD, 20)
 			"accessory_trigger":
 				# PR8-b 연쇄 장신구 발동 — 짧은 한글 1줄 팝업만 잠깐 띄운다
 				var pk: String = str(e["payload"].get("popup_key", ""))
@@ -2097,7 +2097,7 @@ func _consume(evs: Array) -> void:
 				if ptxt != "" and actor != null and views.has(str(actor)):
 					var lane: int = _popup_seq % 3
 					_popup_seq += 1
-					_float(ptxt, _tile_center(str(actor)) + Vector2(0, -96 - 28 * lane), Color("#ffe08a"), 20)
+					_float(ptxt, _tile_center(str(actor)) + Vector2(0, -116 - 30 * lane), Color("#ffe08a"), 20)
 					views[str(actor)].play_punch()
 					var ae: String = str(e["payload"].get("effect", ""))
 					if ae == "mark_bonus_damage" or ae == "break_bonus_damage" or ae == "taken_bonus_damage":
@@ -2106,10 +2106,10 @@ func _consume(evs: Array) -> void:
 					_sfx("chain" if ae != "heal_shield" and ae != "shield_mark" and ae != "kill_heal" else "shield")
 			"mark_applied":
 				if target != null and views.has(str(target)):
-					_float(str(ui["pr8_mark_applied"]), _tile_center(str(target)) + Vector2(0, -66), Color("#c9a8ff"), 18)
+					_float(str(ui["pr8_mark_applied"]), _tile_center(str(target)) + Vector2(0, -50), Color("#c9a8ff"), 18)
 			"mark_consumed":
 				if target != null and views.has(str(target)):
-					_float(str(ui["pr8_mark_consumed"]), _tile_center(str(target)) + Vector2(0, -84), GOLD, 20)
+					_float(str(ui["pr8_mark_consumed"]), _tile_center(str(target)) + Vector2(0, -80), GOLD, 20)
 			"reaction":
 				if actor != null and target != null and views.has(actor) and views.has(target):
 					_chain_light(str(actor), str(target))
