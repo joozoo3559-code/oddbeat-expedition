@@ -30,7 +30,7 @@ const PROFILE_VERSION: int = 2   # 2 = node_ranks 추가(1 은 불러올 때 0 �
 const MASK32: int = 0xffffffff
 const COMBAT_SEED_MUL: int = 2654435761   # 전투 씨앗 파생용 곱(Knuth) — 파생식 자체는 코드 규약, 수치 규칙 아님
 
-const PHASES: Array = ["START_DRAFT", "PREPARE", "BATTLE", "REWARD", "END"]
+const PHASES: Array = ["START_DRAFT", "PREPARE", "BATTLE", "REWARD", "END", "BOSS_CHOICE"]
 const REWARD_STEPS: Array = ["NONE", "LOOT", "RECRUIT_OR_TRAIN", "DONE"]
 const STREAMS: Array = ["start", "recruit", "loot"]
 const OUTCOMES: Array = ["WIN", "LOSS", "TIMEOUT", "ESCAPE", "ABANDON"]
@@ -320,6 +320,220 @@ func pool_size() -> int:
 	return _pool.size()
 
 
+## PR8-b: 장신구 id 목록(데이터 순서).
+func accessory_ids() -> Array:
+	var out: Array = []
+	for a in rules.accessories:
+		out.append(str(a["id"]))
+	return out
+
+
+## 유닛의 현재 활성 1차 전직 id(장착 무기의 해금 전직) / 라벨.
+func active_class_of(u: Dictionary) -> String:
+	if not _is_pr8_unit(u):
+		return ""
+	return rules.active_first_class_id(u.get("unlocked_classes", []), str(u["gear"]["weapon_id"]))
+
+
+func _is_pr8_unit(u: Dictionary) -> bool:
+	return u.has("talent_id")
+
+
+## 표시용 직업명: 활성 1차 전직이 있으면 그 이름, 없으면 무기 기본 역할의 이름.
+func class_display_of(u: Dictionary) -> String:
+	var cid: String = active_class_of(u)
+	if cid != "":
+		return str(rules.first_class_of(cid).get("label", cid))
+	return str(rules.role_of_id(str(u["class_id"])).get("label", _class_label_fallback(str(u["class_id"]))))
+
+
+func _class_label_fallback(cls: String) -> String:
+	for c in data["classes"]:
+		if str(c["id"]) == cls:
+			return str(c["label"])
+	return cls
+
+
+## 유닛의 전직 조건 힌트 목록(이름 숨김): [{class_id, talent_id, weapon_id, mastery, req, unlocked, label, desc_key, popup_key}]
+## 그 소질로 도달할 수 있는 1차 전직의 조건·진행도. class_id/label 은 해금 전 UI 에서 노출하지 않는다.
+func class_hints_of(u: Dictionary) -> Array:
+	var out: Array = []
+	if not _is_pr8_unit(u):
+		return out
+	var unl: Array = u.get("unlocked_classes", [])
+	var mst = u.get("mastery", {})
+	for fc in rules.first_classes_for_talent(str(u["talent_id"])):
+		var wid: String = str(fc["weapon_id"])
+		out.append({"class_id": str(fc["id"]), "talent_id": str(fc["talent_id"]), "weapon_id": wid,
+			"mastery": int(mst.get(wid, 0)) if typeof(mst) == TYPE_DICTIONARY else 0, "req": int(fc["mastery_req"]),
+			"unlocked": unl.has(str(fc["id"])), "active": active_class_of(u) == str(fc["id"]),
+			"label": str(fc["label"]), "desc_key": str(fc["desc_key"]), "popup_key": str(fc["popup_key"])})
+	return out
+
+
+## 전직 조건 텍스트(이름 숨김): 예 `마력 감응 · 검 숙련 0/2`. 해금된 전직은 `✓ 마검사 전직 — ...` (호출자가 문구 조합).
+## 반환 [{unlocked, active, text, popup_key, class_id}] — text 는 data 의 pr8_class_hint 템플릿으로 만든다.
+func class_hint_lines(u: Dictionary) -> Array:
+	var out: Array = []
+	for h in class_hints_of(u):
+		var wlab: String = _label_of_list("weapons", str(h["weapon_id"]))
+		var tlab: String = str(rules.talent_of(str(h["talent_id"])).get("label", ""))
+		if bool(h["unlocked"]):
+			var dtxt: String = str(ui_text.get(str(h["desc_key"]), ""))
+			var l: String = str(ui_text.get("pr8_class_unlocked", "✓ {c} 전직 — {d}")).replace("{c}", str(h["label"])).replace("{d}", dtxt)
+			var wline: String = str(ui_text.get("pr8_class_hint", "{t} · {w} 숙련 {n}/{req}")).replace("{t}", tlab).replace("{w}", wlab).replace("{n}", str(h["mastery"])).replace("{req}", str(h["req"]))
+			out.append({"unlocked": true, "active": bool(h["active"]), "text": l, "condition": wline, "class_id": str(h["class_id"]), "popup_key": str(h["popup_key"])})
+		else:
+			var line: String = str(ui_text.get("pr8_class_hint", "{t} · {w} 숙련 {n}/{req}")).replace("{t}", tlab).replace("{w}", wlab).replace("{n}", str(h["mastery"])).replace("{req}", str(h["req"]))
+			out.append({"unlocked": false, "active": false, "text": line, "condition": line, "class_id": str(h["class_id"]), "popup_key": str(h["popup_key"])})
+	return out
+
+
+func _label_of_list(list_key: String, id: String) -> String:
+	for e in data.get(list_key, []):
+		if str(e["id"]) == id:
+			return str(e["label"])
+	return id
+
+
+## PR8-b: 승리 시 출전(배치된) 캐릭터의 1차 전직 해금 판정(마력 감응/생명 감응 + 무기 숙련 req승).
+## 최초 조건 충족과 동시에 해금 — 이미 해금된 전직은 다시 넣지 않는다. 반환 [{entity_id, class_id, label, popup_key, desc_key, weapon_id}].
+func check_class_unlocks(run: Dictionary) -> Array:
+	var out: Array = []
+	for sid in slot_ids:
+		var eid = run["slots"].get(sid, null)
+		if eid == null:
+			continue
+		var u: Dictionary = unit_of(run, str(eid))
+		if u.is_empty() or not _is_pr8_unit(u):
+			continue
+		if not u.has("unlocked_classes") or typeof(u["unlocked_classes"]) != TYPE_ARRAY:
+			u["unlocked_classes"] = []
+		var mst = u.get("mastery", {})
+		for fc in rules.first_classes_for_talent(str(u["talent_id"])):
+			var cid: String = str(fc["id"])
+			var wid: String = str(fc["weapon_id"])
+			var have: int = int(mst.get(wid, 0)) if typeof(mst) == TYPE_DICTIONARY else 0
+			if have >= int(fc["mastery_req"]) and not u["unlocked_classes"].has(cid):
+				u["unlocked_classes"].append(cid)
+				out.append({"entity_id": str(eid), "class_id": cid, "label": str(fc["label"]), "popup_key": str(fc["popup_key"]),
+					"desc_key": str(fc["desc_key"]), "weapon_id": wid})
+	return out
+
+
+# ───────────────────────── PR8-b: 장신구 장착 · 검증 모드 ─────────────────────────
+
+## 준비 중 장신구 장착/교체/해제. acc_id == "" 이면 해제. 가방(run.accessories)에 있는 장신구만 장착 가능(한 개는 한 명만).
+func equip_accessory(run: Dictionary, entity_id: String, acc_id: String) -> Dictionary:
+	if str(run["phase"]) != "PREPARE":
+		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), str(ui_text.get("pr8_swap_state", "준비 중에만 바꿀 수 있어요")))
+	var u: Dictionary = unit_of(run, entity_id)
+	if u.is_empty() or not _is_pr8_unit(u):
+		return _fail("DATA_MISSING_REF", "entity_id", entity_id, "그런 대원이 없음")
+	var bag: Array = _bag_of(run)
+	var old: String = str(u.get("accessory_id", ""))
+	if acc_id != "":
+		if rules.accessory_of(acc_id).is_empty():
+			return _fail("DATA_BAD_ENUM", "accessory_id", acc_id, "알 수 없는 장신구")
+		if old == acc_id:
+			return {"ok": true, "errors": [], "kind": "none", "accessory_id": acc_id}
+		var idx: int = bag.find(acc_id)
+		if idx < 0:
+			return _fail("DATA_MISSING_REF", "accessories", acc_id, "가방에 없는 장신구")
+		bag.remove_at(idx)
+	if old != "":
+		bag.append(old)
+	u["accessory_id"] = acc_id
+	return {"ok": true, "errors": [], "kind": "equip" if acc_id != "" else "unequip", "accessory_id": acc_id, "before": old}
+
+
+## 검증 모드 전용: 무기 직접 교체(기본 역할 동기화). 검증 모드가 아니면 PR8_DISABLED.
+func set_weapon_verify(run: Dictionary, entity_id: String, weapon_id: String) -> Dictionary:
+	if not bool(run.get("verify", false)):
+		return _fail("PR8_DISABLED", "weapon_id", entity_id, "직접 무기 변경은 검증 모드에서만")
+	if str(run["phase"]) != "PREPARE":
+		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), "준비 중에만 바꿀 수 있어요")
+	var u: Dictionary = unit_of(run, entity_id)
+	if u.is_empty() or not _is_pr8_unit(u):
+		return _fail("DATA_MISSING_REF", "entity_id", entity_id, "그런 대원이 없음")
+	if not rules.weapons.has(weapon_id):
+		return _fail("DATA_BAD_ENUM", "weapon_id", weapon_id, "알 수 없는 무기")
+	u["gear"]["weapon_id"] = weapon_id
+	_sync_role(u)
+	return {"ok": true, "errors": [], "weapon_id": weapon_id, "class_id": str(u["class_id"])}
+
+
+func _bag_of(run: Dictionary) -> Array:
+	if not run.has("accessories") or typeof(run["accessories"]) != TYPE_ARRAY:
+		run["accessories"] = []
+	return run["accessories"]
+
+
+## PR8-b: 외부 재미 검증 모드 런 — 고정 전투·고정 씨앗·고정 파티, 장신구 6종을 모두 가방에 지급. 프로필은 건드리지 않는다.
+func start_verify_run(_profile = null) -> Dictionary:
+	var vf: Dictionary = rules.pr8.get("verify", {})
+	if vf.is_empty():
+		return _fail("DATA_MISSING_REF", "pr8.verify", "", "검증 모드 설정 없음")
+	var seed_v: int = norm_seed(int(vf.get("seed", 1)))
+	var snap: Dictionary = {}
+	for u in upgrades:
+		snap[str(u["id"])] = 0
+	var nodes_snap: Dictionary = {}
+	for nid in new_node_ids:
+		nodes_snap[nid] = 0
+	snap["nodes"] = nodes_snap
+	var enc_ids: Array = mode_of({"mode_id": "demo"})["encounter_ids"]
+	var e_idx: int = enc_ids.find(str(vf.get("encounter_id", enc_ids[enc_ids.size() - 1])))
+	if e_idx < 0:
+		e_idx = enc_ids.size() - 1
+	var slots: Dictionary = {}
+	for sid in slot_ids:
+		slots[sid] = null
+	for k in vf.get("slots", {}).keys():
+		var v = vf["slots"][k]
+		if slots.has(str(k)):
+			slots[str(k)] = str(v) if v != null else null
+	var roster: Array = []
+	for p in vf.get("party", []):
+		var w: String = str(p["weapon_id"])
+		roster.append({"entity_id": str(p["entity_id"]), "talent_id": str(p["talent_id"]), "personality_id": str(p.get("personality_id", "")),
+			"class_id": rules.role_id_for_weapon(w), "k": 0, "gear": {"weapon_id": w, "xp": 0, "options": empty_options()},
+			"accessory_id": "", "mastery": _zero_mastery(), "unlocked_classes": []})
+	var run: Dictionary = {
+		"run_id": "verify_1", "seed": seed_v, "rules_revision": str(data["rules_revision"]), "mode_id": "demo",
+		"e": e_idx + 1, "phase": "PREPARE", "roster": roster, "slots": slots, "cleared_count": 0, "meta_snapshot": snap,
+		"rng_states": {}, "rng_counts": {}, "pending_loot": null, "pending_candidates": [], "reward_step": "NONE",
+		"loot_reroll_remaining": 0, "settled": false, "next_unit_serial": roster.size() + 1, "combat_seed": 0, "outcome": "", "shard_gained": 0,
+		"coins": 0, "rerolls_used": 0, "forge_used": 0,
+		"accessories": accessory_ids().duplicate(), "boss_cleared": false, "extra_floor": 0, "extra_failed": false, "verify": true,
+		"verify_floor": maxi(int(vf.get("floor_level", 0)), 0)}
+	var salts: Dictionary = {"start": int(data["rng"]["start_salt"]), "recruit": int(data["rng"]["recruit_salt"]), "loot": int(data["rng"]["loot_salt"])}
+	for name in STREAMS:
+		var r = Rng.new(seed_v, int(salts[name]))
+		run["rng_states"][name] = r.state
+		run["rng_counts"][name] = 0
+	return {"ok": true, "errors": [], "run": run}
+
+
+func _zero_mastery() -> Dictionary:
+	var m: Dictionary = {}
+	for w in weapon_ids:
+		m[w] = 0
+	return m
+
+
+## PR8-b: 보스 후 추가층 레벨. boss_cleared 가 아니면 0, 보스 격파 후에는 (지금까지 클리어한 추가층 + 1).
+## 이 레벨이 다음 전투 적 강화(HP +25%×n · 공격력 +10%×n 누적)에 쓰인다.
+func floor_level(run: Dictionary) -> int:
+	if run == null:
+		return 0
+	if bool(run.get("verify", false)):
+		return maxi(int(run.get("verify_floor", 0)), 0)
+	if not bool(run.get("boss_cleared", false)):
+		return 0
+	return int(run.get("extra_floor", 0)) + 1
+
+
 func empty_options() -> Dictionary:
 	var o: Dictionary = {}
 	for w in weapon_ids:
@@ -401,7 +615,13 @@ func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo") -> D
 		"rng_states": {}, "rng_counts": {}, "pending_loot": null, "pending_candidates": [], "reward_step": "NONE",
 		"loot_reroll_remaining": _sum_effect(snap, "loot_reroll_per_run"), "settled": false,
 		"next_unit_serial": 1, "combat_seed": 0, "outcome": "", "shard_gained": 0,
-		"coins": int(tavern["start_coins"]) + node_effect(snap, "start_coins_add"), "rerolls_used": 0, "forge_used": 0}
+		"coins": int(tavern["start_coins"]) + node_effect(snap, "start_coins_add"), "rerolls_used": 0, "forge_used": 0,
+		"accessories": [], "boss_cleared": false, "extra_floor": 0, "extra_failed": false}
+	# PR8-b: 시작 시 장신구 1개 지급(전용 솔트·스트림 미소비 — 같은 씨앗이면 같은 장신구).
+	var acc_ids: Array = accessory_ids()
+	if not acc_ids.is_empty():
+		var ar = Rng.new(seed_v, int(data["rng"].get("accessory_salt", 0)))
+		run["accessories"].append(str(acc_ids[ar.uniform(acc_ids.size())]))
 	var salts: Dictionary = {"start": int(data["rng"]["start_salt"]), "recruit": int(data["rng"]["recruit_salt"]), "loot": int(data["rng"]["loot_salt"])}
 	for name in STREAMS:
 		var r = Rng.new(seed_v, int(salts[name]))
@@ -579,6 +799,7 @@ func party_defs(run: Dictionary) -> Array:
 		if u.has("talent_id"):
 			d["talent_id"] = str(u["talent_id"])
 			d["accessory_id"] = str(u.get("accessory_id", ""))
+			d["unlocked_classes"] = u.get("unlocked_classes", [])
 		else:
 			d["race_id"] = str(u.get("race_id", ""))
 		out.append(d)
@@ -634,7 +855,9 @@ func begin_battle(run: Dictionary) -> Dictionary:
 		return _fail("PREPARE_BAD_SLOTS", "slots", str(run["run_id"]), "전원을 배치해야 전투를 시작할 수 있음")
 	var runner = Runner.new(data)
 	var cs: int = combat_seed_for(run)
-	var s: Dictionary = runner.setup(party_defs(run), encounter_id_for(run), run["roster"].size(), cs, meta_args(run))
+	var m: Dictionary = meta_args(run)
+	m["floor_level"] = floor_level(run)
+	var s: Dictionary = runner.setup(party_defs(run), encounter_id_for(run), run["roster"].size(), cs, m)
 	if not s["ok"]:
 		return {"ok": false, "errors": s["errors"]}
 	run["phase"] = "BATTLE"
@@ -665,8 +888,9 @@ func escape_bonus_from(events: Array) -> int:
 	return int(data["personality_balance"]["coward_escape_shard_bonus"])
 
 
-## 전투 결과 반영. WIN(마지막 전 제외)→REWARD/LOOT(전리품 추첨) · WIN(마지막)/LOSS/TIMEOUT/ESCAPE→정산.
-## 반환 {ok, errors, outcome, next:"REWARD"|"SETTLE", settlement?}
+## 전투 결과 반영. WIN(마지막 전 제외)→REWARD/LOOT(전리품 추첨) · WIN(최종 보스)→BOSS_CHOICE(확정 후 선택) ·
+## LOSS/TIMEOUT/ESCAPE→정산(보스 격파 후 추가층 패배는 확정 보상 그대로 정산).
+## 반환 {ok, errors, outcome, next:"REWARD"|"BOSS_CHOICE"|"SETTLE", mastery_gained?, class_unlocked?, …}
 func finish_battle(profile: Dictionary, run: Dictionary, outcome: String, events: Array = []) -> Dictionary:
 	if str(run["phase"]) != "BATTLE":
 		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), "전투 중이 아님")
@@ -674,9 +898,12 @@ func finish_battle(profile: Dictionary, run: Dictionary, outcome: String, events
 		return _fail("DATA_BAD_ENUM", "outcome", outcome, "알 수 없는 전투 결과")
 	run["outcome"] = outcome
 	var mastery_gained: Array = []
+	var class_unlocked: Array = []
 	if outcome == "WIN":
-		run["cleared_count"] = int(run["cleared_count"]) + 1
+		# PR8-b: 추가층 승리는 cleared_count 를 늘리지 않는다(최종 보스 첫 격파까지 8 유지 · 추가층은 extra_floor 로 기록)
+		run["cleared_count"] = mini(int(run["cleared_count"]) + 1, final_battle_no(run))
 		mastery_gained = grant_mastery(run)
+		class_unlocked = check_class_unlocks(run)
 		if int(run["e"]) < final_battle_no(run):
 			var r: Dictionary = roll_loot(run)
 			if not r["ok"]:
@@ -685,12 +912,90 @@ func finish_battle(profile: Dictionary, run: Dictionary, outcome: String, events
 			run["reward_step"] = "LOOT"
 			run["rerolls_used"] = 0
 			run["coins"] = coins_of(run) + int(tavern["win_coins"])   # E1~E3 승리 보상: 여관 동전 지급(이월 가능)
-			return {"ok": true, "errors": [], "outcome": outcome, "next": "REWARD", "coins_gained": int(tavern["win_coins"]), "mastery_gained": mastery_gained}
+			return {"ok": true, "errors": [], "outcome": outcome, "next": "REWARD", "coins_gained": int(tavern["win_coins"]), "mastery_gained": mastery_gained, "class_unlocked": class_unlocked}
+		return _finish_boss_win(run, mastery_gained, class_unlocked)
+	if bool(run.get("boss_cleared", false)):
+		# PR8-b: 추가층 패배 — 이전에 확정된 기본·추가층 보상 100% 보존(정산은 WIN 공식 + 추가층 보너스).
+		var st2: Dictionary = settle(profile, run, outcome, 0)
+		st2["outcome"] = outcome
+		st2["next"] = "SETTLE"
+		st2["mastery_gained"] = mastery_gained
+		st2["class_unlocked"] = class_unlocked
+		st2["extra_failed"] = true
+		return st2
 	var st: Dictionary = settle(profile, run, outcome, escape_bonus_from(events) if outcome == "ESCAPE" else 0)
 	st["outcome"] = outcome
 	st["next"] = "SETTLE"
 	st["mastery_gained"] = mastery_gained
+	st["class_unlocked"] = class_unlocked
 	return st
+
+
+## PR8-b: 최종 보스 격파 — 기본 보상 100% 확정 후 [정산하고 끝] vs [한 층 더] 선택 상태(BOSS_CHOICE).
+## 첫 보스 격파는 확정만(추가 보상 없음), 추가층 승리는 서리 조각 gold_per_floor + 랜덤 장신구 확정 드랍.
+func _finish_boss_win(run: Dictionary, mastery_gained: Array, class_unlocked: Array) -> Dictionary:
+	var first: bool = not bool(run.get("boss_cleared", false))
+	var drops: Array = []
+	if first:
+		run["boss_cleared"] = true
+		run["extra_floor"] = 0
+	else:
+		run["extra_floor"] = int(run.get("extra_floor", 0)) + 1
+		drops = _roll_extra_accessories(run)
+	run["phase"] = "BOSS_CHOICE"
+	run["reward_step"] = "NONE"
+	run["pending_loot"] = null
+	run["pending_candidates"] = []
+	run["outcome"] = "WIN"
+	var confirmed: Dictionary = boss_settlement_amount(run)
+	var ef: Dictionary = rules.pr8.get("extra_floor", {})
+	return {"ok": true, "errors": [], "outcome": "WIN", "next": "BOSS_CHOICE", "boss_first": first,
+		"mastery_gained": mastery_gained, "class_unlocked": class_unlocked, "extra_floor": int(run["extra_floor"]),
+		"accessory_drops": drops, "confirmed": confirmed,
+		"next_floor_line": {"hp_pct_add": int(ef.get("hp_pct_add", 0)) * (int(run["extra_floor"]) + 1), "atk_pct_add": int(ef.get("atk_pct_add", 0)) * (int(run["extra_floor"]) + 1), "gold": int(ef.get("gold_per_floor", 0))}}
+
+
+## PR8-b: 추가층 승리 보상 — 기본 골드 보상(gold_per_floor)은 정산에 누적, 랜덤 장신구 accessory_drop 개 확정 드랍(가방).
+func _roll_extra_accessories(run: Dictionary) -> Array:
+	var out: Array = []
+	var ids: Array = accessory_ids()
+	var cnt: int = int(rules.pr8.get("extra_floor", {}).get("accessory_drop", 1))
+	if ids.is_empty() or cnt <= 0:
+		return out
+	var rng = _rng(run, "loot")
+	var bag: Array = _bag_of(run)
+	for _i in range(cnt):
+		var aid: String = str(ids[rng.uniform(ids.size())])
+		bag.append(aid)
+		out.append(aid)
+	_store_rng(run, "loot", rng)
+	return out
+
+
+## PR8-b: [정산하고 끝] — 보스 격파 후 확정된 보상으로 원정 종료(멱등·중복 지급 없음).
+func choose_settle(profile: Dictionary, run: Dictionary) -> Dictionary:
+	if str(run["phase"]) != "BOSS_CHOICE":
+		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), "보스 격파 선택 단계가 아님")
+	var st: Dictionary = settle(profile, run, "WIN", 0)
+	st["outcome"] = "WIN"
+	st["next"] = "SETTLE"
+	st["mastery_gained"] = []
+	st["class_unlocked"] = []
+	return st
+
+
+## PR8-b: [한 층 더] — 파티·장비 유지, 강화된 보스에게 재도전(PREPARE). 층 레벨 = extra_floor + 1.
+func choose_deeper(run: Dictionary) -> Dictionary:
+	if str(run["phase"]) != "BOSS_CHOICE":
+		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), "보스 격파 선택 단계가 아님")
+	run["phase"] = "PREPARE"
+	run["reward_step"] = "NONE"
+	run["pending_loot"] = null
+	run["pending_candidates"] = []
+	var ef: Dictionary = rules.pr8.get("extra_floor", {})
+	var lv: int = int(run.get("extra_floor", 0)) + 1
+	return {"ok": true, "errors": [], "floor_level": lv, "hp_pct_add": int(ef.get("hp_pct_add", 0)) * lv,
+		"atk_pct_add": int(ef.get("atk_pct_add", 0)) * lv, "gold": int(ef.get("gold_per_floor", 0))}
 
 
 # ───────────────────────── 정산 §4.2 ─────────────────────────
@@ -714,16 +1019,30 @@ func settlement_amount(outcome: String, cleared: int, escape_bonus: int = 0) -> 
 	return {"base": base, "per_clear": int(m["per_clear"]), "cleared": cleared, "bonus": bonus, "total": total}
 
 
+## PR8-b: 보스 격파 런의 확정 보상 = 기본 보스 클리어 정산(WIN 공식) + 추가층마다 gold_per_floor.
+func boss_settlement_amount(run: Dictionary) -> Dictionary:
+	var base: Dictionary = settlement_amount("WIN", int(run["cleared_count"]))
+	var extra_n: int = int(run.get("extra_floor", 0))
+	var gold: int = int(rules.pr8.get("extra_floor", {}).get("gold_per_floor", 0)) * extra_n
+	var out: Dictionary = base.duplicate()
+	out["bonus"] = gold
+	out["total"] = int(base["total"]) + gold
+	out["extra_floor"] = extra_n
+	return out
+
+
 ## 런 종료 정산(멱등). run.settled·profile.last_settled_run_id·shard 증가를 한 번에 반영한다.
+## PR8-b: 보스 격파(boss_cleared) 런은 추가층 패배·정산 모두 확정 보상(boss_settlement_amount)을 그대로 지급하고 결과는 WIN 으로 남긴다.
 func settle(profile: Dictionary, run: Dictionary, outcome: String, escape_bonus: int = 0) -> Dictionary:
+	var boss: bool = bool(run.get("boss_cleared", false)) and outcome != "ABANDON"
 	if bool(run["settled"]) or profile.get("last_settled_run_id", null) == run["run_id"]:
 		run["settled"] = true
 		run["phase"] = "END"
-		return {"ok": true, "errors": [], "already": true, "gained": 0, "shard": int(profile["shard"]),
-			"amount": settlement_amount(str(run.get("outcome", outcome)), int(run["cleared_count"]), escape_bonus)}
+		var amt0: Dictionary = boss_settlement_amount(run) if boss else settlement_amount(str(run.get("outcome", outcome)), int(run["cleared_count"]), escape_bonus)
+		return {"ok": true, "errors": [], "already": true, "gained": 0, "shard": int(profile["shard"]), "amount": amt0}
 	if not OUTCOMES.has(outcome):
 		return _fail("DATA_BAD_ENUM", "outcome", outcome, "알 수 없는 정산 결과")
-	var amount: Dictionary = settlement_amount(outcome, int(run["cleared_count"]), escape_bonus)
+	var amount: Dictionary = boss_settlement_amount(run) if boss else settlement_amount(outcome, int(run["cleared_count"]), escape_bonus)
 	profile["shard"] = int(profile["shard"]) + int(amount["total"])
 	profile["last_settled_run_id"] = run["run_id"]
 	run["settled"] = true
@@ -731,13 +1050,20 @@ func settle(profile: Dictionary, run: Dictionary, outcome: String, escape_bonus:
 	run["reward_step"] = "NONE"
 	run["pending_loot"] = null
 	run["pending_candidates"] = []
-	run["outcome"] = outcome
+	if boss:
+		if outcome != "WIN":
+			run["extra_failed"] = true
+		run["outcome"] = "WIN"
+	else:
+		run["outcome"] = outcome
 	run["shard_gained"] = int(amount["total"])
 	return {"ok": true, "errors": [], "already": false, "gained": int(amount["total"]), "shard": int(profile["shard"]), "amount": amount}
 
 
-## 명시적 포기: 보상 0, 런 종료.
+## 명시적 포기: 보상 0, 런 종료. PR8-b: 보스를 이미 격파한 런은 확정 보상이 있으므로 포기해도 그대로 정산한다(몰수 없음).
 func abandon(profile: Dictionary, run: Dictionary) -> Dictionary:
+	if bool(run.get("boss_cleared", false)) and str(run["phase"]) != "END" and str(run["phase"]) != "SETTLE":
+		return settle(profile, run, "WIN")
 	return settle(profile, run, "ABANDON")
 
 
@@ -1218,8 +1544,21 @@ func _validate_unit(u, path: String, errs: Array) -> void:
 		var acc = u.get("accessory_id", "")
 		if typeof(acc) != TYPE_STRING:
 			errs.append(_err("DATA_RANGE", path + ".accessory_id", id, "accessory_id 는 문자열"))
-		elif acc != "":
-			errs.append(_err("DATA_BAD_ENUM", path + ".accessory_id", id, "PR8-a 에는 장신구 콘텐츠가 없음"))
+		elif acc != "" and not rules.has_accessory(acc):
+			errs.append(_err("DATA_BAD_ENUM", path + ".accessory_id", id, "알 수 없는 장신구 '%s'" % acc))
+		# PR8-b: 해금 전직 목록(선택 키). 소질이 맞는 1차 전직 id만, 중복 금지.
+		if u.has("unlocked_classes"):
+			if typeof(u["unlocked_classes"]) != TYPE_ARRAY:
+				errs.append(_err("DATA_RANGE", path + ".unlocked_classes", id, "해금 전직 목록은 배열"))
+			else:
+				var seen_cls: Dictionary = {}
+				for cid in u["unlocked_classes"]:
+					var fc: Dictionary = rules.first_class_of(str(cid))
+					if fc.is_empty() or (is_pr8 and str(fc["talent_id"]) != str(u.get("talent_id", ""))):
+						errs.append(_err("DATA_BAD_ENUM", path + ".unlocked_classes", id, "알 수 없거나 소질이 맞지 않는 전직 '%s'" % str(cid)))
+					elif seen_cls.has(str(cid)):
+						errs.append(_err("DATA_DUP_ID", path + ".unlocked_classes", id, "해금 전직 중복 '%s'" % str(cid)))
+					seen_cls[str(cid)] = true
 		var mst = u.get("mastery", null)
 		if typeof(mst) != TYPE_DICTIONARY:
 			errs.append(_err("DATA_RANGE", path + ".mastery", id, "무기별 숙련 객체 필요"))
@@ -1288,6 +1627,24 @@ func validate_run(r) -> Array:
 		errs.append(_err("DATA_RANGE", "run.rerolls_used", rid, "0 이상 정수"))
 	if r.has("forge_used") and (typeof(r["forge_used"]) != TYPE_INT or int(r["forge_used"]) < 0 or int(r["forge_used"]) > int(tavern["forge_limit"])):
 		errs.append(_err("DATA_RANGE", "run.forge_used", rid, "강화 횟수는 0..forge_limit 정수"))
+	# PR8-b: 장신구 가방 · 보스 후 추가층 상태(선택 키)
+	if r.has("accessories"):
+		if typeof(r["accessories"]) != TYPE_ARRAY:
+			errs.append(_err("DATA_RANGE", "run.accessories", rid, "장신구 가방은 배열"))
+		else:
+			for aid in r["accessories"]:
+				if typeof(aid) != TYPE_STRING or not rules.has_accessory(aid):
+					errs.append(_err("DATA_BAD_ENUM", "run.accessories", rid, "알 수 없는 장신구 '%s'" % str(aid)))
+	if r.has("boss_cleared") and typeof(r["boss_cleared"]) != TYPE_BOOL:
+		errs.append(_err("DATA_RANGE", "run.boss_cleared", rid, "bool 필요"))
+	if r.has("extra_floor") and (typeof(r["extra_floor"]) != TYPE_INT or int(r["extra_floor"]) < 0):
+		errs.append(_err("DATA_RANGE", "run.extra_floor", rid, "0 이상 정수"))
+	if r.has("extra_failed") and typeof(r["extra_failed"]) != TYPE_BOOL:
+		errs.append(_err("DATA_RANGE", "run.extra_failed", rid, "bool 필요"))
+	if r.has("verify") and typeof(r["verify"]) != TYPE_BOOL:
+		errs.append(_err("DATA_RANGE", "run.verify", rid, "bool 필요"))
+	if r.has("verify_floor") and (typeof(r["verify_floor"]) != TYPE_INT or int(r["verify_floor"]) < 0):
+		errs.append(_err("DATA_RANGE", "run.verify_floor", rid, "0 이상 정수"))
 	var snap = r.get("meta_snapshot", null)
 	if typeof(snap) != TYPE_DICTIONARY:
 		errs.append(_err("DATA_RANGE", "run.meta_snapshot", rid, "객체 필요"))

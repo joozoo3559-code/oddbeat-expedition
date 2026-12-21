@@ -184,7 +184,7 @@ func _t_data() -> void:
 		check(str(d["ui_text"].get(k, "")) != "", "표시 문구 ui_text.%s" % k)
 	check(d["ui_text"]["sociopath_crowded"].contains("아 비켜") and d["ui_text"]["impulsive_rage"].contains("폭주") and d["ui_text"]["cautious_guard"].contains("침착 반감")
 		and d["ui_text"]["tactical_escape"].contains("전술 탈출") and d["ui_text"]["empath_lonely"] == "시무룩" and d["ui_text"]["empath_party"].contains("반짝"), "표시 문구 원문")
-	check(d["rules_revision"] == "pr8a_proposal_01" and d["qa_fixtures"].size() == 19, "PR1 rules_revision / qa_fixtures 19개 불변")
+	check(d["rules_revision"] == "pr8b_chain_classes_01" and d["qa_fixtures"].size() == 19, "PR1 rules_revision / qa_fixtures 19개 불변")
 
 
 func _t_validator() -> void:

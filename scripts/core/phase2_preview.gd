@@ -101,25 +101,30 @@ func normalize(roster: Array, slots: Dictionary, errs: Array) -> Array:
 # ───────────────────────── 위협 배율 (표시용) ─────────────────────────
 
 ## 해당 전투의 명시적 위협 단계(§4.1). 숨은 보정 없음 — 표시 전용.
-func threat(encounter_id: String, n: int) -> Dictionary:
+func threat(encounter_id: String, n: int, floor_level: int = 0) -> Dictionary:
 	if not enc_by_id.has(encounter_id) or n < 1 or n > int(data["constants"]["max_party"]):
 		return {}
 	var enc: Dictionary = enc_by_id[encounter_id]
 	var reg: Dictionary = reg_by_id[enc["region_id"]]
 	var sc: Dictionary = rules.party_scale(n)
+	# PR8-b: 보스 후 한 층 더(floor_level > 0) — 기존 보스 기준 HP·공격력 누적 강화(엔진과 같은 수식).
+	var ef: Dictionary = data.get("pr8", {}).get("extra_floor", {}) if floor_level > 0 else {}
+	var hp_mult: int = 100 + int(ef.get("hp_pct_add", 0)) * floor_level
+	var dmg_mult: int = 100 + int(ef.get("atk_pct_add", 0)) * floor_level
 	var list: Array = []
 	var total: int = 0
 	for en in enc["enemies"]:
 		var proto: Dictionary = enemy_defs[en["enemy_id"]]
-		var hp: int = rules.enemy_hp(int(en["hp_override"]), n, int(reg["hp_pct"]))
+		var hp: int = CoreRules.fdiv(rules.enemy_hp(int(en["hp_override"]), n, int(reg["hp_pct"])) * hp_mult, 100)
 		total += hp
 		list.append({"enemy_id": en["enemy_id"], "label": proto["label"], "slot_id": en["slot_id"], "hp": hp,
 			"basic_raw": int(proto["basic_damage"]),
-			"basic_shown": CoreRules.fdiv(int(proto["basic_damage"]) * int(sc["enemy_damage_pct"]) * int(reg["damage_pct"]), 10000),
+			"basic_shown": CoreRules.fdiv(int(proto["basic_damage"]) * int(sc["enemy_damage_pct"]) * int(reg["damage_pct"]) * dmg_mult, 1000000),
 			"special_raw": int(proto["special"]["damage"]),
-			"special_shown": CoreRules.fdiv(int(proto["special"]["damage"]) * int(sc["enemy_damage_pct"]) * int(reg["damage_pct"]), 10000)})
+			"special_shown": CoreRules.fdiv(int(proto["special"]["damage"]) * int(sc["enemy_damage_pct"]) * int(reg["damage_pct"]) * dmg_mult, 1000000)})
 	return {"encounter_id": encounter_id, "n": n, "enemy_hp_pct": int(sc["enemy_hp_pct"]), "enemy_damage_pct": int(sc["enemy_damage_pct"]),
-		"region_hp_pct": int(reg["hp_pct"]), "region_damage_pct": int(reg["damage_pct"]), "enemies": list, "total_hp": total}
+		"region_hp_pct": int(reg["hp_pct"]), "region_damage_pct": int(reg["damage_pct"]), "enemies": list, "total_hp": total,
+		"floor_level": floor_level, "hp_mult_pct": hp_mult, "dmg_mult_pct": dmg_mult}
 
 
 # ───────────────────────── 미리보기 ─────────────────────────

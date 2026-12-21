@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "rules_revision": "pr8a_proposal_01",
+  "rules_revision": "pr8b_chain_classes_01",
   "constants": {
     "tick_ms": 50,
     "max_ticks": 1200,
@@ -593,7 +593,7 @@
     "run_unit_weapon": "장비 {w}",
     "run_unit_grade": "기량 {k} · 등급 {g}",
     "run_progress": "{region} · {e}전투 / {n}",
-    "run_prep_hint": "대원을 눌러 고른 뒤 칸을 누르면 옮기거나 맞바꿔요. 초록 화살표=연쇄 이어짐 · 빨간 X=서로 방해 · 노란 경고=줄 불리.",
+    "run_prep_hint": "대원을 클릭하면 정보 카드가 열려요. 빈 칸을 클릭해 옮기고, 카드에서 무기와 장신구를 바꿔요.",
     "run_place_hint": "새 동료를 골랐어요 — 빈 칸을 눌러 배치하거나 자동 추천 배치를 눌러요.",
     "run_need_place": "전원을 배치해야 전투를 시작할 수 있어요.",
     "run_auto": "자동 추천 배치",
@@ -706,7 +706,57 @@
     "pr8_mark_consumed": "마력 표식 폭발!",
     "pr8_talent_trigger": "소질 발동!",
     "pr8_absorb_off": "흡수는 이번 버전에서 쉬어요",
-    "pr8_forge_off": "장비 강화는 이번 버전에서 쉬어요"
+    "pr8_forge_off": "장비 강화는 이번 버전에서 쉬어요",
+    "pr8_acc_life_amulet_popup": "회복이 방벽으로!",
+    "pr8_acc_engrave_crystal_popup": "방벽의 마력 각인!",
+    "pr8_acc_resonance_ring_popup": "마력 공명!",
+    "pr8_acc_rupture_stone_popup": "방벽 파열!",
+    "pr8_acc_revenge_emblem_popup": "복수의 반격!",
+    "pr8_acc_vampire_ring_popup": "생명 흡수!",
+    "pr8_acc_life_amulet_desc": "아군 HP 회복 → 그 아군에게 최대 HP 15% 보호막 (전투당 1회)",
+    "pr8_acc_engrave_crystal_desc": "아군 보호막 획득 → 전열 우선 적에게 마력 표식 (전투당 1회)",
+    "pr8_acc_resonance_ring_desc": "아군의 마력 표식 신규 부여 → 그 적에게 추가 피해 (전투당 1회)",
+    "pr8_acc_rupture_stone_desc": "아군 보호막 파괴 → 파괴한 적에게 추가 피해 (전투당 1회)",
+    "pr8_acc_revenge_emblem_desc": "자신이 HP 피해를 받음 → 공격자에게 추가 피해 (전투당 1회)",
+    "pr8_acc_vampire_ring_desc": "자신이 적을 처치 → 자신의 최대 HP 15% 회복 (전투당 1회)",
+    "pr8_class_spellblade_popup": "마검사 전직!",
+    "pr8_class_guardian_mage_popup": "수호술사 전직!",
+    "pr8_class_paladin_popup": "성기사 전직!",
+    "pr8_class_spellblade_desc": "검 기본 공격마다 마력 표식 부여",
+    "pr8_class_guardian_mage_desc": "자신의 보호막이 파괴되면 공격자에게 마력 표식",
+    "pr8_class_paladin_desc": "생명 감응의 회복이 체력 비율이 가장 낮은 아군에게로",
+    "pr8_class_hint": "{t} · {w} 숙련 {n}/{req}",
+    "pr8_class_hint_title": "전직 조건",
+    "pr8_class_none": "전직 조건 없음",
+    "pr8_class_unlocked": "✓ {c} 전직 — {d}",
+    "pr8_acc_slot_none": "[장신구 없음]",
+    "pr8_card_title": "{s} · {r} · {t}",
+    "pr8_card_hint": "대원을 클릭하면 여기에 정보 카드가 열려요.",
+    "pr8_roster_chip": "{s} · {t}",
+    "pr8_weapon_pick": "무기 바꾸기",
+    "pr8_acc_btn": "장신구 바꾸기",
+    "pr8_acc_pick": "장신구 고르기",
+    "pr8_acc_none_btn": "없음",
+    "pr8_acc_done": "{who}: 장신구 {a}",
+    "pr8_weapon_done": "{who}: {w}",
+    "pr8_verify_btn": "검증 모드",
+    "pr8_verify_banner": "검증 모드 — 같은 전투·같은 운으로 무기와 장신구만 바꿔 다시 도전해요.",
+    "pr8_verify_retry": "다시 도전",
+    "pr8_verify_win": "승리! 이 조합이 왜 이겼는지 한 줄로 설명해 보세요.",
+    "pr8_verify_progress": "검증 모드 · 같은 전투 다시 도전",
+    "pr8_boss_choice_title": "보스를 물리쳤어요!",
+    "pr8_boss_choice_hint": "보상은 확정됐어요. 여기서 정산하거나, 더 강해진 보스에게 한 층 더 도전해요.",
+    "pr8_boss_settle_btn": "정산하고 끝",
+    "pr8_boss_deeper_btn": "한 층 더",
+    "pr8_boss_floor_line": "한 층 더: 보스 HP +{h}% · 공격력 +{a}% · 보상 서리 조각 +{g} · 장신구 1개",
+    "pr8_boss_confirm_line": "확정 보상: 서리 조각 {n}",
+    "pr8_boss_extra_line": "한 층 더 보상 누적: 서리 조각 +{n} · 장신구 {d}개",
+    "pr8_boss_drop_line": "장신구 획득: {a}",
+    "pr8_boss_lost_line": "한 층 더 도전은 여기까지 — 확정된 보상은 그대로 받아요.",
+    "pr8_gain_extra": " + 한 층 더 보상 {x}",
+    "pr8_progress_extra": "{region} · 보스 +{n}층",
+    "pr8_run_battling": "전투 중",
+    "pr8_boss_confirm_btn": "보상 확정"
   },
   "tags": [
     {
@@ -1833,7 +1883,8 @@
     "start_salt": 324508639,
     "recruit_salt": 610839777,
     "loot_salt": 2779096485,
-    "environment_salt": 1515870810
+    "environment_salt": 1515870810,
+    "accessory_salt": 1432778632
   },
   "qa_fixtures": [
     {
@@ -2585,6 +2636,135 @@
         "heal_pct_add": 0
       }
     ],
-    "accessories": []
+    "accessories": [
+      {
+        "id": "life_amulet",
+        "label": "생명의 부적",
+        "trigger": "on_heal",
+        "effect": "heal_shield",
+        "pct": 15,
+        "popup_key": "pr8_acc_life_amulet_popup",
+        "desc_key": "pr8_acc_life_amulet_desc"
+      },
+      {
+        "id": "engrave_crystal",
+        "label": "각인의 수정",
+        "trigger": "on_shield_gained",
+        "effect": "shield_mark",
+        "pct": 0,
+        "popup_key": "pr8_acc_engrave_crystal_popup",
+        "desc_key": "pr8_acc_engrave_crystal_desc"
+      },
+      {
+        "id": "resonance_ring",
+        "label": "공명의 반지",
+        "trigger": "on_mark_applied",
+        "effect": "mark_bonus_damage",
+        "pct": 50,
+        "popup_key": "pr8_acc_resonance_ring_popup",
+        "desc_key": "pr8_acc_resonance_ring_desc"
+      },
+      {
+        "id": "rupture_stone",
+        "label": "파열석",
+        "trigger": "on_shield_broken",
+        "effect": "break_bonus_damage",
+        "pct": 50,
+        "popup_key": "pr8_acc_rupture_stone_popup",
+        "desc_key": "pr8_acc_rupture_stone_desc"
+      },
+      {
+        "id": "revenge_emblem",
+        "label": "복수의 문장",
+        "trigger": "on_damage_taken",
+        "effect": "taken_bonus_damage",
+        "pct": 50,
+        "popup_key": "pr8_acc_revenge_emblem_popup",
+        "desc_key": "pr8_acc_revenge_emblem_desc"
+      },
+      {
+        "id": "vampire_ring",
+        "label": "흡혈의 반지",
+        "trigger": "on_kill",
+        "effect": "kill_heal",
+        "pct": 15,
+        "popup_key": "pr8_acc_vampire_ring_popup",
+        "desc_key": "pr8_acc_vampire_ring_desc"
+      }
+    ],
+    "first_classes": [
+      {
+        "id": "spellblade",
+        "label": "마검사",
+        "talent_id": "mana_affinity",
+        "weapon_id": "sword",
+        "mastery_req": 2,
+        "effect": "basic_apply_mark",
+        "popup_key": "pr8_class_spellblade_popup",
+        "desc_key": "pr8_class_spellblade_desc"
+      },
+      {
+        "id": "guardian_mage",
+        "label": "수호술사",
+        "talent_id": "mana_affinity",
+        "weapon_id": "shield",
+        "mastery_req": 2,
+        "effect": "shield_break_apply_mark",
+        "popup_key": "pr8_class_guardian_mage_popup",
+        "desc_key": "pr8_class_guardian_mage_desc"
+      },
+      {
+        "id": "paladin",
+        "label": "성기사",
+        "talent_id": "life_affinity",
+        "weapon_id": "sword",
+        "mastery_req": 2,
+        "effect": "heal_lowest_ally",
+        "popup_key": "pr8_class_paladin_popup",
+        "desc_key": "pr8_class_paladin_desc"
+      }
+    ],
+    "extra_floor": {
+      "hp_pct_add": 25,
+      "atk_pct_add": 10,
+      "gold_per_floor": 9,
+      "accessory_drop": 1
+    },
+    "verify": {
+      "seed": 20261221,
+      "encounter_id": "frost_03",
+      "slots": {
+        "F1": "a_0001",
+        "F2": "a_0002",
+        "F3": "a_0003",
+        "B1": "a_0004"
+      },
+      "party": [
+        {
+          "entity_id": "a_0001",
+          "talent_id": "life_affinity",
+          "personality_id": "cautious",
+          "weapon_id": "bow"
+        },
+        {
+          "entity_id": "a_0002",
+          "talent_id": "mana_affinity",
+          "personality_id": "cautious",
+          "weapon_id": "sword"
+        },
+        {
+          "entity_id": "a_0003",
+          "talent_id": "tough_body",
+          "personality_id": "cautious",
+          "weapon_id": "shield"
+        },
+        {
+          "entity_id": "a_0004",
+          "talent_id": "combat_sense",
+          "personality_id": "cautious",
+          "weapon_id": "staff"
+        }
+      ]
+    }
   }
 }

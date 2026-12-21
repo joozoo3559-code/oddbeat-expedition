@@ -33,6 +33,11 @@ var pr8: Dictionary = {}
 var roles_by_weapon: Dictionary = {}   # weapon_id -> role
 var roles_by_id: Dictionary = {}       # role id -> role
 var talents: Dictionary = {}           # talent id -> talent
+## PR8-b: 연쇄 장신구 6종 · 1차 전직 3종(데이터 순서 보존).
+var accessories: Array = []
+var accessory_by_id: Dictionary = {}
+var first_classes: Array = []
+var first_class_by_id: Dictionary = {}
 
 
 func _init(d: Dictionary) -> void:
@@ -56,6 +61,12 @@ func _init(d: Dictionary) -> void:
 			skill_by_combo["%s|%s" % [rid, str(r["weapon_id"])]] = skills[sid]
 	for t in pr8.get("talents", []):
 		talents[str(t["id"])] = t
+	for a in pr8.get("accessories", []):
+		accessories.append(a)
+		accessory_by_id[str(a["id"])] = a
+	for fc in pr8.get("first_classes", []):
+		first_classes.append(fc)
+		first_class_by_id[str(fc["id"])] = fc
 	for x in d["option_defs"]:
 		options[x["id"]] = x
 	prog = d["equipment_progression"]
@@ -147,6 +158,42 @@ func role_of_id(id: String) -> Dictionary:
 
 func talent_of(id: String) -> Dictionary:
 	return talents.get(id, {})
+
+
+# ───────────────────────── PR8-b: 연쇄 장신구 · 1차 전직 ─────────────────────────
+
+func accessory_of(id: String) -> Dictionary:
+	return accessory_by_id.get(id, {})
+
+
+func has_accessory(id: String) -> bool:
+	return accessory_by_id.has(id)
+
+
+func first_class_of(id: String) -> Dictionary:
+	return first_class_by_id.get(id, {})
+
+
+func is_first_class_id(id: String) -> bool:
+	return first_class_by_id.has(id)
+
+
+## 이 소질로 도달할 수 있는 1차 전직 후보(데이터 순서).
+func first_classes_for_talent(talent_id: String) -> Array:
+	var out: Array = []
+	for fc in first_classes:
+		if str(fc["talent_id"]) == talent_id:
+			out.append(fc)
+	return out
+
+
+## 현재 장착 무기에서 활성인 1차 전직 id. 조건: 해금 목록에 있고 그 전직의 무기를 장착 중.
+## (다른 전직의 무기를 끼고 있으면 기본 직업으로 돌아가고, 재장착하면 그 전직이 다시 활성화된다.)
+func active_first_class_id(unlocked: Array, weapon_id: String) -> String:
+	for fc in first_classes:
+		if str(fc["weapon_id"]) == weapon_id and unlocked.has(str(fc["id"])):
+			return str(fc["id"])
+	return ""
 
 
 ## 보호막 합산 상한 = 최대 HP 의 shield_cap_pct%(PR8-a §1 공통 규칙). 0 이하 max_hp 는 0.
@@ -326,5 +373,6 @@ func enemy_hp(base_hp: int, n: int, region_hp_pct: int) -> int:
 
 
 ## 적 타격(기본·특수) 피해. 판정은 항상 원본 raw 로 계산(중간 floor 금지).
-func enemy_hit_damage(raw: int, n: int, region_damage_pct: int, target_incoming: int) -> int:
-	return fdiv(raw * int(scaling[n - 1]["enemy_damage_pct"]) * region_damage_pct * target_incoming, 1000000)
+## PR8-b: floor_dmg_pct > 0 이면 한 층 더 보스 공격력 강화(누적 +%)를 raw 에 곱한다(기본 0 = 기존과 100% 동일).
+func enemy_hit_damage(raw: int, n: int, region_damage_pct: int, target_incoming: int, floor_dmg_pct: int = 0) -> int:
+	return fdiv(raw * int(scaling[n - 1]["enemy_damage_pct"]) * region_damage_pct * target_incoming * (100 + floor_dmg_pct), 100000000)

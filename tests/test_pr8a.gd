@@ -183,11 +183,12 @@ func _joined(node: Node) -> String:
 # ───────────────────────── 1. 데이터 계약 ─────────────────────────
 
 func _t_data_contract() -> void:
-	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8a_proposal_01" and V.validate(d)["ok"], "데이터: schema 2 · rules_revision pr8a_proposal_01 · 검증기 통과")
+	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8b_chain_classes_01" and V.validate(d)["ok"], "데이터: schema 2 · rules_revision pr8b_chain_classes_01 · 검증기 통과")
 	var p8: Dictionary = d["pr8"]
 	check(int(p8["shield_cap_pct"]) == 20 and int(p8["mark_bonus_pct"]) == 25 and int(p8["mastery_per_win"]) == 1, "PR8 상수: 보호막 상한 20% · 마력 표식 +25% · 승리 숙련 +1")
 	check(p8["event_hooks"] == HOOKS, "PR8 이벤트 훅 8종(순서 고정): %s" % str(p8["event_hooks"]))
-	check(p8.has("accessories") and p8["accessories"] is Array and p8["accessories"].is_empty(), "PR8 장신구 슬롯 구조만(빈 목록 — 콘텐츠는 PR8-b)")
+	check(p8.has("accessories") and p8["accessories"] is Array and p8["accessories"].size() == 6, "PR8-b: 연쇄 장신구 6종 등록")
+	check(p8.has("first_classes") and p8["first_classes"].size() == 3 and p8.has("extra_floor") and p8.has("verify"), "PR8-b: 1차 전직 3종 · 한 층 더 · 검증 모드 데이터" )
 	check(p8["roles"].size() == 4 and p8["role_badges"].size() == 4, "역할 4종 · 역할 2인 배지 4종")
 	var by_w: Dictionary = {}
 	var by_id: Dictionary = {}
@@ -455,7 +456,7 @@ func _t_mastery() -> void:
 	rr.begin_battle(run3)
 	var w3: String = str(run3["roster"][0]["gear"]["weapon_id"])
 	var fs: Dictionary = rr.finish_battle(pr[0].duplicate(true), run3, "WIN")
-	check(fs["ok"] and str(fs["next"]) == "SETTLE" and int(run3["roster"][0]["mastery"][w3]) == 1, "최종 전투 승리에서도 장착 무기 숙련 +1")
+	check(fs["ok"] and str(fs["next"]) == "BOSS_CHOICE" and int(run3["roster"][0]["mastery"][w3]) == 1, "최종 전투 승리에서도 장착 무기 숙련 +1 (PR8-b: 보스 격파 선택으로)")
 
 
 # ───────────────────────── 6. 흡수·강화 비활성(안전 정리) ─────────────────────────
@@ -838,19 +839,24 @@ func _t_ui_draft_prep() -> void:
 	check(b.screen == "PREP" and b.run["roster"].size() == 1, "시작 확정 → 준비 화면")
 	var u: Dictionary = b.run["roster"][0]
 	var u_txt: String = _joined(b)
-	check(u_txt.find(dd_label(u["talent_id"])) >= 0 and u_txt.find(ROLE_LABEL[str(u["class_id"])]) >= 0, "준비 화면: 보유자 카드에 소질·역할 표시")
-	check(u_txt.find("앞") >= 0 and u_txt.find("승") >= 0, "준비 화면: 보유자 카드에 배치·무기 숙련 표시")
-	# 선택 → 상세: 소질 설명 · [무기][장신구] · 숙련 · 무기 맞바꾸기 버튼(1인 파티라 버튼 있음)
+	check(u_txt.find("앞") >= 0 and u_txt.find("숙련 0승") < 0, "준비 화면(PR8-b 대청소): 대원 칩에 소질·배치 표시 · 숙련은 클릭 전에는 안 보임")
+	# 대원을 클릭하기 전에는 정보 카드가 숨겨져 있다(평소 깔끔)
+	check(b.card_panel != null and not b.card_panel.visible and b._info.text == b.T("pr8_card_hint"), "준비 화면: 선택 전에는 정보 카드 숨김 + 한 줄 안내만")
+	# 선택 → 고정 정보 카드: 소질 설명 · [무기][장신구] · 숙련 · 직업 · 전직 조건 힌트(이름 숨김)
 	b.select_entity(str(u["entity_id"]))
 	await process_frame
+	check(b.card_panel.visible and b.card_title.visible, "대원 클릭 → 고정 정보 카드 1칸 열림(%s)" % b.card_title.text)
 	check(b._info.text.find("소질 ") >= 0 and b._info.text.find("직업 ") >= 0, "선택 상세: 소질·직업 줄")
 	check(b._info.text.find("[무기 ") >= 0 and b._info.text.find("[장신구 없음]") >= 0, "선택 상세: [무기 X] [장신구 없음] 2슬롯")
 	check(b._info.text.find("숙련 0승") >= 0, "선택 상세: 무기 숙련 0승")
-	check(b.swap_button != null and b.swap_button.text == "무기 맞바꾸기", "선택 상세: 무기 맞바꾸기 버튼")
+	check(b._info.text.find("성향 ") >= 0, "선택 상세: 성향 표시")
+	check(b.swap_button != null and b.swap_button.text == "무기 맞바꾸기" and b.acc_button != null and b.acc_button.text == "장신구 바꾸기", "카드 안: 무기 맞바꾸기 · 장신구 바꾸기 버튼")
 	var v: UnitView = b.views[str(u["entity_id"])]
 	check(v.sprite_path() == UnitView.role_sprite_path_for(str(u["class_id"])), "준비 타일: 역할 도트(%s)" % v.sprite_path().get_file())
-	check(v.class_badge_text() == ROLE_LABEL[str(u["class_id"])].substr(0, 1), "준비 타일: 역할 배지 1글자(%s)" % v.class_badge_text())
-	check(v.weapon_badge_text() == str(d["weapons"].filter(func(w): return w["id"] == str(u["gear"]["weapon_id"]))[0]["label"]).substr(0, 1), "준비 타일: 무기 배지 1글자")
+	check(v.is_clean_look() and not v._name_label.visible and not v._class_badge.visible and not v._weapon_badge.visible and v._hp_bar.visible and v._hp_bar.size.y == 8.0, "준비 타일(PR8-b 대청소): 이름·배지 숨김 · 그림자·얇은 HP 바만")
+	check(v.class_badge_value() == ROLE_LABEL[str(u["class_id"])].substr(0, 1), "준비 타일: 직업 배지 값 1글자(%s) — 표시는 대청소로 숨김" % v.class_badge_value())
+	check(v.weapon_badge_value() == str(d["weapons"].filter(func(w): return w["id"] == str(u["gear"]["weapon_id"]))[0]["label"]).substr(0, 1), "준비 타일: 무기 배지 값 1글자")
+	check(b.edge_nodes.is_empty() and b.warn_nodes.is_empty(), "준비 화면(대청소): 연쇄 화살표·경고 pill 없음")
 	b.queue_free()
 	await process_frame
 
@@ -881,12 +887,13 @@ func _t_ui_swap() -> void:
 	b.run = run
 	b.show_prep()
 	await process_frame
-	check(b.views["a_0001"].class_badge_text() == "전" and b.views["a_0002"].class_badge_text() == "궁", "맞바꾸기 전: A 전사(전) · B 궁수(궁)")
+	check(b.views["a_0001"].class_badge_value() == "전" and b.views["a_0002"].class_badge_value() == "궁", "맞바꾸기 전: A 전사(전) · B 궁수(궁) — 배지 값")
+	check(not b.views["a_0001"]._class_badge.visible and not b.views["a_0001"]._weapon_badge.visible and not b.views["a_0001"]._name_label.visible, "타일 배지·이름표는 숨김(대청소)")
 	check(b.views["a_0001"].sprite_path().get_file() == "warrior.png" and b.views["a_0002"].sprite_path().get_file() == "ranger.png", "맞바꾸기 전: 스프라이트 전사/궁수")
-	var before_txt: String = _joined(b)
-	check(before_txt.find("전투 감각 · 전사") >= 0 and before_txt.find("마력 감응 · 궁수") >= 0, "맞바꾸기 전: 보유자 카드 '소질 · 역할'")
+	check(b.roster_buttons["a_0001"].text == "앞1 · 전투 감각" and b.roster_buttons["a_0002"].text == "뒤1 · 마력 감응", "맞바꾸기 전: 대원 칩 `배치 · 소질`")
 	b.select_entity("a_0001")
 	await process_frame
+	check(b._info.text.find("직업 전사") >= 0 and b._info.text.find("소질 전투 감각") >= 0, "맞바꾸기 전: 정보 카드 '소질 · 직업'")
 	check(b.swap_button != null and b.swap_button.text == "무기 맞바꾸기", "선택 후 무기 맞바꾸기 버튼")
 	b.toggle_swap_mode()
 	await process_frame
@@ -898,12 +905,11 @@ func _t_ui_swap() -> void:
 	check(b.swap_source_id == "" and str(ua["gear"]["weapon_id"]) == "bow" and str(ub["gear"]["weapon_id"]) == "sword", "맞바꾸기 실행: A 활 · B 검")
 	check(str(ua["class_id"]) == "archer" and str(ub["class_id"]) == "warrior" and ua["talent_id"] == "combat_sense" and ub["talent_id"] == "mana_affinity", "맞바꾸기 후: 역할만 바뀌고 소질은 그대로(A 궁수·B 전사)")
 	check(int(ua["mastery"]["sword"]) == 2 and int(ua["mastery"]["bow"]) == 0 and int(ub["mastery"]["sword"]) == 0, "맞바꾸기 후: 숙련 기록은 캐릭터에 유지(A 검 2승)")
-	check(b.views["a_0001"].class_badge_text() == "궁" and b.views["a_0002"].class_badge_text() == "전", "맞바꾸기 후 타일 배지: A 궁 · B 전")
+	check(b.views["a_0001"].class_badge_value() == "궁" and b.views["a_0002"].class_badge_value() == "전", "맞바꾸기 후 타일 배지 값: A 궁 · B 전")
 	check(b.views["a_0001"].sprite_path().get_file() == "ranger.png" and b.views["a_0002"].sprite_path().get_file() == "warrior.png", "맞바꾸기 후 스프라이트: A 궁수 · B 전사")
-	check(b.views["a_0001"]._name_label.text == "궁수 전투 감각" and b.views["a_0002"]._name_label.text == "전사 마력 감응", "맞바꾸기 후 타일 이름: 역할·소질 갱신")
+	check(b.views["a_0001"].name_text() == "궁수 전투 감각" and b.views["a_0002"].name_text() == "전사 마력 감응", "맞바꾸기 후 타일 이름 값: 역할·소질 갱신(표시는 숨김)")
 	check(b.message.find("무기 맞바꿈") >= 0 and b.message.find("궁수") >= 0 and b.message.find("전사") >= 0, "맞바꾸기 완료 안내: %s" % b.message)
-	var after_txt: String = _joined(b)
-	check(after_txt.find("전투 감각 · 궁수") >= 0 and after_txt.find("마력 감응 · 전사") >= 0, "맞바꾸기 후 카드 문구도 새 역할로 갱신")
+	check(b.roster_buttons["a_0001"].text == "앞1 · 전투 감각" and b.roster_buttons["a_0002"].text == "뒤1 · 마력 감응", "맞바꾸기 후 칩은 그대로(소질·배치 불변)")
 	check(b._info.text.find("직업 궁수") >= 0 and b._info.text.find("활 숙련 0승") >= 0, "맞바꾸기 후 상세: 직업 궁수 · 활 0승 (이전 검 2승은 캐릭터 기록으로 남음)")
 	check(rr.validate_run(b.run).is_empty(), "맞바꾸기 후 런 검증 통과")
 	# 칸 클릭으로도 맞바꾸기: 모드 켜고 다른 대원이 있는 칸 클릭 (맞바꾸기 뒤 선택은 원래 A 로 유지)

@@ -181,7 +181,7 @@ func _sprite_paths() -> Array:
 # ───────────────────────── 1. 상수 · 스프라이트 픽셀 대조 ─────────────────────────
 
 func _t_constants_and_assets() -> void:
-	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8a_proposal_01" and V.validate(d)["ok"], "데이터: schema 2 · rules_revision 유지 · 검증기 통과")
+	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8b_chain_classes_01" and V.validate(d)["ok"], "데이터: schema 2 · rules_revision 유지 · 검증기 통과")
 	# 바닥 띠 상수
 	check(P2R.GROUND_BAND_TOP == 452.0 and P2R.GROUND_BAND_BOTTOM == BOTTOM_BAR_Y, "상수: 바닥 띠 = [%s, %s] (하단 바 638 윗선)" % [str(P2R.GROUND_BAND_TOP), str(P2R.GROUND_BAND_BOTTOM)])
 	check(P2R.ROW_STEP == 70.0 and P2R.FOOT_Y0 == 462.0 and P2R.FIELD_Y0 == P2R.FOOT_Y0 - UnitView.P2_FOOT_Y, "상수: 3줄 발바닥 = FOOT_Y0 462 + ROW_STEP 70 · FIELD_Y0 294 = 462 - P2_FOOT_Y 168")
@@ -196,7 +196,7 @@ func _t_constants_and_assets() -> void:
 	check(UnitView.P2_SHADOW_RADIUS.x >= 45.0 and UnitView.P2_SHADOW_RADIUS.x <= 70.0 and UnitView.P2_SHADOW_RADIUS.y >= 7.0 and UnitView.P2_SHADOW_RADIUS.y <= 15.0 and UnitView.P2_SHADOW_SEGMENTS >= 24 and UnitView.P2_SHADOW_SEGMENTS <= 32, "상수: 타원 그림자 114×20 · 28각")
 	var sh_bottom: float = UnitView.P2_SHADOW_CENTER.y + UnitView.P2_SHADOW_RADIUS.y
 	check(UnitView.P2_HP_BAR_POS.y >= sh_bottom + 1.0, "상수: HP 바(top %.0f)는 그림자 밑선(%.0f)보다 아래 — 서로 겹치지 않는다" % [UnitView.P2_HP_BAR_POS.y, sh_bottom])
-	check(UnitView.P2_HP_BAR_H >= 16.0 and UnitView.P2_HP_BAR_H <= 22.0 and UnitView.P2_HP_FONT_SIZE >= 10 and UnitView.P2_HP_FONT_SIZE <= 11, "상수: HP 바 높이 18 · 숫자 10px")
+	check(UnitView.P2_HP_BAR_H >= 6.0 and UnitView.P2_HP_BAR_H <= 10.0 and UnitView.P2_HP_BAR_H == 8.0 and UnitView.P2_HP_FONT_SIZE == 10, "상수(PR8-b 대청소): 얇은 HP 바 높이 8 · 숫자 라벨은 평소 숨김(10px 유지)")
 	# 실제 스프라이트 PNG 픽셀과 발바닥 비율 대조(256×256 · 불투명 bbox 세로 12..244 · 가로 중심 128)
 	var paths: Array = _sprite_paths()
 	check(paths.size() == 13, "에셋: 스프라이트 13종(직업 4 · 적 4 · 종족 4 · 소시오패스 1)")
@@ -313,7 +313,7 @@ func _t_ground_band() -> void:
 	check(view_ok and b.views.size() >= 5, "바닥 띠: 화면 타일 %d개 모두 발바닥이 띠 안 · 그림자 윗선 ≥ 455 · HP 바 밑 ≤ 638 %s" % [b.views.size(), vdetail])
 	# 맨 앞줄(3행, 발바닥 602) 유닛의 HP 바 밑까지 하단 바(638) 위
 	var front: UnitView = b.views.get("a_m", null)
-	check(front != null and b._ground_foot_y(front) == 602.0 and front.position.y + front._hp_bar.position.y + front._hp_bar.size.y == 636.0, "바닥 띠: 맨 앞줄(발 602) HP 바 밑 636 ≤ 638 (하단 바와 2px 여유)")
+	check(front != null and b._ground_foot_y(front) == 602.0 and front.position.y + front._hp_bar.position.y + front._hp_bar.size.y == 628.0 and front.position.y + front._hp_bar.position.y + front._hp_bar.size.y <= 638.0, "바닥 띠: 맨 앞줄(발 602) 얇은 HP 바 밑 628 ≤ 638 (하단 바와 10px 여유)")
 	# 준비 화면 슬롯 발판(프레임) 6개는 바닥 띠 안에서 서로 겹치지 않는다
 	var plates: Array = []
 	for sid in b.cell_frames.keys():
@@ -524,7 +524,7 @@ func _t_foot_anchor_and_shadow() -> void:
 			for j in range(i + 1, groups.size()):
 				if (groups[i][1] as Rect2).intersects(groups[j][1]):
 					mk_bad += "[마커끼리 %d-%d]" % [i, j]
-		check(groups.size() >= 1 and stroke_n >= 3 and mk_bad == "", "마커(%s): 연쇄 화살표·상극 X 마커 %d개(획 %d개)가 이름·HP 바·직업/장비 배지·상태 문구·서로와 겹치지 않음 %s" % [variant, groups.size(), stroke_n, mk_bad])
+		check(groups.size() == 0 and stroke_n == 0 and bm.edge_nodes.is_empty() and bm.warn_nodes.is_empty(), "대청소(%s): 연쇄 화살표·상극 X 마커·경고 pill 을 그리지 않는다(마커 %d개)" % [variant, groups.size()])
 		bm.queue_free()
 		await process_frame
 	# 돌진 중에도 그림자 노드는 켜져 있고 타일 자식 그대로
@@ -551,29 +551,26 @@ func _t_hp_label_layout() -> void:
 	check(v._hp_label.text == "127 / 130", "HP 숫자: 라벨 문구 `127 / 130`")
 	var bar_pos: Vector2 = v._hp_bar.position
 	var bar_sz: Vector2 = v._hp_bar.size
-	check(bar_pos == UnitView.P2_HP_BAR_POS and bar_pos == Vector2(8, 184) and bar_sz == Vector2(106, 18) and UnitView.P2_HP_BAR_W == 106.0, "HP 바: 위치 (8,184) · 크기 106×18 (PR6 140×11 → 106×18) · 오른쪽 42px 통로 확보")
-	check(v._hp_label.position == bar_pos and v._hp_label.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and v._hp_label.vertical_alignment == VERTICAL_ALIGNMENT_CENTER, "HP 숫자: 라벨이 바와 같은 자리(8,184) · 가로·세로 가운데 정렬")
+	check(bar_pos == UnitView.P2_HP_BAR_POS and bar_pos == Vector2(8, 186) and bar_sz == Vector2(106, 8) and UnitView.P2_HP_BAR_W == 106.0, "PR8-b 얇은 HP 바: 위치 (8,186) · 크기 106×8 · 오른쪽 42px 통로 확보")
+	check(v._hp_label.position == bar_pos and v._hp_label.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and v._hp_label.vertical_alignment == VERTICAL_ALIGNMENT_CENTER and v._hp_label.text == "127 / 130", "HP 숫자 라벨: 바와 같은 자리·가운데 정렬·문구 유지(대청소 모드에서는 숨김)")
 	var fsize: int = v._hp_label.get_theme_font_size("font_size")
-	check(fsize == UnitView.P2_HP_FONT_SIZE and fsize == 10, "HP 숫자: 글자 크기 10px")
-	# 잘림 방지 수치: 글자 한 줄 높이(≈ 10×1.45 = 14.5px) + 위아래 여백 ≥ 2px 가 바·라벨 높이 18 안에 들어간다
-	var line_h: float = float(fsize) * FONT_LINE_RATIO
-	check(UnitView.P2_HP_BAR_H - line_h >= 2.0, "HP 숫자 잘림 방지: 바 높이 %.0f − 글자 줄 높이 %.1f = %.1fpx 여백 ≥ 2" % [UnitView.P2_HP_BAR_H, line_h, UnitView.P2_HP_BAR_H - line_h])
-	var font: Font = v._hp_label.get_theme_font("font")
-	var str_size: Vector2 = font.get_string_size("999 / 999", HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
-	check(str_size.x <= bar_sz.x - 8.0 and UnitView.P2_HP_BAR_H - line_h >= 2.0, "HP 숫자 잘림 방지: `999 / 999` 실측 폭 %.0f ≤ %.0f · 줄 높이 %.1f + 여백 2 ≤ %.0f 바 높이" % [str_size.x, bar_sz.x - 8.0, line_h, UnitView.P2_HP_BAR_H])
-	# 밝은 글자 + 어두운 테두리 → 바 채움(초록/빨강)과 어두운 바탕 위 모두 읽힌다
-	check(v._hp_label.get_theme_color("font_color").get_luminance() > 0.7, "HP 숫자: 밝은 글자(어두운 바탕 위에서도 읽힘)")
-	check(v._hp_label.get_theme_color("font_outline_color").get_luminance() < 0.15 and v._hp_label.get_theme_constant("outline_size") >= 2, "HP 숫자: 어두운 테두리 3px(밝은 바 위에서도 읽힘)")
-	# 아군·적 모두 같은 레이아웃 (PR8-a: 같은 열 3명 이상 밀집 시 가운데 줄만 이름·HP 바 오른쪽 정렬 허용)
+	check(fsize == UnitView.P2_HP_FONT_SIZE and fsize == 10, "HP 숫자 라벨 글자 크기 10px(설정 유지)")
+	check(v.is_clean_look() and not v._hp_label.visible and not v._name_label.visible and not v._class_badge.visible and not v._weapon_badge.visible and not v._solo_label.visible and v._hp_bar.visible, "PR8-b 대청소: 이름·숫자·직업/장비 배지·상태 문구 숨김 · 얇은 HP 바만 보임")
+	check(UnitView.P2_HP_BAR_H == 8.0 and UnitView.P2_HP_BAR_H < UnitView.P2_HP_BAR_W * 0.1, "얇은 HP 바: 높이 8px(폭 106의 10%% 미만) — 스프라이트·그림자를 가리지 않는다")
+	# 보호막 수치가 있을 때만 작게 표시(대청소)
+	v.refresh({"hp": 127, "max_hp": 130, "shield": 6})
+	check(v._shield_label.visible and v._shield_label.text == "막 6" and v._shield_label.position == UnitView.P2_CLEAN_SHIELD_POS and v._shield_label.get_theme_font_size("font_size") == UnitView.P2_CLEAN_SHIELD_FONT, "보호막 수치: 있을 때만 작게 `막 6` (HP 바 위 오른쪽 · %dpx)" % UnitView.P2_CLEAN_SHIELD_FONT)
+	v.refresh({"hp": 127, "max_hp": 130, "shield": 0})
+	check(not v._shield_label.visible, "보호막 수치: 없으면 숨김")
+	# 아군·적 모두 같은 얇은 바 레이아웃 (PR8-a: 같은 열 3명 이상 밀집 시 가운데 줄만 오른쪽 정렬 허용)
 	var same_ok: bool = true
 	for k in b.views.keys():
 		var u: UnitView = b.views[k]
 		var x_ok: bool = u._hp_bar.position.x == bar_pos.x or (u.label_align() == "right" and u._hp_bar.position.x == UnitView.TILE_W - 8.0 - UnitView.P2_HP_BAR_W)
 		if not x_ok or u._hp_bar.position.y != bar_pos.y or u._hp_bar.size != bar_sz or u._hp_label.position != u._hp_bar.position or u._hp_label.get_theme_font_size("font_size") != fsize:
 			same_ok = false
-	check(same_ok, "HP 바·숫자: 아군·적 모든 타일이 같은 18px 바 레이아웃(PR8-a 밀집 열 가운데 줄 오른쪽 정렬 포함)")
-	# HP 바·라벨이 타일 아래로 조금 넘어가는 만큼, 하단 바·다른 UI 와 겹치지 않음(바닥 띠 검사에서 확인)
-	check(bar_pos.y + bar_sz.y == 202.0 and UnitView.P2_HP_BAR_POS.y > UnitView.P2_SHADOW_CENTER.y + UnitView.P2_SHADOW_RADIUS.y, "HP 바: 그림자(y162~182) 바로 아래 2px · 바 밑 y202")
+	check(same_ok, "HP 바: 아군·적 모든 타일이 같은 얇은 바 레이아웃(PR8-a 밀집 열 가운데 줄 오른쪽 정렬 포함)")
+	check(bar_pos.y + bar_sz.y == 194.0 and UnitView.P2_HP_BAR_POS.y > UnitView.P2_SHADOW_CENTER.y + UnitView.P2_SHADOW_RADIUS.y, "HP 바: 그림자(y162~182) 바로 아래 4px · 바 밑 y194")
 	# 간선 마커 전용 통로: 이름(6..114) · HP 바(8..114) 끝과 직업 배지(156..) 사이 42px
 	check(UnitView.P2_HP_BAR_POS.x + UnitView.P2_HP_BAR_W == 114.0 and 156.0 - 114.0 == 42.0 and UnitView.TILE_W - 36.0 == 156.0, "HP 바: 오른쪽 통로 x 114~156(42px) — 세로 연쇄 화살표·상극 X 자리")
 	b.queue_free()

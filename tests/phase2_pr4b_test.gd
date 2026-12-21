@@ -182,7 +182,7 @@ func _rect_hit(a: Control, b: Control) -> bool:
 # ───────────────────────── 1. 데이터 계약 ─────────────────────────
 
 func _t_data_contract() -> void:
-	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8a_proposal_01", "데이터: schema_version 2 · rules_revision pr8a_proposal_01 유지")
+	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8b_chain_classes_01", "데이터: schema_version 2 · rules_revision pr8b_chain_classes_01 유지")
 	check(d["qa_fixtures"].size() == 19, "데이터: qa_fixtures 19개 유지")
 	check(str(d["ui_text"].get("run_party_cap", "")) == "최대 인원 {n}명" and V.UI_TEXT_KEYS.has("run_party_cap"), "데이터: ui_text.run_party_cap 등록(+ validator UI_TEXT_KEYS)")
 	check(V.validate(d)["ok"], "데이터: 검증 통과")

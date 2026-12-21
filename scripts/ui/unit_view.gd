@@ -43,10 +43,13 @@ const P2_SHADOW_CENTER := Vector2(96, 172)      # 발바닥 바로 아래(4px �
 const P2_SHADOW_RADIUS := Vector2(57, 10)       # 가로 114 · 세로 20
 const P2_SHADOW_SEGMENTS := 28
 const P2_SHADOW_COLOR := Color(0.02, 0.04, 0.10, 0.42)
-const P2_HP_BAR_POS := Vector2(8, 184)          # PR7: HP 바는 그림자(y 162~182) 아래 2px — 그림자를 가리지 않는다
-const P2_HP_BAR_W := 106.0                      # PR7: 폭 106(x 8~114) — 오른쪽 기둥(x 114~156)은 연쇄 화살표·빨간 X 전용 통로
-const P2_HP_BAR_H := 18.0                       # 높이 18: 숫자(10px · 줄 높이 14.5px)가 위아래로 잘리지 않는다
+const P2_HP_BAR_POS := Vector2(8, 186)          # PR8-b: 대청소 — 얇은 HP 바(8px). 그림자(y162~182) 아래 4px
+const P2_HP_BAR_W := 106.0                      # 폭 106(x 8~114) — 오른쪽 기둥(x 114~156)은 비워 둔다
+const P2_HP_BAR_H := 8.0                        # PR8-b: 얇은 바(숫자 라벨은 평소 숨김)
 const P2_HP_FONT_SIZE := 10
+const P2_CLEAN_SHIELD_POS := Vector2(114, 170)  # PR8-b: 보호막 수치가 있을 때만 작게 — HP 바 바로 위 오른쪽
+const P2_CLEAN_SHIELD_SIZE := Vector2(70, 16)
+const P2_CLEAN_SHIELD_FONT := 11
 const P2_HP_FONT_COLOR := Color("#f4f8ff")   # PR7: 남은 HP 가 적어 어두운 바탕 위에 숫자가 놓여도 또렷하게
 const P2_HP_OUTLINE_COLOR := Color(0.03, 0.05, 0.10, 0.95)
 const P2_HP_OUTLINE_SIZE := 3
@@ -128,6 +131,7 @@ var _tile_mode: String = TILE_MODE_CLASSIC
 var _shadow: Polygon2D = null
 var _sprite_zoom: float = 1.0        # PR8-a 겹침 완화: 붐비는 열 스프라이트 축소 배율(발바닥 고정)
 var _label_align: String = "left"     # PR8-a 겹침 완화: 붐비는 열 가운데 줄은 이름·HP 바를 오른쪽 정렬
+var _clean_look: bool = false        # PR8-b: 평소 전투/준비 화면 대청소 — 스프라이트·그림자·얇은 HP 바만 표시
 
 
 ## 아군(class_id, personality_id) / 적(enemy_id) → 스프라이트 경로. 없으면 "".
@@ -265,9 +269,11 @@ func configure(info: Dictionary) -> void:
 	_has_solo = false
 	_ko_overlay.visible = false
 	_ko_label.visible = false
+	_clean_look = _clean_look
 	_reset_motion()
 	modulate = Color(1, 1, 1, 1)
 	_apply_border()
+	_apply_clean_visibility()
 	_apply_sprite_state()
 	_start_idle()
 
@@ -282,7 +288,7 @@ func refresh(unit: Dictionary) -> void:
 	_hp_bar.value = float(hp)
 	_hp_label.text = "%d / %d" % [hp, max_hp]
 	if shield > 0:
-		_shield_label.text = "🛡️ %d" % shield
+		_shield_label.text = ("막 %d" % shield) if _clean_look else ("🛡️ %d" % shield)
 		_shield_label.visible = true
 	else:
 		_shield_label.text = ""
@@ -310,7 +316,7 @@ func set_solo_badge(text: String, color: Color) -> void:
 	_ensure_built()
 	_solo_label.text = text
 	_solo_label.add_theme_color_override("font_color", color)
-	_solo_label.visible = true
+	_solo_label.visible = not _clean_look
 	_has_solo = true
 	_solo_color = color
 	_apply_border()
@@ -324,13 +330,52 @@ func clear_solo_badge() -> void:
 	_apply_border()
 
 
-## 준비 단계 선택 표시: 두꺼운 금색 테두리 + "선택됨" 이름표(색만이 아니라 글자도 병기).
+## 준비 단계 선택 표시: 두꺼운 금색 테두리(대청소 모드에서는 글자 이름표 없이 테두리만).
 func set_selected(on: bool, text: String = "선택됨") -> void:
 	_ensure_built()
 	_selected = on
 	_select_frame.visible = on
-	_select_label.visible = on
+	_select_label.visible = on and not _clean_look
 	_select_label.text = "✓ " + text
+
+
+## PR8-b 대청소 모드: 평소에는 캐릭터 스프라이트 + 발밑 그림자 + 얇은 HP 바(보호막 수치 필요 시 작게)만 표시.
+## 이름표·직업/무기 배지·상태 문구·HP 숫자·`선택됨` 글자·사각 선택 테두리 안에서 글자 숨김(테두리·노드 자체는 테스트용으로 유지).
+func set_clean_look(on: bool) -> void:
+	_ensure_built()
+	_clean_look = on
+	_apply_clean_visibility()
+	_apply_label_align()
+
+
+func is_clean_look() -> bool:
+	return _clean_look
+
+
+func _apply_clean_visibility() -> void:
+	if not _built:
+		return
+	var show_ui: bool = not _clean_look
+	_name_label.visible = show_ui
+	_class_badge.visible = show_ui and _class_label.text != ""
+	_weapon_badge.visible = show_ui and _weapon_label.text != ""
+	_solo_label.visible = show_ui and _has_solo and _solo_label.text != ""
+	_hp_label.visible = show_ui
+	_select_label.visible = show_ui and _selected
+	if _clean_look:
+		_shield_label.position = P2_CLEAN_SHIELD_POS
+		_shield_label.size = P2_CLEAN_SHIELD_SIZE
+		_shield_label.add_theme_font_size_override("font_size", P2_CLEAN_SHIELD_FONT)
+		_shield_label.add_theme_color_override("font_color", Color("#8fe3ff"))
+		_shield_label.add_theme_color_override("font_outline_color", Color(0.03, 0.05, 0.10, 0.95))
+		_shield_label.add_theme_constant_override("outline_size", 3)
+	else:
+		_shield_label.position = Vector2(TILE_W - 74.0, 0)
+		_shield_label.size = Vector2(68, NAME_H)
+		_shield_label.add_theme_font_size_override("font_size", 12)
+		_shield_label.add_theme_color_override("font_color", Color("#7ad7ff"))
+		_shield_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		_shield_label.add_theme_constant_override("outline_size", 4)
 
 
 func is_selected() -> bool:
@@ -415,6 +460,19 @@ func weapon_badge_text() -> String:
 	return _weapon_label.text if _weapon_label != null and _weapon_badge.visible else ""
 
 
+## PR8-b: 대청소 모드에서도 배지·이름의 값 자체는 확인할 수 있게 남긴다(표시 여부는 *_badge.visible).
+func class_badge_value() -> String:
+	return _class_label.text if _class_label != null else ""
+
+
+func weapon_badge_value() -> String:
+	return _weapon_label.text if _weapon_label != null else ""
+
+
+func name_text() -> String:
+	return _name_label.text if _name_label != null else ""
+
+
 # ───────────────────────── PR6: Phase 2 타일 표현 ─────────────────────────
 
 ## 스프라이트 표시 영역(타일 좌표). 기본은 SPRITE_AREA, Phase 2 는 발밑 중심 고정으로 P2_SPRITE_SCALE 배.
@@ -457,6 +515,7 @@ func shadow_expected_rect() -> Rect2:
 func set_p2_look(on: bool) -> void:
 	_ensure_built()
 	_p2_look = on
+	_clean_look = on   # PR8-b: Phase 2 타일은 대청소 모드(스프라이트·그림자·얇은 HP 바만) 기본
 	if on:
 		_ensure_shadow()
 		_tile_mode = TILE_MODE_PREP if _tile_mode == TILE_MODE_CLASSIC else _tile_mode
@@ -477,6 +536,7 @@ func set_p2_look(on: bool) -> void:
 	if on:
 		set_sprite_zoom(_sprite_zoom)
 		_apply_label_align()
+		_apply_clean_visibility()
 	_stop_idle()
 	_start_idle()
 
@@ -501,6 +561,8 @@ func _apply_p2_layout(on: bool) -> void:
 		_hp_label.add_theme_color_override("font_color", P2_HP_FONT_COLOR)
 		_hp_label.add_theme_color_override("font_outline_color", P2_HP_OUTLINE_COLOR)
 		_hp_label.add_theme_constant_override("outline_size", P2_HP_OUTLINE_SIZE)
+		_hp_fill.set_corner_radius_all(3)
+		_hp_bar.add_theme_stylebox_override("background", _hp_back_style(3))
 		if _shadow != null:
 			_reset_shadow_to_home()
 	else:
@@ -530,6 +592,13 @@ func _name_back_style() -> StyleBoxFlat:
 	nb.content_margin_top = 0.0
 	nb.content_margin_bottom = 0.0
 	return nb
+
+
+func _hp_back_style(radius: int) -> StyleBoxFlat:
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(0.06, 0.08, 0.14, 0.75)
+	back.set_corner_radius_all(radius)
+	return back
 
 
 ## 타일 모드: "prep"(은은한 카드·발판) / "battle"(카드·발판 숨김, 그림자만). Phase 2 look 이 꺼져 있으면 무시.
@@ -631,10 +700,12 @@ func _apply_label_align() -> void:
 		_name_label.position.x = lx
 		_hp_bar.position.x = TILE_W - 8.0 - P2_HP_BAR_W
 		_hp_label.position.x = TILE_W - 8.0 - P2_HP_BAR_W
+		_shield_label.position.x = TILE_W - 8.0 - P2_CLEAN_SHIELD_SIZE.x
 	else:
 		_name_label.position.x = 6.0
 		_hp_bar.position.x = P2_HP_BAR_POS.x
 		_hp_label.position.x = P2_HP_BAR_POS.x
+		_shield_label.position.x = P2_CLEAN_SHIELD_POS.x
 
 
 func _ensure_shadow() -> void:

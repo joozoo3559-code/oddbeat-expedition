@@ -184,7 +184,7 @@ func _count_floats(v) -> int:
 
 func _t_data() -> void:
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/phase2_data.json"))
-	check(int(raw["schema_version"]) == 2 and str(raw["rules_revision"]) == "pr8a_proposal_01", "데이터: schema 2 · rules_revision pr8a_proposal_01 유지")
+	check(int(raw["schema_version"]) == 2 and str(raw["rules_revision"]) == "pr8b_chain_classes_01", "데이터: schema 2 · rules_revision pr8b_chain_classes_01 유지")
 	check(d["regions"].size() == 3 and d["encounters"].size() == 12 and d["modes"].size() == 2 and d["enemies"].size() == 4 and d["qa_fixtures"].size() == 19, "데이터: regions 3 · encounters 12 · modes 2 · enemies 4 · qa_fixtures 19 불변")
 	check(_count_floats(d) == 0, "데이터: float 0개(정수만)")
 	check(d["modes"][0]["id"] == "demo" and d["modes"][0]["encounter_ids"] == DEMO_IDS and int(d["modes"][0]["party_cap"]) == 4, "데이터: demo = frost_01..04 + ash_01..04, 정원 4")
@@ -252,7 +252,9 @@ func _t_core_eight() -> void:
 	rr.auto_place(r3)
 	rr.begin_battle(r3)
 	var f8: Dictionary = rr.finish_battle(pr, r3, "WIN", [])
-	check(f8["next"] == "SETTLE" and int(pr["shard"]) == 30 and bool(r3["settled"]), "코어: E8 승리 → 정산 30 (6+3×8)")
+	check(f8["next"] == "BOSS_CHOICE" and bool(r3["boss_cleared"]) and int(pr["shard"]) == 0, "코어(PR8-b): E8 승리 → 보스 격파 선택(보상 확정·지급 전)")
+	var f8b: Dictionary = rr.choose_settle(pr, r3)
+	check(f8b["ok"] and int(pr["shard"]) == 30 and bool(r3["settled"]), "코어: E8 승리 + 정산하고 끝 → 정산 30 (6+3×8)")
 	# 8전투 프리뷰 위협(지역 배율은 데이터 그대로)
 	check(pv.threat("ash_04", 1)["enemy_hp_pct"] == 100 and int(pv.threat("ash_04", 4)["region_hp_pct"]) == 130, "코어: E8 위협 — 지역 HP 배율 130 · 숨은 보정 없음")
 	var t4: int = int(pv.threat("frost_04", 4)["total_hp"])
@@ -456,11 +458,13 @@ func _t_flow_eight() -> void:
 		b._finish_battle("WIN")
 		check(b.screen == "RESULT" and bg_path(b) == want_bg, "E%d: 결과 배경 유지" % e)
 		var last: bool = e == 8
-		check(b.result_button.visible and b.result_button.text == ("정산 보기" if last else "보상 받기"), "E%d: 결과 버튼 `%s`" % [e, "정산 보기" if last else "보상 받기"])
+		check(b.result_button.visible and b.result_button.text == ("보상 확정" if last else "보상 받기"), "E%d: 결과 버튼 `%s`" % [e, "보상 확정" if last else "보상 받기"])
 		b.apply_result()
 		results.append("WIN")
 		if last:
-			check(b.screen == "SETTLE" and bool(b.run["settled"]) and str(b.run["phase"]) == "END", "E8 승리 → 정산(SETTLE)")
+			check(b.screen == "BOSS_CHOICE" and b.boss_settle_button != null and b.boss_deeper_button != null, "E8 승리 → [정산하고 끝] vs [한 층 더] (PR8-b)")
+			b.choose_boss_settle()
+			check(b.screen == "SETTLE" and bool(b.run["settled"]) and str(b.run["phase"]) == "END", "E8 승리 → 정산하고 끝 → 정산(SETTLE)")
 			break
 		check(b.screen == "REWARD" and int(b.run["e"]) == e, "E%d 승리 → 여관(REWARD) · 아직 e=%d" % [e, e])
 		# 여관: 서리 고개(E1~E4) / 잿불 숲(E5~E7) 분위기 + 같은 진행 라벨
@@ -540,9 +544,9 @@ func _t_sprites_ui() -> void:
 	for eid in want.keys():
 		var v = b.views[eid]
 		check(v.sprite_path() == want[eid][0], "준비 타일 %s: 종족 도트 %s (%s)" % [eid, want[eid][0].get_file(), v.sprite_path().get_file()])
-		check(v.class_badge_text() == want[eid][1] and v.weapon_badge_text() == want[eid][2], "준비 타일 %s: 직업 배지 `%s` · 장비 배지 `%s` (%s/%s)" % [eid, want[eid][1], want[eid][2], v.class_badge_text(), v.weapon_badge_text()])
+		check(v.class_badge_value() == want[eid][1] and v.weapon_badge_value() == want[eid][2] and not v._class_badge.visible and not v._weapon_badge.visible, "준비 타일 %s(PR8-b 대청소): 배지 값 `%s`/`%s` 유지 · 화면에는 숨김 (%s/%s)" % [eid, want[eid][1], want[eid][2], v.class_badge_text(), v.weapon_badge_text()])
 	check(b.views["a_gw"].sprite_path() != WARRIOR_PNG, "준비 타일: 고블린 전사는 warrior.png(수염 아저씨)가 아님")
-	check(b.views["a_hh"].class_badge_text() == "힐" and b.views["a_em"].class_badge_text() != b.views["a_dr"].class_badge_text(), "준비 타일: 직업 배지 글자가 직업마다 다름")
+	check(b.views["a_hh"].class_badge_value() == "힐" and b.views["a_em"].class_badge_value() != b.views["a_dr"].class_badge_value(), "준비 타일: 직업 배지 값이 직업마다 다름")
 	# 타일 안에서 직업/장비 배지가 다른 요소와 겹치지 않음(로컬 좌표)
 	var uv = b.views["a_gw"]
 	var cb: Rect2 = Rect2(uv._class_badge.position, uv._class_badge.size)
@@ -559,7 +563,7 @@ func _t_sprites_ui() -> void:
 	check(b.screen == "BATTLE" and bg_path(b) == BG_EMBER, "스프라이트(전투): E5 전투 배경 잿불 숲")
 	for eid in want.keys():
 		var v2 = b.views[eid]
-		check(v2.sprite_path() == want[eid][0] and v2.class_badge_text() == want[eid][1] and v2.weapon_badge_text() == want[eid][2], "전투 타일 %s: 종족 도트 + 직업/장비 배지" % eid)
+		check(v2.sprite_path() == want[eid][0] and v2.class_badge_value() == want[eid][1] and v2.weapon_badge_value() == want[eid][2] and not v2._class_badge.visible and not v2._weapon_badge.visible, "전투 타일 %s(대청소): 종족 도트 + 배지 값 · 이름/배지는 숨김" % eid)
 	for k in b.views.keys():
 		if str(k).begins_with("e_"):
 			check(b.views[k].class_badge_text() == "" and b.views[k].sprite_path().find("enemy_") >= 0, "전투 타일 %s: 적은 직업 배지 없음 · 적 스프라이트 그대로" % k)
@@ -707,9 +711,11 @@ func _t_real_playback() -> void:
 		ticks += 10
 		await process_frame
 	check(b.screen == "RESULT" and ticks > 0, "재생: E8 전투가 결과까지 재생됨 (%s · 틱 ~%d)" % [b.outcome, ticks])
-	check(bg_path(b) == BG_EMBER and b.result_button.text == "정산 보기", "재생: 결과 화면도 잿불 숲 · `정산 보기`")
+	check(bg_path(b) == BG_EMBER and b.result_button.text == "보상 확정", "재생: 결과 화면도 잿불 숲 · `보상 확정`")
 	b.result_button.pressed.emit()
-	check(b.screen == "SETTLE" and bool(b.run["settled"]), "재생: `정산 보기` → SETTLE")
+	check(b.screen == "BOSS_CHOICE" and b.boss_settle_button != null, "재생: `보상 확정` → [정산하고 끝] vs [한 층 더]")
+	b.choose_boss_settle()
+	check(b.screen == "SETTLE" and bool(b.run["settled"]), "재생: `정산하고 끝` → SETTLE")
 	b.lobby_button.pressed.emit()
 	b.queue_free()
 	audio.queue_free()
