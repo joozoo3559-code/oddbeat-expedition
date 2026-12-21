@@ -1187,17 +1187,23 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(tr)
 	if _is_pr8_unit(u):
-		# PR8-c: 후보 카드는 랜덤 이름 · 외형(임시 도트) · 소질 · 성향만 표시 (직업·무기·기량·등급·수치 숨김)
+		# PR8-c: 후보 카드는 랜덤 이름 · 외형(임시 도트) · 성향 · 소질 · 무기만 표시 (직업·기량·등급·수치 숨김)
 		var nm: String = _unit_name(u)
 		var name_l := _label(p, nm, 28, TH_GOLD_BRIGHT, Vector2(14, 170), w - 28.0, 38)
 		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_l.name = "CandName"
-		var tal_l := _label(p, T("pr8_talent_line", {"t": _talent_label(u)}), 20, Color("#eaf2ff"), Vector2(14, 214), w - 28.0, 30)
-		tal_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		tal_l.name = "TalentLabel"
-		var per_l := _label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 18, Color("#cfe0ff"), Vector2(14, 250), w - 28.0, 28)
+		# 주경님 지정 순서: 이름 → 성향 → 소질 → (무기를 들고 있으면) 무기 (툴팁 1줄 설명은 호버 영역이 그대로 보여 준다)
+		var per_l := _label(p, T("pr8_cand_pers_line", {"p": _label_of("personalities", str(u["personality_id"]))}), 20, Color("#cfe0ff"), Vector2(14, 210), w - 28.0, 29)
 		per_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		per_l.name = "PersLabel"
+		var tal_l := _label(p, T("pr8_cand_talent_line", {"t": _talent_label(u)}), 20, Color("#eaf2ff"), Vector2(14, 244), w - 28.0, 29)
+		tal_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tal_l.name = "TalentLabel"
+		var wid: String = str(u.get("gear", {}).get("weapon_id", ""))
+		if wid != "":
+			var wpn_l := _label(p, T("pr8_cand_weapon_line", {"w": _label_of("weapons", wid)}), 20, Color("#dfe8ff"), Vector2(14, 278), w - 28.0, 29)
+			wpn_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			wpn_l.name = "WeaponLabel"
 	else:
 		_card_badges(p, u, Vector2(12, 14), Vector2(w - 12.0 - 38.0, 14), Vector2(38, 32), 18)
 		_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}), 21, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(14, 158), w - 28)
@@ -1217,8 +1223,8 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 		p.add_child(b)
 		cand_buttons[cid] = {"panel": p, "button": b}
 	if clickable and _is_pr8_unit(u):
-		var t_tip: Control = _hover_tip_zone(p, cid, Vector2(10, 214), Vector2(w - 20.0, 30), _talent_desc(u), "TalentTip")
-		var p_tip: Control = _hover_tip_zone(p, cid, Vector2(10, 250), Vector2(w - 20.0, 28), _pers_tip(u), "PersTip")
+		var t_tip: Control = _hover_tip_zone(p, cid, Vector2(10, 244), Vector2(w - 20.0, 29), _talent_desc(u), "TalentTip")
+		var p_tip: Control = _hover_tip_zone(p, cid, Vector2(10, 210), Vector2(w - 20.0, 29), _pers_tip(u), "PersTip")
 		cand_tips[cid] = {"talent": t_tip, "personality": p_tip}
 	return p
 

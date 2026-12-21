@@ -73,7 +73,8 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	## PR8-c: 단순 시작(3장 중 1명) · 랜덤 이름 · 안내 문구 3줄 · 소질/성향 툴팁
 	"pr8_draft_title", "pr8_guide_accessory", "pr8_guide_swap",
 	"pr8_pers_tip_sociopath", "pr8_pers_tip_empath", "pr8_pers_tip_coward", "pr8_pers_tip_greedy", "pr8_pers_tip_impulsive", "pr8_pers_tip_cautious",
-	"pr8_roster_chip_name", "pr8_card_title_name"]
+	"pr8_roster_chip_name", "pr8_card_title_name",
+	"pr8_cand_pers_line", "pr8_cand_talent_line", "pr8_cand_weapon_line"]
 ## PR8-a: 공통 전투 이벤트 버스 훅 8종(순서 고정)
 const PR8_HOOKS: Array = ["on_attack_hit", "on_damage_taken", "on_heal", "on_shield_gained",
 	"on_shield_broken", "on_mark_applied", "on_kill", "on_bonus_damage"]

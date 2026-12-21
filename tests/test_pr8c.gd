@@ -185,6 +185,7 @@ func _t_data_contract() -> void:
 	check(str(ut.get("pr8_class_hint", "")) == "{t} · {w} 숙련 {n}/{req}", "ui_text: 전직 힌트 형식 `{t} · {w} 숙련 {n}/{req}` 유지")
 	check(str(ut.get("pr8_draft_title", "")) == "함께 떠날 동료를 골라요", "ui_text: 단순 시작 후보 제목")
 	var new_keys: Array = ["pr8_draft_title", "pr8_guide_accessory", "pr8_guide_swap", "pr8_roster_chip_name", "pr8_card_title_name",
+		"pr8_cand_pers_line", "pr8_cand_talent_line", "pr8_cand_weapon_line",
 		"pr8_pers_tip_sociopath", "pr8_pers_tip_empath", "pr8_pers_tip_coward", "pr8_pers_tip_greedy", "pr8_pers_tip_impulsive", "pr8_pers_tip_cautious"]
 	var reg_ok: bool = true
 	for k in new_keys:
@@ -433,25 +434,34 @@ func _t_ui_start_3cards() -> void:
 		var card: Panel = b.cand_buttons[cid]["panel"]
 		var labels: Array = _labels_of(card)
 		var want_name: String = str(c["name"])
-		var want_t: String = "소질 " + str(dd_label(str(c["talent_id"])))
-		var want_p: String = "성향 " + str(pers_label(str(c["personality_id"])))
+		var want_t: String = "소질 : " + str(dd_label(str(c["talent_id"])))
+		var want_p: String = "성향 : " + str(pers_label(str(c["personality_id"])))
+		var want_w: String = "무기 : " + str(W_LABEL[str(c["gear"]["weapon_id"])])
 		var has_sprite: bool = false
 		for ch in card.get_children():
 			if ch is TextureRect and (ch as TextureRect).texture != null:
 				has_sprite = true
-		if labels.size() != 3 or not labels.has(want_name) or not labels.has(want_t) or not labels.has(want_p) or not has_sprite:
+		if labels.size() != 4 or labels.size() > 0 and labels[0] != want_name or labels.size() > 1 and labels[1] != want_p or labels.size() > 2 and labels[2] != want_t or labels.size() > 3 and labels[3] != want_w or not has_sprite:
 			cards_ok = false
 			detail += "[%s labels=%s sprite=%s] " % [cid, str(labels), str(has_sprite)]
-		# 최소 정보: 직업·무기·기량·등급·슬롯·배지 없음
+		# 주경님 지정 순서: 이름 → 성향 → 소질 → 무기 (y좌표도 내려가는 순서)
+		var nm_n = _find_named(card, "CandName")
+		var ps_n = _find_named(card, "PersLabel")
+		var tl_n = _find_named(card, "TalentLabel")
+		var wp_n = _find_named(card, "WeaponLabel")
+		if not (nm_n is Label and ps_n is Label and tl_n is Label and wp_n is Label) or not (nm_n.position.y < ps_n.position.y and ps_n.position.y < tl_n.position.y and tl_n.position.y < wp_n.position.y):
+			cards_ok = false
+			detail += "[%s 순서어긋남] " % cid
+		# 최소 정보: 직업·기량·등급·슬롯·배지 없음 (무기는 `무기 : {이름}` 한 줄만)
 		var joined: String = "\n".join(labels)
 		if joined.find("기량") >= 0 or joined.find("등급") >= 0 or joined.find("장비") >= 0 or joined.find("[무기") >= 0 or joined.find("[장신구") >= 0:
 			cards_ok = false
 			detail += "[%s 상세노출] " % cid
 		var rl: String = ROLE_LABEL[ROLE_OF_WEAPON[str(c["gear"]["weapon_id"])]]
-		if joined.find(rl) >= 0 or joined.find(W_LABEL[str(c["gear"]["weapon_id"])]) >= 0 or _find_named(card, "ClassBadge") != null or _find_named(card, "WeaponBadge") != null:
+		if joined.find(rl) >= 0 or _find_named(card, "ClassBadge") != null or _find_named(card, "WeaponBadge") != null:
 			cards_ok = false
-			detail += "[%s 직업/무기노출] " % cid
-	check(cards_ok, "후보 카드(PR8-c): 랜덤 이름 · 외형 · 소질 · 성향만 (직업·무기·기량·등급·배지 숨김) %s" % detail)
+			detail += "[%s 직업/배지노출] " % cid
+	check(cards_ok, "후보 카드(PR8-c): 이름 → 성향 : → 소질 : → 무기 : 순서 4줄만 (직업·기량·등급·배지 숨김) %s" % detail)
 	# 호버 툴팁: 소질·성향 각각 1줄 설명
 	var tips: Dictionary = b.cand_tips[cands[0]["entity_id"]]
 	var tz: Control = tips["talent"]
