@@ -1126,7 +1126,9 @@ func _t_ui() -> void:
 	check(b.new_button.text == "새 원정 시작" and not b.new_button.disabled, "UI: `새 원정 시작` 활성")
 	check(b.start_new_run(wseed) and b.screen == "DRAFT", "UI: 새 원정 → 시작 후보 화면")
 	check(b.cand_buttons.size() == 3 and b.confirm_button.disabled and b.find_button("선택 확정") != null, "UI: 시작 후보 3장 · 선택 전 `선택 확정` 비활성")
-	check(b.rr.start_run(rr.new_profile(), 1) != null and texts_have(b, "함께 시작할 동료를 골라요") and texts_have(b, "성향 ") and texts_have(b, "기량 0 · 등급 0") and texts_have(b, "장비 "), "UI: 후보 카드에 종족·직업·성향·장비·기량/등급")
+	var dc0: Dictionary = b.run["pending_candidates"][0]
+	check(texts_have(b, str(d["ui_text"]["pr8_draft_title"])) and texts_have(b, str(dc0["name"])) and texts_have(b, "소질 ") and texts_have(b, "성향 "), "UI(PR8-c): 후보 카드 — 랜덤 이름·소질·성향")
+	check(not texts_have(b, "기량 ") and not texts_have(b, "등급 ") and not texts_have(b, "장비 ") and not texts_have(b, "[무기 ") and not texts_have(b, "[장신구 "), "UI(PR8-c): 후보 카드에 직업·무기·기량·등급·상세 수치 없음")
 	scan(b, "시작 후보")
 	buttons_in_bounds(b, "시작 후보")
 	check(b.find_button("새 원정 시작") == null, "UI: 시작 후보 화면에는 로비 버튼 없음")
@@ -1304,7 +1306,7 @@ func _t_ui() -> void:
 	scan(b, "정산")
 	buttons_in_bounds(b, "정산")
 	b.lobby_button.pressed.emit()
-	check(b.screen == "LOBBY" and texts_have(b, "서리 조각 %d" % expect_total), "UI: `로비로 돌아가기` → 로비에 조각 반영")
+	check(b.screen == "TITLE" and b.find_button("게임 시작") != null and int(b.profile["shard"]) == expect_total, "UI(PR8-c): 정산 뒤 `타이틀로` → 타이틀(로비 건너뜀) · 조각 유지")
 	# 승리 30(E8) / 탈출 표시(구성 상태)
 	var pw: Array = run_at([unit("a_0001", "human", "W", "empath")], {"F2": "a_0001"}, 8, 7, 81)   # PR5: 마지막 전투 E8
 	b.profile = pw[0]

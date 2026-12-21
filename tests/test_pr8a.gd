@@ -821,15 +821,16 @@ func _t_ui_draft_prep() -> void:
 	b.show_title()
 	await process_frame
 	b.find_button("게임 시작").pressed.emit()
-	check(b.screen == "LOBBY", "UI 흐름: 타이틀 → 로비")
+	check(b.screen == "DRAFT" and b.cand_buttons.size() == 3, "UI 흐름(PR8-c): 타이틀 → 로비 건너뛰고 시작 후보 3장")
+	b.run = null
 	b.start_new_run(42)
 	await process_frame
 	check(b.screen == "DRAFT" and b.cand_buttons.size() == 3, "UI 흐름: 새 원정 → 시작 후보 3장")
 	var cands: Array = b.run["pending_candidates"]
 	var c0: Dictionary = cands[0]
 	var draft_txt: String = _joined(b)
-	check(draft_txt.find(str(dd_label(c0["talent_id"]))) >= 0 and draft_txt.find(ROLE_LABEL[str(c0["class_id"])]) >= 0, "시작 후보 카드: 소질·역할 표시")
-	check(draft_txt.find("[무기 ") >= 0 and draft_txt.find("[장신구 ") >= 0, "시작 후보 카드: [무기][장신구] 2슬롯 표시")
+	check(draft_txt.find(str(dd_label(c0["talent_id"]))) >= 0 and draft_txt.find(str(c0["name"])) >= 0, "시작 후보 카드(PR8-c): 랜덤 이름·소질 표시")
+	check(draft_txt.find(ROLE_LABEL[str(c0["class_id"])]) < 0 and draft_txt.find("[무기 ") < 0 and draft_txt.find("[장신구 ") < 0, "시작 후보 카드(PR8-c): 직업·무기·장신구 숨김")
 	var cid: String = str(c0["entity_id"])
 	b.cand_buttons[cid]["button"].pressed.emit()
 	await process_frame

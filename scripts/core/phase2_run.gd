@@ -547,9 +547,66 @@ func make_unit(entity_id: String, tuple: Dictionary, weapon_id: String = "") -> 
 	var mastery: Dictionary = {}
 	for wid in weapon_ids:
 		mastery[wid] = 0
-	return {"entity_id": entity_id, "talent_id": str(tuple.get("talent_id", "")), "personality_id": str(tuple.get("personality_id", "")),
+	var u: Dictionary = {"entity_id": entity_id, "talent_id": str(tuple.get("talent_id", "")), "personality_id": str(tuple.get("personality_id", "")),
 		"class_id": rules.role_id_for_weapon(w), "k": 0,
 		"gear": {"weapon_id": w, "xp": 0, "options": empty_options()}, "accessory_id": "", "mastery": mastery}
+	if str(tuple.get("name", "")) != "":
+		u["name"] = str(tuple["name"])
+	return u
+
+
+# ───────────────────────── PR8-c: 랜덤 이름 · 단순 시작 ─────────────────────────
+
+## PR8-c: 짧은 판타지풍 이름 풀(데이터 순서). 소질·성향·능력치와 무관하게 전용 난수로만 뽑는다.
+func name_pool() -> Array:
+	var out: Array = []
+	for n in rules.pr8.get("name_pool", []):
+		out.append(str(n))
+	return out
+
+
+func _name_rng(run: Dictionary):
+	if run.has("name_state") and typeof(run["name_state"]) == TYPE_INT:
+		var r = Rng.new(1, 0)
+		r.state = int(run["name_state"])
+		return r
+	return Rng.new(norm_seed(int(run["seed"])), int(data["rng"].get("name_salt", 0)))
+
+
+## PR8-c: 대원 후보들에게 랜덤 이름을 붙인다. 파티(roster)와 지금 후보(pending_candidates) 안에서 중복 금지.
+## 이름은 전용 이름 난수(name_salt)로만 뽑아 소질·성향·무기·능력치와 무관하다. 같은 씨앗 → 같은 이름 순서.
+func assign_names(run: Dictionary, units: Array, include_pending: bool = true) -> void:
+	var pool: Array = name_pool()
+	if pool.is_empty():
+		return
+	var used: Dictionary = {}
+	for u in run.get("roster", []):
+		var nm: String = str(u.get("name", ""))
+		if nm != "":
+			used[nm] = true
+	if include_pending:
+		for c in run.get("pending_candidates", []):
+			var cn: String = str(c.get("name", ""))
+			if cn != "":
+				used[cn] = true
+	var r = _name_rng(run)
+	for u in units:
+		var picked: String = ""
+		for _try in range(pool.size()):
+			var c2: String = str(pool[r.uniform(pool.size())])
+			if not used.has(c2):
+				picked = c2
+				break
+		if picked == "":
+			for cand_n in pool:
+				if not used.has(str(cand_n)):
+					picked = str(cand_n)
+					break
+		if picked == "":
+			picked = str(pool[used.size() % pool.size()])
+		used[picked] = true
+		u["name"] = picked
+	run["name_state"] = r.state
 
 
 ## 무기 변경(교체·맞바꾸기) 뒤 파생 역할(class_id)을 무기의 기본 역할로 맞춘다.
@@ -593,7 +650,8 @@ func has_active_run(run) -> bool:
 
 
 ## 새 런(START_DRAFT). profile.next_run_serial 을 올린다. 호출자가 활성 런 유무를 먼저 확인한다.
-func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo") -> Dictionary:
+## PR8-c simple_start=true: 단순 시작 — 시작 후보는 기본 3장, 선택은 1명(노드 해금과 무관), 랜덤 이름 부여.
+func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo", simple_start: bool = false) -> Dictionary:
 	if not _mode_by_id.has(mode_id):
 		return _fail("DATA_MISSING_REF", "mode_id", mode_id, "알 수 없는 모드")
 	var seed_v: int = norm_seed(seed_in)
@@ -617,24 +675,35 @@ func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo") -> D
 		"next_unit_serial": 1, "combat_seed": 0, "outcome": "", "shard_gained": 0,
 		"coins": int(tavern["start_coins"]) + node_effect(snap, "start_coins_add"), "rerolls_used": 0, "forge_used": 0,
 		"accessories": [], "boss_cleared": false, "extra_floor": 0, "extra_failed": false}
+	if simple_start:
+		run["simple_start"] = true
 	# PR8-b: 시작 시 장신구 1개 지급(전용 솔트·스트림 미소비 — 같은 씨앗이면 같은 장신구).
 	var acc_ids: Array = accessory_ids()
 	if not acc_ids.is_empty():
 		var ar = Rng.new(seed_v, int(data["rng"].get("accessory_salt", 0)))
-		run["accessories"].append(str(acc_ids[ar.uniform(acc_ids.size())]))
+		var start_acc: String = str(acc_ids[ar.uniform(acc_ids.size())])
+		run["accessories"].append(start_acc)
+		run["starter_accessory"] = start_acc
 	var salts: Dictionary = {"start": int(data["rng"]["start_salt"]), "recruit": int(data["rng"]["recruit_salt"]), "loot": int(data["rng"]["loot_salt"])}
 	for name in STREAMS:
 		var r = Rng.new(seed_v, int(salts[name]))
 		run["rng_states"][name] = r.state
 		run["rng_counts"][name] = 0
+	# PR8-c: 이름 전용 난수 상태(스트림 3종과 별개 · rng_counts 미소비)
+	run["name_state"] = Rng.new(seed_v, int(data["rng"].get("name_salt", 0))).state
 	var rng = _rng(run, "start")
-	run["pending_candidates"] = draw_candidates(rng, start_candidate_count(snap))
+	var draw_n: int = int(data["constants"]["default_candidates"]) if simple_start else start_candidate_count(snap)
+	run["pending_candidates"] = draw_candidates(rng, draw_n)
 	_store_rng(run, "start", rng)
+	assign_names(run, run["pending_candidates"], false)
 	return {"ok": true, "errors": [], "run": run}
 
 
 ## 시작 대원 선택 수 = 1 + (최대 인원 5명 해금이면 1). 런 시작 스냅샷만 읽는다.
+## PR8-c 단순 시작(simple_start)은 해금과 무관하게 항상 1명.
 func start_pick_count(run: Dictionary) -> int:
+	if bool(run.get("simple_start", false)):
+		return 1
 	return 1 + (1 if node_effect(run["meta_snapshot"], "party_cap_add") > 0 else 0)
 
 
@@ -662,6 +731,8 @@ func choose_start(run: Dictionary, cand_id: String, starter_weapon: String = "")
 			return _fail("DATA_BAD_ENUM", "starter_weapon", starter_weapon, "알 수 없는 장비")
 		weapon = starter_weapon
 	var unit: Dictionary = make_unit(_next_entity_id(run), cand, weapon)
+	if str(cand.get("name", "")) != "":
+		unit["name"] = str(cand["name"])   # PR8-c: 고른 후보의 랜덤 이름을 그대로 이어받는다
 	run["roster"].append(unit)
 	# 최대 인원 5명 해금이면 시작 대원을 2명 고른다: 남은 선택이 있으면 같은 후보 목록(고른 후보 제외)에서 계속 START_DRAFT
 	if run["roster"].size() < start_pick_count(run):
@@ -1415,6 +1486,7 @@ func _gen_recruit_candidates(run: Dictionary) -> void:
 	var rng = _rng(run, "recruit")
 	run["pending_candidates"] = draw_candidates(rng, recruit_candidate_count(run))
 	_store_rng(run, "recruit", rng)
+	assign_names(run, run["pending_candidates"], false)
 
 
 func can_recruit(run: Dictionary) -> bool:
@@ -1527,6 +1599,11 @@ func _validate_unit(u, path: String, errs: Array) -> void:
 	if id == "":
 		errs.append(_err("DATA_RANGE", path + ".entity_id", "", "entity_id 필요"))
 	var is_pr8: bool = u.has("talent_id")
+	if u.has("name"):
+		if typeof(u["name"]) != TYPE_STRING:
+			errs.append(_err("DATA_RANGE", path + ".name", id, "이름은 문자열"))
+		elif str(u["name"]).length() > 16:
+			errs.append(_err("DATA_RANGE", path + ".name", id, "이름은 16자 이하"))
 	if is_pr8:
 		# PR8-a 무직 용병: 소질·성향·무기(파생 역할)·장신구칸·무기별 숙련. 종족 없음.
 		var tid: String = str(u.get("talent_id", ""))
@@ -1645,6 +1722,13 @@ func validate_run(r) -> Array:
 		errs.append(_err("DATA_RANGE", "run.verify", rid, "bool 필요"))
 	if r.has("verify_floor") and (typeof(r["verify_floor"]) != TYPE_INT or int(r["verify_floor"]) < 0):
 		errs.append(_err("DATA_RANGE", "run.verify_floor", rid, "0 이상 정수"))
+	# PR8-c: 단순 시작 · 랜덤 이름 상태 · 시작 장신구(선택 키)
+	if r.has("simple_start") and typeof(r["simple_start"]) != TYPE_BOOL:
+		errs.append(_err("DATA_RANGE", "run.simple_start", rid, "bool 필요"))
+	if r.has("name_state") and (typeof(r["name_state"]) != TYPE_INT or int(r["name_state"]) < 1 or int(r["name_state"]) > MASK32):
+		errs.append(_err("DATA_RANGE", "run.name_state", rid, "state 는 1..4294967295 정수"))
+	if r.has("starter_accessory") and (typeof(r["starter_accessory"]) != TYPE_STRING or (str(r["starter_accessory"]) != "" and not rules.has_accessory(str(r["starter_accessory"])))):
+		errs.append(_err("DATA_BAD_ENUM", "run.starter_accessory", rid, "알 수 없는 시작 장신구"))
 	var snap = r.get("meta_snapshot", null)
 	if typeof(snap) != TYPE_DICTIONARY:
 		errs.append(_err("DATA_RANGE", "run.meta_snapshot", rid, "객체 필요"))

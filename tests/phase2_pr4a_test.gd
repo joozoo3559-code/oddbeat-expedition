@@ -898,7 +898,7 @@ func _t_ui() -> void:
 	check(played, "UI 잭팟: 잭팟 후보 시드 존재")
 	b2.queue_free()
 	audio.queue_free()
-	# 시작 드래프트 2명 UI
+	# PR8-c: 노드 로비를 숨긴 단순 시작 — unlock_party5 가 있어도 시작 후보 3장 중 1명 선택
 	var b3 = P2R.new()
 	b3.configure_paths(P_PATH, R_PATH)
 	root.add_child(b3)
@@ -908,17 +908,12 @@ func _t_ui() -> void:
 	b3.run = null
 	b3.show_lobby()
 	b3.start_new_run(61)
-	check(b3.screen == "DRAFT" and _has(b3, "동료 2명을 고르세요 (1/2)"), "UI 드래프트: `동료 2명을 고르세요 (1/2)`")
+	check(b3.screen == "DRAFT" and b3.cand_buttons.size() == 3 and _has(b3, "함께 떠날 동료를 골라요"), "UI 드래프트(PR8-c): 노드 해금과 무관하게 후보 3장 · 단순 시작")
 	var pick1: String = str(b3.run["pending_candidates"][0]["entity_id"])
 	b3.cand_buttons[pick1]["button"].pressed.emit()
 	b3.confirm_start()
-	check(b3.screen == "DRAFT" and b3.run["roster"].size() == 1 and _has(b3, "(2/2)") and b3.confirm_button.disabled and not b3.cand_buttons.has(pick1), "UI 드래프트: 첫 선택 후 DRAFT 유지 · 두 번째 카드 · 확정 비활성")
-	_in_bounds(b3, "드래프트 2/2")
-	var pick2: String = str(b3.run["pending_candidates"][0]["entity_id"])
-	b3.cand_buttons[pick2]["button"].pressed.emit()
-	b3.confirm_start()
-	check(b3.screen == "PREP" and b3.run["roster"].size() == 2, "UI 드래프트: 두 번째 확정 → 준비 · 대원 2명")
-	_in_bounds(b3, "준비(2인)")
+	check(b3.screen == "PREP" and b3.run["roster"].size() == 1 and b3.party_cap_label.text == "최대 인원 5명", "UI 드래프트(PR8-c): 1명 확정 → 준비 · 파티 정원 해금(5명)은 유지")
+	_in_bounds(b3, "준비(1인 · 정원 5)")
 	b3.queue_free()
 	b.queue_free()
 

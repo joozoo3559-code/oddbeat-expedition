@@ -324,12 +324,18 @@ func _t_title() -> void:
 	check(audio.is_muted() and b.find_button("소리 OFF") != null and b.find_button("소리 ON") == null, "타이틀: 소리 버튼 → `소리 OFF`")
 	b._sound_button.pressed.emit()
 	check(not audio.is_muted() and b.find_button("소리 ON") != null, "타이틀: 다시 누르면 `소리 ON`")
-	# 게임 시작 → 로비 + 서리 고개 배경 + 상단 바 복귀
+	# PR8-c: 게임 시작 → 노드 로비 건너뛰고 바로 시작 후보 3장 + 서리 고개 배경 + 상단 바 복귀
 	sb.pressed.emit()
 	await process_frame
-	check(b.screen == "LOBBY" and bg_path(b) == BG_FROST, "타이틀: `게임 시작` → LOBBY · 배경 frost_pass_bg.png")
-	check(b._dim.color.a > 0.5 and b._title_lbl.visible and b._progress_lbl.visible and b._shard_lbl.visible, "로비: 어두운 층 0.62 복귀 · 상단 라벨 복귀")
-	check(b.find_button("1막 클래식") != null and b.find_button("2막 체험") != null and b.find_button("새 원정 시작") != null, "로비: `1막 클래식` · `2막 체험` · `새 원정 시작` 그대로")
+	check(b.screen == "DRAFT" and b.run != null and b.cand_buttons.size() == 3 and b.cand_tips.size() == 3, "타이틀(PR8-c): `게임 시작` → 로비 건너뛰고 시작 후보 3장")
+	check(bg_path(b) == BG_FROST, "후보: 배경 frost_pass_bg.png")
+	check(b._dim.color.a > 0.5 and b._title_lbl.visible and b._progress_lbl.visible and b._shard_lbl.visible, "후보: 어두운 층 0.62 복귀 · 상단 라벨 복귀")
+	check(b.find_button("1막 클래식") == null and b.find_button("2막 체험") == null and b.find_button("새 원정 시작") == null, "후보(PR8-c): 숨긴 로비 버튼 보이지 않음")
+	check(not b.title_button.visible and b.find_button("타이틀로") == null, "시작 후보: `타이틀로` 숨김")
+	# 로비·노드 코드는 삭제하지 않고 보존 — 플레이 길에서는 우회되지만 직접 호출로 기존 화면 확인
+	b.show_lobby()
+	await process_frame
+	check(b.screen == "LOBBY" and b.find_button("1막 클래식") != null and b.find_button("2막 체험") != null and b.find_button("새 원정 시작") != null, "숨긴 로비 코드 보존: `show_lobby()` 로 기존 노드 화면 그대로")
 	check(b._bar_panel.get_theme_stylebox("panel") is StyleBoxFlat, "로비: 상단 바 판 복귀")
 	var tb = b.find_button("타이틀로")
 	check(tb != null and tb == b.title_button and tb.visible, "로비: `타이틀로` 버튼 보임")
@@ -343,18 +349,14 @@ func _t_title() -> void:
 	tb.pressed.emit()
 	await process_frame
 	check(b.screen == "TITLE" and bg_path(b) == BG_TITLE and b.find_button("게임 시작") != null, "로비: `타이틀로` → TITLE")
-	check(b.profile == profile_before, "타이틀 왕복: profile 불변")
-	# 런이 있어도 타이틀은 run 을 건드리지 않는다
-	b.find_button("게임 시작").pressed.emit()
-	b.start_new_run(51)
-	check(b.screen == "DRAFT" and b.run != null and not b.title_button.visible and b.find_button("타이틀로") == null, "시작 후보: `타이틀로` 숨김")
+	# 런이 있어도 타이틀은 run 을 건드리지 않는다 · `게임 시작` 은 진행 중 원정을 이어서
 	var run_ref = b.run
+	var serial_before: int = int(b.profile["next_run_serial"])
 	b.show_title()
 	check(b.screen == "TITLE" and b.run == run_ref and b.run["roster"].size() == 0, "타이틀: 진행 중 런(run)도 건드리지 않음")
 	b.find_button("게임 시작").pressed.emit()
-	check(b.screen == "LOBBY" and b.continue_button.visible and b.run == run_ref, "타이틀 → 로비: 진행 중 런 `이어서 하기` 유지")
+	check(b.screen == "DRAFT" and b.run == run_ref and int(b.profile["next_run_serial"]) == serial_before, "타이틀(PR8-c): `게임 시작` → 진행 중 원정 이어서(새 런 안 만듦)")
 	# 다른 화면에서는 `타이틀로` 가 안 보인다
-	b.continue_run()
 	b.cand_buttons[b.cand_buttons.keys()[0]]["button"].pressed.emit()
 	b.confirm_start()
 	check(b.screen == "PREP" and not b.title_button.visible and b.find_button("타이틀로") == null, "준비: `타이틀로` 숨김")
@@ -382,7 +384,7 @@ func _t_main_entry() -> void:
 	check(main._p2run != null and main._p2run_active and main._p2run.screen == "TITLE", "첫 진입: open_phase2_run(P, R, true) → TITLE")
 	check(bg_path(main._p2run) == BG_TITLE and main._p2run.find_button("게임 시작") != null, "첫 진입: 타이틀 배경 · `게임 시작`")
 	main._p2run.start_game_button.pressed.emit()
-	check(main._p2run.screen == "LOBBY", "첫 진입: `게임 시작` → LOBBY")
+	check(main._p2run.screen == "DRAFT" and main._p2run.cand_buttons.size() == 3, "첫 진입(PR8-c): `게임 시작` → 로비 건너뛰고 시작 후보 3장")
 	main.close_phase2_run()
 	await process_frame
 	check(main._p2run == null and not main._p2run_active and main._phase == "PREP", "첫 진입: 닫으면 1막 화면")
@@ -484,7 +486,7 @@ func _t_flow_eight() -> void:
 	check(texts_have(b, "클리어 8전투") and texts_have(b, "기본 6 + 클리어 8×3 = 30"), "정산 화면: 클리어 8전투 · 6 + 8×3 = 30")
 	buttons_in_bounds(b, "정산")
 	b.lobby_button.pressed.emit()
-	check(b.screen == "LOBBY" and bg_path(b) == BG_FROST and texts_have(b, "서리 조각 30"), "정산 → 로비: 서리 고개 배경 · 조각 30")
+	check(b.screen == "TITLE" and bg_path(b) == BG_TITLE and int(b.profile["shard"]) == 30, "정산(PR8-c): `타이틀로` → 타이틀(로비 건너뜀) · 조각 30 유지")
 	b.queue_free()
 	_cleanup()
 
@@ -583,17 +585,12 @@ func _t_sprites_ui() -> void:
 		check(_uses(card, UnitView.role_sprite_path_for(kinds[i][0])), "드래프트 카드(%s %s): 역할 도트 %s" % [kinds[i][0], kinds[i][1], UnitView.role_sprite_path_for(kinds[i][0]).get_file()])
 		if i > 0:
 			check(not _uses(card, WARRIOR_PNG), "드래프트 카드(%s): 전사 도트 아님" % kinds[i][0])
-		var cb2: Control = _find_named(card, "ClassBadge")
-		var wb2: Control = _find_named(card, "WeaponBadge")
-		check(cb2 != null and wb2 != null, "드래프트 카드(%s): 역할·장비 배지 노드" % kinds[i][0])
-		if cb2 != null and wb2 != null:
-			var clash: Array = []
-			for l in _labels_of(card, [cb2, wb2]):
-				if _wr(cb2).intersects(_wr(l)) or _wr(wb2).intersects(_wr(l)):
-					clash.append(l.text)
-			check(clash.is_empty() and not _wr(cb2).intersects(_wr(wb2)), "드래프트 카드(%s): 배지가 글자 줄·서로와 겹치지 않음 %s" % [kinds[i][0], str(clash)])
-			check(card.get_global_rect().encloses(_wr(cb2)) and card.get_global_rect().encloses(_wr(wb2)), "드래프트 카드(%s): 배지가 카드 안" % kinds[i][0])
-			check(_label_text(cb2) == ["전", "마", "궁"][i] and _label_text(wb2) == ["검", "지", "활"][i], "드래프트 카드(%s): 배지 글자 `%s`·`%s`" % [kinds[i][0], _label_text(cb2), _label_text(wb2)])
+		# PR8-c: 시작 후보 카드는 이름·외형·소질·성향만 — 역할/장비 배지 없음
+		check(_find_named(card, "ClassBadge") == null and _find_named(card, "WeaponBadge") == null, "드래프트 카드(%s): 직업·무기 배지 숨김(노드 없음)" % kinds[i][0])
+		var nm_l = _find_named(card, "CandName")
+		var tl_l = _find_named(card, "TalentLabel")
+		var pl_l = _find_named(card, "PersLabel")
+		check(nm_l is Label and (nm_l as Label).text == str(cands[i]["name"]) and tl_l is Label and (tl_l as Label).text.find("소질 ") == 0 and pl_l is Label and (pl_l as Label).text.find("성향 ") == 0, "드래프트 카드(%s): 랜덤 이름·소질·성향만" % kinds[i][0])
 	buttons_in_bounds(b, "드래프트(역할)")
 	# 여관 후보 카드(잿불 숲 분위기)
 	var prw: Dictionary = rr.new_profile()
