@@ -550,7 +550,7 @@ func _build_frame() -> void:
 	party_cap_label = _label(bar, "", 14, GOLD, Vector2(936, 13), 130, 24)
 	party_cap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	party_cap_label.visible = false
-	verify_exit_button = _compact_button(bar, T("run_btn_to_title"), Vector2(1010, 6), Vector2(120, 36), 12, exit_verify)
+	verify_exit_button = _compact_button(bar, T("run_btn_to_title"), Vector2(1140, 6), Vector2(120, 36), 12, exit_verify)   # PR8-c: 준비 화면 `최대 인원`(936~1066)·소리 버튼과 겹치지 않게 우측 끝으로
 	verify_exit_button.visible = false
 	var x: float = 870.0
 	for sp in [1.0, 2.0, 4.0]:

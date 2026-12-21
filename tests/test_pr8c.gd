@@ -676,6 +676,7 @@ func _t_ui_verify_retry() -> void:
 	check(b.screen == "PREP" and bool(b.run["verify"]) and str(b.run["run_id"]) == "verify_1", "검증 모드: 타이틀 → 같은 전투 준비")
 	check(b.guide_text == "" and (b.guide_label == null or not b.guide_label.visible), "검증 모드: 시작 장신구 안내는 뜨지 않음(검증 배너만)")
 	check(b.roster_buttons.size() == 4 and rr.all_placed(b.run), "검증 모드: 고정 파티 4인 배치")
+	check(not b.verify_exit_button.get_global_rect().intersects(b.party_cap_label.get_global_rect()) and not b.verify_exit_button.get_global_rect().intersects(b._sound_button.get_global_rect()) and b.verify_exit_button.get_global_rect().end.x <= 1280.0, "검증 모드: 상단 `타이틀로` 버튼이 `최대 인원`·소리 버튼과 겹치지 않고 화면 안")
 	# 첫 전투(기본 장비)
 	b.start_battle()
 	await process_frame
