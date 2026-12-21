@@ -247,6 +247,8 @@ func _play(seed_in: int, ranks: Dictionary, smart: bool) -> Array:
 				_reward_smart(run)
 			else:
 				_reward_random(run, seed_in)
+		elif f["next"] == "BOSS_CHOICE":
+			rr.choose_settle(p, run)   # PR8-b: 보스 격파 후 정산하고 끝
 	return res
 
 

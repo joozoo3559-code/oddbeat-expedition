@@ -121,7 +121,7 @@ func fx(id: String) -> Dictionary:
 # ───────────────────────── 1. 데이터 스키마·이름·표 ─────────────────────────
 
 func _t_data() -> void:
-	check(d["schema_version"] == 2 and d["rules_revision"] == "pr8a_proposal_01", "schema_version 2 / rules_revision")
+	check(d["schema_version"] == 2 and d["rules_revision"] == "pr8b_chain_classes_01", "schema_version 2 / rules_revision")
 	var counts: Dictionary = {"slots": 6, "classes": 4, "races": 4, "badges": 8, "personalities": 10, "personality_pairs": 5,
 		"tags": 5, "weapons": 4, "skills": 16, "option_defs": 4, "party_scaling": 6, "enemies": 4, "environments": 2,
 		"regions": 3, "encounters": 12, "modes": 2, "race_conflicts": 1}

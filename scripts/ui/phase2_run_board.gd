@@ -28,7 +28,21 @@ const FOOT_Y0 := 462.0              # 맨 뒷줄(1번 칸) 발바닥 월드 y �
 const FIELD_Y0 := 294.0             # = FOOT_Y0(462) - UnitView.P2_FOOT_Y(168). 타일(UnitView) top-left y
 const YSORT_Z_BASE := 10            # PR7: 유닛 z_index 밴드(10..) — _line_layer(40)·_fx_layer(50) 아래
 const YSORT_LIFT_Z := 39            # 돌진하는 타일 잠깐 맨 앞(같은 유닛 레이어 안) → 0.25초 뒤 Y-Sort z 복원
-const WARN_PILL_DY := -24.0         # PR7: 줄 불리 경고 pill 을 타일 맨 위(머리·이름) 위로
+const WARN_PILL_DY := -24.0         # (PR8-b 대청소: 평소에는 경고 pill 을 그리지 않는다 — 상수만 유지)
+## PR8-b UI 대청소: 평소 전투·준비 화면에는 스프라이트 + 발밑 그림자 + 얇은 HP 바만. 이름표·배지·경고 pill·상태 문구·연쇄 화살표·상극 X 를 그리지 않는다.
+## 클릭한 대원은 상단 오른쪽 고정 정보 카드 1칸(소질·성향·직업·[무기][장신구]·숙련·전직 조건 힌트)에 보여 준다.
+const CLEAN_FIELD := true
+const CARD_POS := Vector2(640, 82)
+const CARD_SIZE := Vector2(628, 200)
+const ROSTER_CHIP_X0 := 12.0
+const ROSTER_CHIP_Y0 := 84.0
+const ROSTER_CHIP_W := 196.0
+const ROSTER_CHIP_H := 34.0
+const ROSTER_CHIP_DX := 202.0
+const ROSTER_CHIP_DY := 38.0
+const ROSTER_CHIP_COLS := 3
+const CLASS_POPUP_POS := Vector2(400, 246)
+const CLASS_POPUP_SIZE := Vector2(480, 150)
 ## PR8-a: 같은 열에 3명 이상 몰릴 때 겹침 완화 — 줄별 가로 엇갈림(앞열 중간이 오른쪽) · 스프라이트 축소 · 가운데 줄 이름/HP 바 오른쪽 정렬
 const CROWD_MIN_UNITS := 3
 const CROWD_ZOOM := 0.86
@@ -152,6 +166,22 @@ var title_logo: Label                    # 타이틀 로고 `오프클래스`
 var selected_id: String = ""
 var swap_source_id: String = ""            # PR8-a: 무기 맞바꾸기 모드의 원본 대원
 var swap_button: Button
+var acc_button: Button                     # PR8-b: 장신구 바꾸기 버튼
+var acc_pick_for: String = ""              # PR8-b: 장신구 고르기 열린 대원
+var acc_pick_buttons: Dictionary = {}      # accessory_id(""=없음) -> Button
+var weapon_pick_for: String = ""           # PR8-b(검증 모드): 무기 바꾸기 열린 대원
+var weapon_pick_buttons: Dictionary = {}   # weapon_id -> Button
+var card_panel: Panel                      # PR8-b: 고정 정보 카드 1칸
+var card_title: Label
+var verify_button: Button                  # 타이틀 `검증 모드`
+var verify_exit_button: Button             # 검증 모드에서 로비로 나가기
+var boss_settle_button: Button             # 보스 격파 후 `정산하고 끝`
+var boss_deeper_button: Button             # 보스 격파 후 `한 층 더`
+var boss_lines: Array = []
+var class_popup_labels: Array = []         # 전직 해금 팝업 라벨(테스트·스크린샷 확인용)
+var class_popup_panel: Panel = null
+var _verify_backup_run = null             # 검증 모드 들어가기 전 활성 런 복원용
+var _popup_seq: int = 0                    # 연계 팝업 세로 엇갈림
 var runner = null
 var preview: Dictionary = {}
 var cells: Dictionary = {}
@@ -312,6 +342,25 @@ func _talent_desc(u: Dictionary) -> String:
 	return str(ui.get(dk, ""))
 
 
+## 표시용 직업명: 활성 1차 전직이 있으면 전직 이름(예: 마검사), 없으면 무기 기본 역할명.
+func _class_display(u: Dictionary) -> String:
+	if _is_pr8_unit(u) and rr != null:
+		return rr.class_display_of(u)
+	return _class_label(str(u.get("class_id", "")))
+
+
+func _acc_label(acc_id: String) -> String:
+	if acc_id == "":
+		return T("pr8_slot_empty")
+	var ad: Dictionary = rr.rules.accessory_of(acc_id)
+	return str(ad.get("label", acc_id))
+
+
+func _acc_desc(acc_id: String) -> String:
+	var ad: Dictionary = rr.rules.accessory_of(acc_id)
+	return str(ui.get(str(ad.get("desc_key", "")), ""))
+
+
 func _mastery_of(u: Dictionary, weapon_id: String) -> int:
 	var m = u.get("mastery", {})
 	return int(m.get(weapon_id, 0)) if typeof(m) == TYPE_DICTIONARY else 0
@@ -371,6 +420,20 @@ func _button(parent: Node, text: String, pos: Vector2, sz: Vector2, font: int, c
 	_style_button(b)
 	b.pressed.connect(cb)
 	parent.add_child(b)
+	return b
+
+
+## PR8-b: 작은 버튼(대원 칩·카드 버튼·고르기 버튼) — 글자 줄 높이가 커서(한글 폰트 3배) 위/아래 여백 0 + 요청 크기 유지.
+func _compact_button(parent: Node, text: String, pos: Vector2, sz: Vector2, font: int, cb: Callable) -> Button:
+	var b := _button(parent, text, pos, sz, font, cb)
+	for sn in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+		var st = b.get_theme_stylebox(sn)
+		if st != null:
+			st.content_margin_top = 1 if (sn == "pressed" or sn == "hover_pressed") else 0
+			st.content_margin_bottom = 0
+			st.content_margin_left = 4
+			st.content_margin_right = 4
+	b.size = sz
 	return b
 
 
@@ -478,6 +541,11 @@ func _build_frame() -> void:
 	_title_lbl = _label(bar, T("run_title"), 20, TH_GOLD_BRIGHT, Vector2(14, 8))
 	_progress_lbl = _label(bar, "", 20, GOLD, Vector2(250, 8), 340)
 	_shard_lbl = _label(bar, "", 18, Color("#bfe6ff"), Vector2(640, 10), 220)
+	party_cap_label = _label(bar, "", 14, GOLD, Vector2(936, 13), 130, 24)
+	party_cap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	party_cap_label.visible = false
+	verify_exit_button = _compact_button(bar, T("run_btn_to_title"), Vector2(1010, 6), Vector2(120, 36), 12, exit_verify)
+	verify_exit_button.visible = false
 	var x: float = 870.0
 	for sp in [1.0, 2.0, 4.0]:
 		var sb := _button(bar, "%d×" % int(sp), Vector2(x, 6), Vector2(44, 36), 15, _on_speed.bind(sp))
@@ -522,10 +590,23 @@ func _clear_content() -> void:
 	badge_labels.clear()
 	bubble_labels.clear()
 	settle_lines.clear()
+	boss_lines.clear()
+	boss_settle_button = null
+	boss_deeper_button = null
+	acc_button = null
+	acc_pick_for = ""
+	acc_pick_buttons.clear()
+	weapon_pick_for = ""
+	weapon_pick_buttons.clear()
+	card_panel = null
+	card_title = null
+	class_popup_labels.clear()
+	class_popup_panel = null
 	confirm_button = null
 	swap_button = null
 	swap_source_id = ""
 	start_game_button = null
+	verify_button = null
 	title_logo = null
 	new_button = null
 	continue_button = null
@@ -551,7 +632,6 @@ func _clear_content() -> void:
 	loot_title_label = null
 	loot_card = null
 	loot_preview_labels.clear()
-	party_cap_label = null
 	snatch_label = null
 	empath_pill = null
 	party_full_label = null
@@ -582,9 +662,16 @@ func _topbar(mode: String) -> void:
 	_sound_button.text = T("run_sound_off") if _audio != null and _audio.has_method("is_muted") and _audio.is_muted() else T("run_sound_on")
 	classic_button.visible = mode == "LOBBY"
 	preview_button.visible = mode == "LOBBY"
+	party_cap_label.visible = mode == "PREP"
+	verify_exit_button.visible = run != null and bool(run.get("verify", false)) and mode != "TITLE"
 	_progress_lbl.text = ""
-	if run != null and (mode == "PREP" or mode == "BATTLE" or mode == "RESULT" or mode == "REWARD"):
-		_progress_lbl.text = T("run_progress", {"region": rr.region_label_for(run), "e": int(run["e"]), "n": rr.final_battle_no(run)})
+	if run != null and (mode == "PREP" or mode == "BATTLE" or mode == "RESULT" or mode == "REWARD" or mode == "BOSS_CHOICE"):
+		if bool(run.get("verify", false)):
+			_progress_lbl.text = T("pr8_verify_progress")
+		elif bool(run.get("boss_cleared", false)):
+			_progress_lbl.text = T("pr8_progress_extra", {"region": rr.region_label_for(run), "n": rr.floor_level(run)})
+		else:
+			_progress_lbl.text = T("run_progress", {"region": rr.region_label_for(run), "e": int(run["e"]), "n": rr.final_battle_no(run)})
 	_shard_lbl.text = T("run_shard", {"n": int(profile["shard"])})
 	_banner.text = "" if on_title else message
 	_apply_region_theme(mode)
@@ -598,7 +685,7 @@ func _apply_region_theme(mode: String) -> void:
 	if mode == "TITLE":
 		path = BG_TITLE
 		alpha = DIM_ALPHA_TITLE
-	elif run != null and (mode == "PREP" or mode == "BATTLE" or mode == "RESULT" or mode == "REWARD"):
+	elif run != null and (mode == "PREP" or mode == "BATTLE" or mode == "RESULT" or mode == "REWARD" or mode == "BOSS_CHOICE"):
 		path = str(REGION_BG.get(rr.region_id_for(run), BG_DEFAULT))
 	var tex: Texture2D = UnitView.load_sprite(path)
 	if tex != null and _bg.texture != tex:
@@ -607,6 +694,8 @@ func _apply_region_theme(mode: String) -> void:
 
 
 func _save() -> bool:
+	if run != null and typeof(run) == TYPE_DICTIONARY and bool(run.get("verify", false)):
+		return true   # 검증 모드는 저장본을 건드리지 않는다
 	var s: Dictionary = rr.save_state(profile, run, profile_path, run_path)
 	if not s["ok"]:
 		message = "저장 실패: %s" % str(s["errors"][0]["message"])
@@ -669,6 +758,42 @@ func show_title() -> void:
 	title_logo.add_theme_constant_override("shadow_offset_x", 4)
 	title_logo.add_theme_constant_override("shadow_offset_y", 5)
 	start_game_button = _button(_content, T("run_btn_start_game"), Vector2((1280.0 - TITLE_BTN_SIZE.x) * 0.5, TITLE_BTN_Y), TITLE_BTN_SIZE, 26, start_game)
+	# PR8-b: 외부 재미 검증 모드 — 같은 전투·같은 운으로 장비만 바꿔 다시 도전하는 작은 진입 버튼
+	verify_button = _compact_button(_content, T("pr8_verify_btn"), Vector2((1280.0 - 220.0) * 0.5, TITLE_BTN_Y + TITLE_BTN_SIZE.y + 16.0), Vector2(220, 46), 16, start_verify)
+	verify_button.name = "VerifyButton"
+
+
+## PR8-b: 검증 모드 시작(타이틀의 `검증 모드`). 활성 런이 있으면 복원용으로 비켜 둔다. 프로필·저장본은 건드리지 않는다.
+func start_verify() -> void:
+	if screen != "TITLE":
+		return
+	var r: Dictionary = rr.start_verify_run(profile)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return
+	if run != null and not (typeof(run) == TYPE_DICTIONARY and bool(run.get("verify", false))):
+		_verify_backup_run = run   # 이미 검증 모드로 들어와 있으면 원래 런 백업을 덮어쓰지 않는다
+	elif run == null:
+		_verify_backup_run = null
+	run = r["run"]
+	message = ""
+	selected_id = ""
+	swap_source_id = ""
+	acc_pick_for = ""
+	weapon_pick_for = ""
+	_sfx("click")
+	show_prep()
+
+
+## 검증 모드 종료 → 원래 활성 런(또는 없음)으로 돌아가 로비.
+func exit_verify() -> void:
+	if run == null or not bool(run.get("verify", false)):
+		return
+	run = _verify_backup_run
+	_verify_backup_run = null
+	message = ""
+	_sfx("click")
+	show_lobby()
 
 
 func start_game() -> void:
@@ -852,6 +977,8 @@ func continue_run() -> void:
 			show_draft()
 		"REWARD":
 			show_reward()
+		"BOSS_CHOICE":
+			show_boss_choice()
 		_:
 			show_prep()
 
@@ -1143,8 +1270,15 @@ func show_prep() -> void:
 	result_button = _button(_content, "", Vector2(640, 646), Vector2(340, 56), 22, apply_result)
 	result_button.visible = false
 	_threat = _label(_content, "", 13, Color("#b8c8e8"), Vector2(990, 646), 285, 66)
-	party_cap_label = _label(_content, "", 14, GOLD, Vector2(1164, 98), 112, 24)
-	_info = _label(_content, "", 14, INK, Vector2(520, 340), 240, 290)
+	_info = _label(_content, "", 11, INK, CARD_POS + Vector2(14, 30), CARD_SIZE.x - 28, 124)
+	_info.add_theme_constant_override("line_spacing", -15)
+	_info.z_index = 21
+	card_panel = _panel(_content, CARD_POS, CARD_SIZE, PANEL_FILL, PANEL_BORDER, 2)
+	card_panel.z_index = 20
+	card_panel.visible = false
+	card_title = _label(_content, "", 17, TH_GOLD_BRIGHT, CARD_POS + Vector2(14, -2), CARD_SIZE.x - 28, 24)
+	card_title.z_index = 21
+	card_title.visible = false
 	_result_label = _label(_content, "", 30, GOLD, Vector2(515, 300), 250, 120)
 	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_result_label.z_index = 60
@@ -1187,7 +1321,7 @@ func _make_ally_view(eid: String, sid: String) -> UnitView:
 		v.configure({"id": eid, "is_enemy": false, "slot": sid,
 			"body_color": str(UnitView.ROLE_BADGE_COLORS.get(cls, "#8fb4ff")),
 			"sprite": _ally_sprite_path(r),
-			"name": "%s %s" % [_class_label(cls), _talent_label(r)],
+			"name": "%s %s" % [_class_display(r), _talent_label(r)],
 			"weapon_icon": _weapon_icon(str(r["gear"]["weapon_id"])),
 			"class_id": cls, "class_icon": _class_icon(cls)})
 	else:
@@ -1308,19 +1442,16 @@ func _refresh_prep() -> void:
 		_set_message("미리보기 오류: %s" % str(preview["errors"]))
 		return
 	if placed_roster.size() != run["roster"].size():
-		preview["threat"] = pv.threat(enc_id, run["roster"].size())
+		preview["threat"] = pv.threat(enc_id, run["roster"].size(), rr.floor_level(run))
+	elif bool(run.get("boss_cleared", false)):
+		preview["threat"] = pv.threat(enc_id, run["roster"].size(), rr.floor_level(run))   # 한 층 더 보스 강화 반영
 	for sid in rr.slot_ids:
 		if slots_clean.has(sid):
 			_make_ally_view(str(slots_clean[sid]), sid)
 	for u in preview["units"]:
 		var v: UnitView = views[u["id"]]
 		v.refresh({"hp": u["max_hp"], "max_hp": u["max_hp"], "shield": 0})
-		var b: Dictionary = u["bubble"]
-		if str(b["text"]) != "":
-			v.set_solo_badge(str(b["text"]), _bubble_color(str(b["kind"])))
-			bubble_labels[u["id"]] = str(b["text"])
-		else:
-			v.clear_solo_badge()
+		v.clear_solo_badge()   # PR8-b: 상태 문구 pill 은 평소 숨김(대청소)
 		v.set_selected(selected_id == str(u["id"]))
 	_spawn_enemies_preview(enc_id)
 	_apply_y_sort()
@@ -1335,8 +1466,12 @@ func _refresh_prep() -> void:
 		_banner.text = T("run_place_hint") + "  " + T("run_need_place")
 	elif swap_source_id != "":
 		_banner.text = T("pr8_swap_pick")
+	elif acc_pick_for != "" or weapon_pick_for != "":
+		_banner.text = T("pr8_acc_pick") if acc_pick_for != "" else T("pr8_weapon_pick")
 	elif message != "":
 		_banner.text = message
+	elif bool(run.get("verify", false)):
+		_banner.text = T("pr8_verify_banner")
 	else:
 		_banner.text = T("run_prep_hint")
 
@@ -1394,55 +1529,25 @@ func _line(a: Vector2, b: Vector2, color: Color, w: float, kind: String) -> void
 	edge_nodes.append(l)
 
 
+## PR8-b UI 대청소: 평소에는 연쇄 화살표·상극 X·경고 pill·상태 말풍선을 그리지 않는다.
+## (규칙 판정·미리보기 데이터는 코어에 그대로 있고, 화면에는 캐릭터·그림자·얇은 HP 바와 정보 카드만 보여 준다.)
 func _draw_edges() -> void:
-	for e in preview["edges"]:
-		if not bool(e["occupied"]):
-			continue
-		var c: Vector2 = _edge_point(e)
-		var horizontal: bool = str(e["a"]).substr(1, 1) == str(e["b"]).substr(1, 1)
-		var axis: Vector2 = Vector2(1, 0) if horizontal else Vector2(0, 1)
-		var perp: Vector2 = Vector2(0, 1) if horizontal else Vector2(1, 0)
-		if e["kind"] == "red":
-			_line(c - axis * EDGE_RED_BAR_HALF, c + axis * EDGE_RED_BAR_HALF, RED, EDGE_RED_W, "red")
-			_line(c + Vector2(-EDGE_RED_X_HALF, -EDGE_RED_X_HALF), c + Vector2(EDGE_RED_X_HALF, EDGE_RED_X_HALF), RED, EDGE_RED_W, "red_x")
-			_line(c + Vector2(-EDGE_RED_X_HALF, EDGE_RED_X_HALF), c + Vector2(EDGE_RED_X_HALF, -EDGE_RED_X_HALF), RED, EDGE_RED_W, "red_x")
-		elif e["kind"] == "green":
-			var dirs: Array = e["dirs"]
-			for i in range(dirs.size()):
-				var dr: Dictionary = dirs[i]
-				var from_slot: String = str(_slot_of_entity.get(str(dr["from_id"]), ""))
-				var sgn: float = 1.0 if from_slot == str(e["a"]) else -1.0
-				var off: Vector2 = perp * (EDGE_GREEN_OFF if dirs.size() > 1 and i == 1 else (-EDGE_GREEN_OFF if dirs.size() > 1 else 0.0))
-				var p0: Vector2 = c + off - axis * EDGE_GREEN_HALF * sgn
-				var p1: Vector2 = c + off + axis * EDGE_GREEN_HALF * sgn
-				_line(p0, p1, GREEN, EDGE_GREEN_W, "green")
-				_line(p1, p1 - axis * EDGE_GREEN_HEAD * sgn + perp * EDGE_GREEN_HEAD, GREEN, EDGE_GREEN_W, "green_head")
-				_line(p1, p1 - axis * EDGE_GREEN_HEAD * sgn - perp * EDGE_GREEN_HEAD, GREEN, EDGE_GREEN_W, "green_head")
+	for n in edge_nodes:
+		_free_node(n)
+	edge_nodes.clear()
 
 
 func _draw_warnings() -> void:
-	for sid in preview["yellow_slots"]:
-		var pill := PanelContainer.new()
-		var st := StyleBoxFlat.new()
-		st.bg_color = YELLOW
-		st.set_corner_radius_all(8)
-		st.content_margin_left = 6
-		st.content_margin_right = 6
-		pill.add_theme_stylebox_override("panel", st)
-		pill.position = _slot_tile_pos(str(sid)) + Vector2(4, WARN_PILL_DY)
-		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var l := _label(pill, "▲ " + str(ui["warn_row"]), 13, Color("#2b2200"))
-		l.position = Vector2.ZERO
-		pill.set_meta("kind", "warn")
-		_line_layer.add_child(pill)
-		warn_nodes.append(pill)
+	for n in warn_nodes:
+		_free_node(n)
+	warn_nodes.clear()
 
 
 func _draw_badges() -> void:
 	for n in badge_labels:
 		_free_node(n)
 	badge_labels.clear()
-	if _badge_box == null:
+	if _badge_box == null or screen == "BATTLE":
 		return
 	for b in preview["badges"]:
 		var pill := PanelContainer.new()
@@ -1459,69 +1564,139 @@ func _draw_badges() -> void:
 		badge_labels.append(pill)
 
 
-## 가운데 패널: 보유자 카드(눌러서 선택) + 선택한 대원 상세 + (PR8) 무기 맞바꾸기 버튼.
+## PR8-b: 준비 화면 머리 — 좌측 상단 대원 칩(작게) + 선택한 대원의 고정 정보 카드 1칸(상단 오른쪽) + 카드 안 버튼.
 func _update_roster_panel() -> void:
 	for c in roster_buttons.values():
 		_free_node(c)
 	roster_buttons.clear()
+	for c in acc_pick_buttons.values():
+		_free_node(c)
+	acc_pick_buttons.clear()
+	for c in weapon_pick_buttons.values():
+		_free_node(c)
+	weapon_pick_buttons.clear()
 	if swap_button != null:
 		_free_node(swap_button)
 		swap_button = null
-	var y: float = 100.0
-	for u in run["roster"]:
-		var eid: String = str(u["entity_id"])
+	if acc_button != null:
+		_free_node(acc_button)
+		acc_button = null
+	for i in range(run["roster"].size()):
+		var u0: Dictionary = run["roster"][i]
+		var eid: String = str(u0["entity_id"])
 		var sid: String = str(_slot_of_entity.get(eid, ""))
 		var txt: String
-		if _is_pr8_unit(u):
-			var wid: String = str(u["gear"]["weapon_id"])
-			txt = T("pr8_roster_line", {"t": _talent_label(u), "r": _class_label(str(u["class_id"])), "s": _slot_display(sid),
-				"p": _label_of("personalities", str(u["personality_id"])), "w": _label_of("weapons", wid),
-				"m": _mastery_of(u, wid)})
+		if _is_pr8_unit(u0):
+			txt = T("pr8_roster_chip", {"s": _slot_display(sid), "t": _talent_label(u0)})
 		else:
-			var gs: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
-			txt = "%s · %s\n%s · %s · k%d g%d" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])),
-				_slot_display(sid), _label_of("personalities", str(u["personality_id"])), int(u["k"]), int(gs["g"])]
-		var b := _button(_content, txt, Vector2(520, y), Vector2(240, 54), 13, select_entity.bind(eid))
+			txt = "%s · %s" % [_slot_display(sid), _label_of("classes", str(u0["class_id"]))]
+		var col: int = i % ROSTER_CHIP_COLS
+		var row: int = int(floor(float(i) / float(ROSTER_CHIP_COLS)))
+		var b := _compact_button(_content, txt, Vector2(ROSTER_CHIP_X0 + float(col) * ROSTER_CHIP_DX, ROSTER_CHIP_Y0 + float(row) * ROSTER_CHIP_DY), Vector2(ROSTER_CHIP_W, ROSTER_CHIP_H), 11, select_entity.bind(eid))
 		b.toggle_mode = true
-		b.button_pressed = eid == selected_id
-		if swap_source_id == eid:
-			b.button_pressed = true
+		b.button_pressed = eid == selected_id or swap_source_id == eid
 		b.name = "Roster_" + eid
 		roster_buttons[eid] = b
-		y += 58.0
-	_info.text = _detail_text()
-	_info.position = Vector2(520, y + 6)
 	var sel_u: Dictionary = _r_of(selected_id) if selected_id != "" else {}
-	var has_swap: bool = not sel_u.is_empty() and _is_pr8_unit(sel_u)
-	var info_h: float = (592.0 if has_swap else 630.0) - (y + 6)
-	_info.size = Vector2(240, maxf(info_h, 40.0))
-	if has_swap:
-		var sb_text: String = T("pr8_swap_pick") if swap_source_id == selected_id else T("pr8_swap_btn")
-		swap_button = _button(_content, sb_text, Vector2(520, 598), Vector2(240, 32), 15, toggle_swap_mode)
-		swap_button.name = "SwapButton"
-		if str(run["phase"]) != "PREPARE":
-			swap_button.disabled = true
+	var has_sel: bool = not sel_u.is_empty()
+	if card_panel != null:
+		card_panel.visible = has_sel
+	if card_title != null:
+		card_title.visible = has_sel
+	if not has_sel:
+		acc_pick_for = ""
+		weapon_pick_for = ""
+		_info.position = CARD_POS + Vector2(10, 12)
+		_info.size = Vector2(CARD_SIZE.x - 20, 44)
+		_info.text = _detail_text()
+		return
+	var sid2: String = str(_slot_of_entity.get(selected_id, ""))
+	card_title.text = T("pr8_card_title", {"s": _slot_display(sid2), "r": _class_display(sel_u),
+		"t": _talent_label(sel_u) if _is_pr8_unit(sel_u) else _label_of("races", str(sel_u.get("race_id", "")))})
+	_info.position = CARD_POS + Vector2(14, 30)
+	_info.size = Vector2(CARD_SIZE.x - 28, 124)
+	_info.text = _detail_text()
+	if not _is_pr8_unit(sel_u):
+		return
+	var verify: bool = bool(run.get("verify", false))
+	var phase_ok: bool = str(run["phase"]) == "PREPARE"
+	var btn_y: float = CARD_POS.y + CARD_SIZE.y - 42.0
+	var btn_x: float = CARD_POS.x + 14.0
+	# 1) 검증 모드 무기 고르기(무기만 교체)
+	if weapon_pick_for == selected_id:
+		var ws: Array = rr.weapon_ids
+		var bw: float = (CARD_SIZE.x - 28.0 - 4.0 * float(ws.size() - 1)) / float(ws.size())
+		for i in range(ws.size()):
+			var w: String = str(ws[i])
+			var wb := _compact_button(_content, _label_of("weapons", w), Vector2(btn_x + float(i) * (bw + 4.0), btn_y), Vector2(bw, 38), 13, pick_weapon.bind(w))
+			wb.toggle_mode = true
+			wb.button_pressed = w == str(sel_u["gear"]["weapon_id"])
+			wb.name = "WeaponPick_" + w
+			weapon_pick_buttons[w] = wb
+		return
+	# 2) 장신구 고르기(가진 것 + 지금 장착 중인 것 + 없음)
+	if acc_pick_for == selected_id:
+		var opts: Array = [""]
+		var cur_acc: String = str(sel_u.get("accessory_id", ""))
+		for a in rr.accessory_ids():
+			if a == cur_acc or run.get("accessories", []).has(a):
+				if not opts.has(a):
+					opts.append(str(a))
+		var n: int = opts.size()
+		var bw2: float = (CARD_SIZE.x - 28.0 - 4.0 * float(n - 1)) / float(n)
+		for i in range(n):
+			var aid: String = str(opts[i])
+			var lab: String = T("pr8_acc_none_btn") if aid == "" else _acc_label(aid)
+			var ab := _compact_button(_content, lab, Vector2(btn_x + float(i) * (bw2 + 4.0), btn_y), Vector2(bw2, 38), 11, pick_accessory.bind(aid))
+			ab.toggle_mode = true
+			ab.button_pressed = aid == cur_acc
+			ab.name = "AccPick_" + (aid if aid != "" else "none")
+			acc_pick_buttons[aid] = ab
+		return
+	# 3) 평소: [무기 맞바꾸기(검증 모드: 무기 바꾸기)] [장신구 바꾸기]
+	var sb_text: String
+	if verify:
+		sb_text = T("pr8_weapon_pick")
+	else:
+		sb_text = T("pr8_swap_pick") if swap_source_id == selected_id else T("pr8_swap_btn")
+	swap_button = _compact_button(_content, sb_text, Vector2(btn_x, btn_y), Vector2(186, 38), 12, toggle_swap_mode)
+	swap_button.name = "SwapButton"
+	if not phase_ok:
+		swap_button.disabled = true
+	acc_button = _compact_button(_content, T("pr8_acc_btn"), Vector2(btn_x + 194, btn_y), Vector2(186, 38), 12, toggle_acc_picker)
+	acc_button.name = "AccButton"
+	if not phase_ok:
+		acc_button.disabled = true
 
 
+## PR8-b 정보 카드 본문: 소질·성향·직업·[무기][장신구]·숙련·전직 조건 힌트(이름 숨김).
 func _detail_text() -> String:
 	if selected_id == "" or _r_of(selected_id).is_empty():
-		return T("run_detail_hint")
+		return T("pr8_card_hint")
 	var u: Dictionary = _r_of(selected_id)
 	if _is_pr8_unit(u):
 		var wid: String = str(u["gear"]["weapon_id"])
 		var gs: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
-		var lines: Array = [
-			T("pr8_role_line", {"r": _class_label(str(u["class_id"]))}) + " · " + T("pr8_talent_line", {"t": _talent_label(u)}),
-			_talent_desc(u),
-			T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}) + " · " + _slot_display(_slot_of_entity.get(selected_id, "")),
-			T("pr8_slots_line", {"w": _label_of("weapons", wid), "a": T("pr8_slot_empty")}),
-			T("run_unit_weapon", {"w": _gear_name_line(u)}),
-			T("pr8_mastery_line", {"w": _label_of("weapons", wid), "n": _mastery_of(u, wid)}) + " · " + "경험 %d · 등급 %d" % [int(gs["xp"]), int(gs["g"])],
-		]
+		var acc_id: String = str(u.get("accessory_id", ""))
+		var lines: Array = []
+		lines.append(T("pr8_detail_talent", {"t": _talent_label(u), "d": _talent_desc(u)}))
+		lines.append(T("pr8_role_line", {"r": _class_display(u)}) + " · " + T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}) + " · " + T("pr8_slots_line", {"w": _label_of("weapons", wid), "a": _acc_label(acc_id)}))
+		if acc_id != "":
+			lines.append(_acc_desc(acc_id))
+		var stat4: String = ""
 		for pu in preview.get("units", []):
 			if str(pu["id"]) == selected_id:
-				lines.append("최대 HP %d · 공격 %d%%" % [int(pu["max_hp"]), int(pu["atk_pct"])])
-				lines.append("기본 %d · 스킬 %d" % [int(pu["pred_basic"]), int(pu["pred_skill"])])
+				stat4 = " · 최대 HP %d · 공격 %d%% · 기본 %d · 스킬 %d" % [int(pu["max_hp"]), int(pu["atk_pct"]), int(pu["pred_basic"]), int(pu["pred_skill"])]
+		lines.append(T("pr8_mastery_line", {"w": _label_of("weapons", wid), "n": _mastery_of(u, wid)}) + " · 경험 %d · 등급 %d" % [int(gs["xp"]), int(gs["g"])] + stat4)
+		var hints: Array = rr.class_hint_lines(u)
+		if hints.is_empty():
+			lines.append(T("pr8_class_hint_title") + " — " + T("pr8_class_none"))
+		else:
+			for h in hints:
+				if bool(h["unlocked"]):
+					lines.append(str(h["text"]))
+				else:
+					lines.append(T("pr8_class_hint_title") + " — " + str(h["text"]))
 		return "\n".join(lines)
 	var gs2: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
 	var opts: Array = []
@@ -1550,7 +1725,8 @@ func _update_threat() -> void:
 		basics.append(str(te["basic_shown"]))
 		specials.append(str(te["special_shown"]))
 	_threat.text = "적 HP ×%d%% · 피해 ×%d%%\n총 HP %d (%s)\n기본 %s · 특수 %s" % [
-		int(t["enemy_hp_pct"]) * int(t["region_hp_pct"]) / 100, int(t["enemy_damage_pct"]) * int(t["region_damage_pct"]) / 100,
+		int(t["enemy_hp_pct"]) * int(t["region_hp_pct"]) * int(t.get("hp_mult_pct", 100)) / 10000,
+		int(t["enemy_damage_pct"]) * int(t["region_damage_pct"]) * int(t.get("dmg_mult_pct", 100)) / 10000,
 		int(t["total_hp"]), "·".join(hps), "·".join(basics), "·".join(specials)]
 
 
@@ -1582,19 +1758,83 @@ func select_entity(eid: String) -> void:
 			return
 		swap_source_id = ""
 	selected_id = "" if selected_id == eid else eid
+	acc_pick_for = ""
+	weapon_pick_for = ""
 	_sfx("click")
 	message = ""
 	_refresh_prep()
 
 
-## PR8-a 무기 맞바꾸기 모드 켜기/끄기.
+## PR8-a 무기 맞바꾸기 모드 켜기/끄기. PR8-b: 검증 모드에서는 무기 고르기(무기만 교체) 열기/닫기.
 func toggle_swap_mode() -> void:
 	if screen != "PREP" or selected_id == "":
 		return
+	if bool(run.get("verify", false)):
+		weapon_pick_for = "" if weapon_pick_for == selected_id else selected_id
+		acc_pick_for = ""
+		message = ""
+		_sfx("click")
+		_refresh_prep()
+		return
 	swap_source_id = "" if swap_source_id == selected_id else selected_id
+	acc_pick_for = ""
 	message = ""
 	_sfx("click")
 	_refresh_prep()
+
+
+## PR8-b: 장신구 고르기 열기/닫기.
+func toggle_acc_picker() -> void:
+	if screen != "PREP" or selected_id == "":
+		return
+	acc_pick_for = "" if acc_pick_for == selected_id else selected_id
+	weapon_pick_for = ""
+	swap_source_id = ""
+	message = ""
+	_sfx("click")
+	_refresh_prep()
+
+
+## PR8-b: 고른 장신구를 선택한 대원에게 장착(빈 문자열이면 해제).
+func pick_accessory(acc_id: String) -> bool:
+	if screen != "PREP" or selected_id == "":
+		return false
+	var u: Dictionary = _r_of(selected_id)
+	if u.is_empty():
+		return false
+	var who: String = _talent_label(u) if _is_pr8_unit(u) else selected_id
+	var r: Dictionary = rr.equip_accessory(run, selected_id, acc_id)
+	if not r["ok"]:
+		message = str(r["errors"][0]["message"])
+		_refresh_prep()
+		return false
+	acc_pick_for = ""
+	message = T("pr8_acc_done", {"who": who, "a": _acc_label(acc_id) if acc_id != "" else T("pr8_slot_empty")})
+	_save()
+	_sfx("click")
+	_refresh_prep()
+	return true
+
+
+## PR8-b(검증 모드): 선택한 대원의 무기를 바꿔요.
+func pick_weapon(w: String) -> bool:
+	if screen != "PREP" or selected_id == "":
+		return false
+	var u: Dictionary = _r_of(selected_id)
+	if u.is_empty():
+		return false
+	var who: String = _talent_label(u) if _is_pr8_unit(u) else selected_id
+	var r: Dictionary = rr.set_weapon_verify(run, selected_id, w)
+	if not r["ok"]:
+		message = str(r["errors"][0]["message"])
+		_refresh_prep()
+		return false
+	weapon_pick_for = ""
+	message = T("pr8_weapon_done", {"who": who, "w": _label_of("weapons", w)})
+	_save()
+	_sfx("click")
+	_refresh_prep()
+	return true
 
 
 ## 선택한 대원과 다른 대원의 무기를 맞바꿔요(테스트·버튼 공용).
@@ -1611,6 +1851,8 @@ func _do_swap(eid_a: String, eid_b: String) -> bool:
 	var tb: String = _talent_label(b_before) if not b_before.is_empty() else eid_b
 	var r: Dictionary = rr.swap_weapons(run, eid_a, eid_b)
 	swap_source_id = ""
+	acc_pick_for = ""
+	weapon_pick_for = ""
 	if not r["ok"]:
 		message = str(r["errors"][0]["message"])
 		_refresh_prep()
@@ -1709,10 +1951,35 @@ func start_battle() -> void:
 	for c in roster_buttons.values():
 		_free_node(c)
 	roster_buttons.clear()
+	for c in acc_pick_buttons.values():
+		_free_node(c)
+	acc_pick_buttons.clear()
+	for c in weapon_pick_buttons.values():
+		_free_node(c)
+	weapon_pick_buttons.clear()
+	for c in badge_labels:
+		_free_node(c)
+	badge_labels.clear()
+	if _badge_box != null:
+		_badge_box.visible = false
+	if card_panel != null:
+		card_panel.visible = false
+	if card_title != null:
+		card_title.visible = false
+	if _info != null:
+		_info.text = ""
+		_info.visible = false
+	if _threat != null:
+		_threat.visible = false
 	if swap_button != null:                     # PR8-a: 무기 맞바꾸기 버튼은 준비 화면 전용
 		_free_node(swap_button)
 		swap_button = null
+	if acc_button != null:
+		_free_node(acc_button)
+		acc_button = null
 	swap_source_id = ""
+	acc_pick_for = ""
+	weapon_pick_for = ""
 	for sid in cell_frames.keys():               # PR6: 전투 중에는 6칸 격자(표)를 숨긴다. cells(좌표·클릭 로직)는 유지.
 		cell_frames[sid].visible = false
 		if cells.has(sid):
@@ -1721,22 +1988,18 @@ func start_battle() -> void:
 	auto_button.visible = false
 	if party_cap_label != null:
 		party_cap_label.visible = false   # 최대 인원은 준비 화면 전용
-	_info.text = ""
-	_banner.text = T("run_battling")
+	_banner.text = T("pr8_run_battling")
+	_popup_seq = 0
 	_sfx("click")
 
 
+## PR8-b 대청소: 전투 중에는 상태 문구 pill 을 띄우지 않는다(엔진 상태는 preview/core 그대로).
 func _apply_bubble(u: Dictionary) -> void:
 	if not views.has(u["id"]):
 		return
-	var b: Dictionary = pv.bubble_for(u, runner.tick if runner != null else -1)
 	var v: UnitView = views[u["id"]]
-	if int(u["hp"]) > 0 and str(b["text"]) != "":
-		v.set_solo_badge(str(b["text"]), _bubble_color(str(b["kind"])))
-		bubble_labels[u["id"]] = str(b["text"])
-	else:
-		v.clear_solo_badge()
-		bubble_labels.erase(u["id"])
+	v.clear_solo_badge()
+	bubble_labels.erase(u["id"])
 
 
 func _process(delta: float) -> void:
@@ -1822,6 +2085,20 @@ func _consume(evs: Array) -> void:
 			"talent_trigger":
 				if actor != null and views.has(str(actor)):
 					_float(str(ui["pr8_talent_trigger"]), _tile_center(str(actor)) + Vector2(0, -88), GOLD, 20)
+			"accessory_trigger":
+				# PR8-b 연쇄 장신구 발동 — 짧은 한글 1줄 팝업만 잠깐 띄운다
+				var pk: String = str(e["payload"].get("popup_key", ""))
+				var ptxt: String = str(ui.get(pk, ""))
+				if ptxt != "" and actor != null and views.has(str(actor)):
+					var lane: int = _popup_seq % 3
+					_popup_seq += 1
+					_float(ptxt, _tile_center(str(actor)) + Vector2(0, -102 - 22 * lane), Color("#ffe08a"), 21)
+					views[str(actor)].play_punch()
+					var ae: String = str(e["payload"].get("effect", ""))
+					if ae == "mark_bonus_damage" or ae == "break_bonus_damage" or ae == "taken_bonus_damage":
+						if target != null and views.has(str(target)) and views.has(str(actor)):
+							_chain_light(str(actor), str(target))
+					_sfx("chain" if ae != "heal_shield" and ae != "shield_mark" and ae != "kill_heal" else "shield")
 			"mark_applied":
 				if target != null and views.has(str(target)):
 					_float(str(ui["pr8_mark_applied"]), _tile_center(str(target)) + Vector2(0, -66), Color("#c9a8ff"), 18)
@@ -1936,17 +2213,37 @@ func _finish_battle(res: String) -> void:
 	result_text = str(ui["result_" + res])
 	_result_label.text = result_text
 	_sfx("win" if res == "WIN" or res == "ESCAPE" else "lose")
-	var to_reward: bool = res == "WIN" and int(run["e"]) < rr.final_battle_no(run)
-	result_button.text = T("run_btn_reward") if to_reward else T("run_btn_settle")
+	var verify: bool = run != null and bool(run.get("verify", false))
+	if verify:
+		result_button.text = T("pr8_verify_retry")
+		_banner.text = T("pr8_verify_win") if res == "WIN" else T("run_result_hint")
+	else:
+		var to_reward: bool = res == "WIN" and int(run["e"]) < rr.final_battle_no(run)
+		var boss_win: bool = res == "WIN" and int(run["e"]) >= rr.final_battle_no(run)
+		if to_reward:
+			result_button.text = T("run_btn_reward")
+		elif boss_win:
+			result_button.text = T("pr8_boss_confirm_btn")
+		else:
+			result_button.text = T("run_btn_settle")
+		_banner.text = T("run_result_hint")
 	result_button.visible = true
-	_banner.text = T("run_result_hint")
 
 
-## `보상 받기` / `정산 보기`: 전투 결과를 런에 반영(전리품 추첨 또는 정산)하고 저장한다.
+## `보상 받기` / `보상 확정` / `정산 보기` / `다시 도전`: 전투 결과를 런에 반영하고 저장한다.
 func apply_result() -> void:
 	if screen != "RESULT" or runner == null:
 		return
 	_clear_fx()
+	if bool(run.get("verify", false)):
+		# PR8-b 검증 모드: 같은 전투·같은 씨앗 그대로 준비 화면으로 돌아가 장비만 바꿔 재도전
+		rr.cancel_battle(run)
+		runner = null
+		outcome = ""
+		message = ""
+		_sfx("click")
+		show_prep()
+		return
 	var f: Dictionary = rr.finish_battle(profile, run, outcome, runner.events)
 	if not f["ok"]:
 		_set_message(str(f["errors"][0]["message"]))
@@ -1955,10 +2252,49 @@ func apply_result() -> void:
 	last_claim = {}
 	_save()
 	_sfx("click")
+	var unlocked: Array = f.get("class_unlocked", [])
 	if f["next"] == "REWARD":
 		show_reward()
+		_show_class_popup(unlocked)
+	elif f["next"] == "BOSS_CHOICE":
+		show_boss_choice(f)
+		_show_class_popup(unlocked)
 	else:
-		show_settle()
+		show_settle(f)
+		_show_class_popup(unlocked)
+
+
+## PR8-b: 1차 전직 해금 팝업(`마검사 전직!` 등) — 화면 전환 뒤 잠깐 떠서 사라진다.
+func _show_class_popup(unlocked: Array) -> void:
+	if unlocked.is_empty() or _content == null:
+		return
+	class_popup_panel = _panel(_content, CLASS_POPUP_POS, CLASS_POPUP_SIZE, Color(0.07, 0.08, 0.14, 0.97), TH_GOLD_EDGE, 3)
+	class_popup_panel.z_index = 80
+	var y: float = 12.0
+	for item in unlocked:
+		var pk: String = str(item.get("popup_key", ""))
+		var dd: Dictionary = item
+		var l := _label(class_popup_panel, str(ui.get(pk, str(dd.get("label", "")) + " 전직!")), 26, TH_GOLD_BRIGHT, Vector2(14, y), CLASS_POPUP_SIZE.x - 28, 36)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		class_popup_labels.append(l)
+		y += 36.0
+		var dk: String = str(dd.get("desc_key", ""))
+		var l2 := _label(class_popup_panel, str(ui.get(dk, "")), 13, INK, Vector2(14, y), CLASS_POPUP_SIZE.x - 28, 22)
+		l2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		class_popup_labels.append(l2)
+		y += 28.0
+	if class_popup_panel != null and class_popup_panel.tree_exited.is_connected(_on_class_popup_gone) == false:
+		class_popup_panel.tree_exited.connect(_on_class_popup_gone.bind(class_popup_panel))
+	var tw: Tween = class_popup_panel.create_tween()
+	tw.tween_interval(2.4)
+	tw.tween_property(class_popup_panel, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(class_popup_panel.queue_free)
+
+
+func _on_class_popup_gone(which) -> void:
+	if class_popup_panel == which:
+		class_popup_panel = null
+		class_popup_labels.clear()
 
 
 func _float(text: String, pos: Vector2, color: Color, size: int) -> void:
@@ -1967,6 +2303,8 @@ func _float(text: String, pos: Vector2, color: Color, size: int) -> void:
 	_fx_trim()
 	var l := _label(_fx_layer, text, size, color, pos - Vector2(40, 0), 120)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.08, 0.95))
+	l.add_theme_constant_override("outline_size", 4)
 	var tw := l.create_tween()
 	tw.tween_property(l, "position:y", pos.y - 30, 0.8)
 	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.8)
@@ -2740,7 +3078,68 @@ func _after_pick() -> void:
 
 # ───────────────────────── 정산 ─────────────────────────
 
-func show_settle() -> void:
+## PR8-b: 보스 격파 후 발라트로식 선택 화면 — [정산하고 끝] vs [한 층 더].
+func show_boss_choice(f: Dictionary = {}) -> void:
+	screen = "BOSS_CHOICE"
+	_clear_content()
+	_topbar("BOSS_CHOICE")
+	var panel := _panel(_content, Vector2(320, 96), Vector2(640, 496), PANEL_FILL, GOLD, 2)
+	_label(panel, T("pr8_boss_choice_title"), 30, TH_GOLD_BRIGHT, Vector2(24, 20), 592, 40)
+	_label(panel, T("pr8_boss_choice_hint"), 14, INK, Vector2(24, 64), 592, 40)
+	var confirmed: Dictionary = rr.boss_settlement_amount(run)
+	boss_lines.append(_label(panel, T("pr8_boss_confirm_line", {"n": int(confirmed["total"])}), 22, GOLD, Vector2(24, 112), 592, 30))
+	var ef: Dictionary = rr.rules.pr8.get("extra_floor", {})
+	var extra_n: int = int(run.get("extra_floor", 0))
+	if extra_n > 0:
+		var ex_line: String = T("pr8_boss_extra_line", {"n": int(ef.get("gold_per_floor", 0)) * extra_n, "d": extra_n * int(ef.get("accessory_drop", 1))})
+		boss_lines.append(_label(panel, ex_line, 15, DIM_INK, Vector2(24, 144), 592, 24))
+	if not f.is_empty() and f.has("accessory_drops") and not (f["accessory_drops"] as Array).is_empty():
+		var names: Array = []
+		for aid in f["accessory_drops"]:
+			names.append(_acc_label(str(aid)))
+		boss_lines.append(_label(panel, T("pr8_boss_drop_line", {"a": ", ".join(names)}), 16, Color("#9dffc8"), Vector2(24, 170), 592, 24))
+	# 다음 한 층 더 강화
+	var next_lv: int = extra_n + 1
+	var nf: String = T("pr8_boss_floor_line", {"h": int(ef.get("hp_pct_add", 0)) * next_lv, "a": int(ef.get("atk_pct_add", 0)) * next_lv, "g": int(ef.get("gold_per_floor", 0))})
+	boss_lines.append(_label(panel, nf, 14, Color("#dfe8ff"), Vector2(24, 214), 592, 24))
+	boss_settle_button = _button(panel, T("pr8_boss_settle_btn"), Vector2(60, 396), Vector2(240, 64), 22, choose_boss_settle)
+	boss_settle_button.name = "BossSettleButton"
+	boss_deeper_button = _button(panel, T("pr8_boss_deeper_btn"), Vector2(340, 396), Vector2(240, 64), 22, choose_boss_deeper)
+	boss_deeper_button.name = "BossDeeperButton"
+	message = ""
+	_banner.text = ""
+
+
+## `정산하고 끝`: 확정된 보상으로 원정 종료.
+func choose_boss_settle() -> void:
+	if screen != "BOSS_CHOICE":
+		return
+	var r: Dictionary = rr.choose_settle(profile, run)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return
+	message = ""
+	_save()
+	_sfx("click")
+	show_settle(r)
+
+
+## `한 층 더`: 파티·장비 유지, 강화된 보스에게 재도전(PREPARE).
+func choose_boss_deeper() -> void:
+	if screen != "BOSS_CHOICE":
+		return
+	var r: Dictionary = rr.choose_deeper(run)
+	if not r["ok"]:
+		_set_message(str(r["errors"][0]["message"]))
+		return
+	message = ""
+	selected_id = ""
+	_save()
+	_sfx("click")
+	show_prep()
+
+
+func show_settle(_f: Dictionary = {}) -> void:
 	screen = "SETTLE"
 	_clear_content()
 	_topbar("SETTLE")
@@ -2751,16 +3150,19 @@ func show_settle() -> void:
 	settle_lines.append(head)
 	var cleared: int = int(run["cleared_count"])
 	var gained: int = int(run["shard_gained"])
-	var plain: Dictionary = rr.settlement_amount(out, cleared, 0)
+	var boss: bool = bool(run.get("boss_cleared", false))
+	var plain: Dictionary = rr.settlement_amount("WIN", cleared, 0) if boss else rr.settlement_amount(out, cleared, 0)
 	var bonus: int = gained - int(plain["total"])
 	var formula: String = T("run_gain_base", {"b": int(plain["base"]), "n": cleared, "p": int(plain["per_clear"]), "t": int(plain["total"])})
 	if bonus > 0:
-		formula += T("run_gain_escape", {"x": bonus, "t": gained})
+		formula += T("pr8_gain_extra", {"x": bonus}) if boss else T("run_gain_escape", {"x": bonus, "t": gained})
 	settle_lines.append(_label(panel, T("run_cleared", {"n": cleared}), 24, INK, Vector2(30, 150), 620))
 	settle_lines.append(_label(panel, T("run_gain", {"f": formula}), 22, Color("#bfe6ff"), Vector2(30, 200), 620, 70))
 	settle_lines.append(_label(panel, T("run_total", {"n": int(profile["shard"])}), 26, GOLD, Vector2(30, 290), 620))
 	if out == "ESCAPE":
 		settle_lines.append(_label(panel, str(ui["result_ESCAPE"]), 18, DIM_INK, Vector2(30, 340), 620))
+	elif boss and bool(run.get("extra_failed", false)):
+		settle_lines.append(_label(panel, T("pr8_boss_lost_line"), 17, DIM_INK, Vector2(30, 340), 620, 44))
 	lobby_button = _button(panel, T("run_btn_lobby"), Vector2(190, 400), Vector2(300, 64), 24, back_to_lobby)
 	message = ""
 	_banner.text = ""

@@ -294,7 +294,7 @@ func _build_snap(u: Dictionary, bterms: Dictionary, c_atk: int, c_per: int, opp_
 	return {
 		"id": u["id"], "slot_id": u["slot_id"], "index": int(slot["index"]), "col": int(slot["col"]), "row": int(slot["row"]),
 		"row_kind": row_kind, "race_id": rid, "class_id": u["class_id"], "personality_id": pid, "k": int(u["k"]),
-		"talent_id": str(u.get("talent_id", "")), "accessory_id": str(u.get("accessory_id", "")),
+		"talent_id": str(u.get("talent_id", "")), "accessory_id": str(u.get("accessory_id", "")), "unlocked_classes": u.get("unlocked_classes", []),
 		"gear": gear, "weapon_id": gear["weapon_id"], "g": int(terms["g"]), "terms": terms,
 		"a0": int(cls["atk"]), "h0": int(cls["hp"]), "p0": int(cls["basic_ticks"]), "skill_id": sk["id"], "skill_cd": int(sk["cd_ticks"]),
 		"basic_target": cls["basic_target"], "max_hp": mhp, "hp": mhp,

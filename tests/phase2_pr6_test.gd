@@ -200,7 +200,7 @@ func _pick_step(b, eid: String) -> void:
 
 func _t_data() -> void:
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/phase2_data.json"))
-	check(int(raw["schema_version"]) == 2 and str(raw["rules_revision"]) == "pr8a_proposal_01", "데이터: schema 2 · rules_revision pr8a_proposal_01 유지")
+	check(int(raw["schema_version"]) == 2 and str(raw["rules_revision"]) == "pr8b_chain_classes_01", "데이터: schema 2 · rules_revision pr8b_chain_classes_01 유지")
 	check(d["regions"].size() == 3 and d["encounters"].size() == 12 and d["modes"].size() == 2 and d["enemies"].size() == 4 and d["qa_fixtures"].size() == 19, "데이터: regions 3 · encounters 12 · modes 2 · enemies 4 · qa_fixtures 19 불변")
 	check(_count_floats(d) == 0, "데이터: float 0개(정수만)")
 	var tv: Dictionary = d["tavern"]
@@ -351,9 +351,9 @@ func _t_prep_battle_look() -> void:
 		if not v._platform.visible or v.platform_alpha() > 0.4 or v.platform_alpha() < 0.1:
 			plat_ok = false
 	check(plat_ok, "준비: 발판은 은은하게 유지")
-	# 선택 금색 테두리·선택됨 라벨 유지
+	# 선택 금색 테두리 유지 · `선택됨` 글자는 대청소로 숨김(테두리만)
 	b.select_entity("a_w")
-	check(b.views["a_w"]._select_frame.visible and b.views["a_w"]._select_label.visible and b.views["a_w"]._select_label.text.find("선택됨") >= 0, "준비: 선택 금색 테두리 + `선택됨` 유지")
+	check(b.views["a_w"]._select_frame.visible and not b.views["a_w"]._select_label.visible and b.views["a_w"]._select_label.text.find("선택됨") >= 0, "준비: 선택 금색 테두리 유지 · `선택됨` 글자는 대청소로 숨김")
 	b.select_entity("a_w")
 	# 전투
 	b.start_battle()
@@ -374,22 +374,15 @@ func _t_prep_battle_look() -> void:
 	check(battle_ok, "전투: 모든 타일 카드·테두리·발판 숨김 %s" % detail)
 	var keep_ok: bool = true
 	for v in _units_of(b):
-		if not (v._name_label.visible and v._name_label.text != "" and v._hp_bar.visible and v._hp_label.visible):
+		if not v.is_clean_look():
 			keep_ok = false
-		if not v.is_enemy and not (v._class_badge.visible and v.class_badge_text() != "" and v._weapon_badge.visible and v.weapon_badge_text() != ""):
+		if not (v._hp_bar.visible and v._hp_bar.size == Vector2(UnitView.P2_HP_BAR_W, UnitView.P2_HP_BAR_H) and v._hp_bar.size.y == 8.0 and v.has_ground_shadow()):
 			keep_ok = false
-	check(keep_ok, "전투: 이름·HP 바(+숫자)·직업/장비 배지 계속 보임")
-	var solo_seen: bool = false
-	for v in _units_of(b):
-		if v._solo_label.visible and v._solo_label.text != "":
-			solo_seen = true
-	check(solo_seen or b.bubble_labels.is_empty(), "전투: 소시오패스/성향 상태 문구 pill 유지(있을 때)")
-	check(b.edge_nodes.size() > 0, "전투: 연쇄·상극 간선 노드 생성 (%d개)" % b.edge_nodes.size())
-	var edges_alive: bool = true
-	for n in b.edge_nodes:
-		if not is_instance_valid(n) or not n.is_inside_tree() or not (n as CanvasItem).visible:
-			edges_alive = false
-	check(edges_alive and b._line_layer.get_child_count() >= b.edge_nodes.size(), "전투: 초록 화살표/빨간 선 노드가 살아 있음")
+		if v._name_label.visible or v._class_badge.visible or v._weapon_badge.visible or v._hp_label.visible or v._solo_label.visible:
+			keep_ok = false
+	check(keep_ok, "전투(PR8-b 대청소): 캐릭터·그림자·얇은 HP 바만 보임 — 이름·숫자·직업/장비 배지 숨김")
+	check(b.bubble_labels.is_empty() and not b._badge_box.visible, "전투(대청소): 상태 문구 pill·2인 배지 숨김")
+	check(b.edge_nodes.is_empty() and b.warn_nodes.is_empty() and b._line_layer.get_child_count() == 0, "전투(대청소): 연쇄 화살표·상극 X·경고 pill 을 그리지 않음")
 	# 보호막 라벨은 숨기지 않음(값이 있을 때만 보임)
 	var v0: UnitView = b.views["a_w"]
 	v0.refresh({"hp": 10, "max_hp": 20, "shield": 4})
@@ -451,28 +444,21 @@ func _t_shadow_scale() -> void:
 			if absf(v._sprite.size.y - disp.size.y) > 0.01 or absf(v._sprite.size.x - disp.size.x) > 0.01 or absf(v._sprite.position.x - disp.position.x) > 0.01:
 				bad += "[%s 스프라이트 노드 크기]" % v.unit_id
 		check(bad == "", "%s: 그림자(진한 어두운 타원 · 스프라이트 뒤 · 발밑) · 스프라이트 1.16배(211~221 × 184~192) · 발밑 기준선 %s" % [phase, bad])
-		# 컨트롤 위치·겹침(pr5 와 동일)
+		# 컨트롤 위치·겹침(PR8-b 대청소: 얇은 HP 바만 보이고 나머지 타일 UI 는 숨김)
 		var lay := ""
 		for v in _units_of(b):
-			var nm := Rect2(v._name_label.position, Vector2(UnitView.TILE_W - 84.0, UnitView.NAME_H))
-			var sd := Rect2(v._shield_label.position, Vector2(68, UnitView.NAME_H))
 			var hp := Rect2(v._hp_bar.position, v._hp_bar.size)
-			var cb := Rect2(v._class_badge.position, v._class_badge.size)
-			var wb := Rect2(v._weapon_badge.position, v._weapon_badge.size)
-			var so := Rect2(v._solo_label.position, Vector2(UnitView.TILE_W - 52.0, 18))
-			if v._name_label.position != Vector2(6, 0) or v._hp_bar.position != UnitView.P2_HP_BAR_POS or v._class_badge.position != Vector2(UnitView.TILE_W - 36.0, 120) \
-					or v._weapon_badge.position != Vector2(UnitView.TILE_W - 36.0, 148) or v._solo_label.position != Vector2(6, 138) or v._shield_label.position != Vector2(UnitView.TILE_W - 74.0, 0):
-				lay += "[%s 위치 변경]" % v.unit_id
-			if cb.position.y < 120.0 or cb.end.y > 144.0 or wb.position.y < 148.0 or wb.end.y > 174.0 or hp.position.y < 164.0:
-				lay += "[%s 범위]" % v.unit_id
-			for pair in [[nm, sd], [nm, cb], [nm, wb], [nm, hp], [nm, so], [sd, cb], [sd, wb], [so, hp], [so, cb], [so, wb], [hp, cb], [hp, wb], [cb, wb], [sd, hp]]:
-				if _overlap(pair[0], pair[1]):
-					lay += "[%s 겹침 %s %s]" % [v.unit_id, str(pair[0]), str(pair[1])]
-			# 이름·배지·HP 바·상태 문구는 확대된 스프라이트보다 위(뒤 자식)에 그려진다
-			for c in [v._name_label, v._class_badge, v._weapon_badge, v._hp_bar, v._hp_label, v._solo_label, v._shield_label]:
+			var sh_r: Rect2 = v.shadow_rect()
+			if v._name_label.visible or v._class_badge.visible or v._weapon_badge.visible or v._hp_label.visible or v._solo_label.visible:
+				lay += "[%s 타일 UI 숨김 안 됨]" % v.unit_id
+			if v._hp_bar.position != UnitView.P2_HP_BAR_POS or v._hp_bar.size != Vector2(UnitView.P2_HP_BAR_W, UnitView.P2_HP_BAR_H):
+				lay += "[%s HP 바 %s %s]" % [v.unit_id, str(v._hp_bar.position), str(v._hp_bar.size)]
+			if _overlap(hp, sh_r) or hp.position.y < sh_r.end.y:
+				lay += "[%s 그림자·HP 바 겹침]" % v.unit_id
+			for c in [v._hp_bar, v._hp_label, v._shield_label]:
 				if c.get_index() < v._sprite.get_index():
 					lay += "[%s 그리기 순서]" % v.unit_id
-		check(lay == "", "%s: 이름·HP 바·직업/장비 배지·상태 문구 위치 그대로 · 서로 겹치지 않음 · 스프라이트 위에 그림 %s" % [phase, lay])
+		check(lay == "", "%s: 대청소 타일 UI — 얇은 HP 바만 보임(위치 %s · 크기 %s) · 그림자와 비겹침 · 스프라이트 위 %s" % [phase, str(UnitView.P2_HP_BAR_POS), str(Vector2(UnitView.P2_HP_BAR_W, UnitView.P2_HP_BAR_H)), lay])
 	# 이웃 타일과 심하게 겹치지 않음(스프라이트 폭 213 vs 타일 간격 200). PR7: 같은 열의 다른 줄은 바닥 띠 Y-Sort 겹침이 의도된 것 — 다른 열끼리만 본다.
 	var sp_ok: bool = true
 	var col_rects: Dictionary = {}
@@ -872,7 +858,9 @@ func _t_flow() -> void:
 			b._finish_battle("WIN")
 		b.apply_result()
 		if e == 8:
-			check(b.screen == "SETTLE", "흐름: E8 → 정산")
+			check(b.screen == "BOSS_CHOICE" and b.boss_settle_button != null and b.boss_deeper_button != null, "흐름(PR8-b): E8 보스 격파 → `정산하고 끝` vs `한 층 더` 선택")
+			b.choose_boss_settle()
+			check(b.screen == "SETTLE" and bool(b.run["settled"]), "흐름: `정산하고 끝` → 정산")
 			break
 		check(b.screen == "REWARD", "흐름 E%d: 여관" % e)
 		var eid: String = str(b.run["roster"][0]["entity_id"])

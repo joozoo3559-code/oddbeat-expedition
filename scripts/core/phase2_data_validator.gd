@@ -58,7 +58,18 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"pr8_talent_line", "pr8_role_line", "pr8_slots_line", "pr8_slot_empty", "pr8_roster_line", "pr8_swap_btn",
 	"pr8_swap_pick", "pr8_swap_done", "pr8_swap_same", "pr8_swap_state", "pr8_mastery_line", "pr8_detail_talent",
 	"pr8_talent_combat_sense", "pr8_talent_mana_affinity", "pr8_talent_tough_body", "pr8_talent_life_affinity",
-	"pr8_mark_applied", "pr8_mark_consumed", "pr8_talent_trigger", "pr8_absorb_off", "pr8_forge_off"]
+	"pr8_mark_applied", "pr8_mark_consumed", "pr8_talent_trigger", "pr8_absorb_off", "pr8_forge_off",
+	## PR8-b: 연쇄 장신구 6종 · 1차 전직 3종 · 보스 후 한 층 더 · 검증 모드 · 클릭 정보 카드
+	"pr8_acc_life_amulet_popup", "pr8_acc_engrave_crystal_popup", "pr8_acc_resonance_ring_popup", "pr8_acc_rupture_stone_popup",
+	"pr8_acc_revenge_emblem_popup", "pr8_acc_vampire_ring_popup", "pr8_acc_life_amulet_desc", "pr8_acc_engrave_crystal_desc",
+	"pr8_acc_resonance_ring_desc", "pr8_acc_rupture_stone_desc", "pr8_acc_revenge_emblem_desc", "pr8_acc_vampire_ring_desc",
+	"pr8_class_spellblade_popup", "pr8_class_guardian_mage_popup", "pr8_class_paladin_popup", "pr8_class_spellblade_desc",
+	"pr8_class_guardian_mage_desc", "pr8_class_paladin_desc", "pr8_class_hint", "pr8_class_hint_title", "pr8_class_none",
+	"pr8_class_unlocked", "pr8_acc_slot_none", "pr8_card_title", "pr8_card_hint", "pr8_roster_chip", "pr8_weapon_pick",
+	"pr8_acc_btn", "pr8_acc_pick", "pr8_acc_none_btn", "pr8_acc_done", "pr8_weapon_done", "pr8_verify_btn", "pr8_verify_banner",
+	"pr8_verify_retry", "pr8_verify_win", "pr8_verify_progress", "pr8_boss_choice_title", "pr8_boss_choice_hint",
+	"pr8_boss_confirm_btn", "pr8_boss_settle_btn", "pr8_boss_deeper_btn", "pr8_boss_floor_line", "pr8_boss_confirm_line", "pr8_boss_extra_line",
+	"pr8_boss_drop_line", "pr8_boss_lost_line", "pr8_gain_extra", "pr8_progress_extra", "pr8_run_battling"]
 ## PR8-a: 공통 전투 이벤트 버스 훅 8종(순서 고정)
 const PR8_HOOKS: Array = ["on_attack_hit", "on_damage_taken", "on_heal", "on_shield_gained",
 	"on_shield_broken", "on_mark_applied", "on_kill", "on_bonus_damage"]
@@ -66,6 +77,15 @@ const PR8_HOOKS: Array = ["on_attack_hit", "on_damage_taken", "on_heal", "on_shi
 const PR8_ROLE_WEAPONS: Array = ["sword", "shield", "staff", "bow"]
 const PR8_TALENT_TYPES: Array = ["bonus_damage", "apply_mark", "first_hp_shield", "self_heal"]
 const PR8_TALENT_COUNT: int = 4
+## PR8-b: 연쇄 장신구 6종 — (id, trigger 훅, effect 타입) 계약. 순서는 데이터 순서(표시 순서).
+const PR8_ACCESSORY_COUNT: int = 6
+const PR8_ACCESSORY_TRIGGERS: Array = ["on_heal", "on_shield_gained", "on_mark_applied", "on_shield_broken", "on_damage_taken", "on_kill"]
+const PR8_ACCESSORY_EFFECTS: Array = ["heal_shield", "shield_mark", "mark_bonus_damage", "break_bonus_damage", "taken_bonus_damage", "kill_heal"]
+## PR8-b: 1차 전직 3종 (id, talent, weapon, effect). 체크리스트 순서(마검사·수호술사·성기사).
+const PR8_FIRST_CLASS_COUNT: int = 3
+const PR8_FIRST_CLASS_KEYS: Array = ["spellblade", "guardian_mage", "paladin"]
+const PR8_FIRST_CLASS_EFFECTS: Array = ["basic_apply_mark", "shield_break_apply_mark", "heal_lowest_ally"]
+const PR8_EXTRA_FLOOR_KEYS: Array = ["hp_pct_add", "atk_pct_add", "gold_per_floor", "accessory_drop"]
 const TAVERN_KEYS: Array = ["start_coins", "win_coins", "recruit_cost", "reroll_cost", "sell_base", "sell_grade_bonus", "sell_option_bonus",
 	"forge_cost", "forge_xp_gain", "forge_limit"]
 const NODE_BRANCHES: Array = ["party", "solo", "tavern"]
@@ -318,6 +338,22 @@ static func _validate_weapon_row_bonus(d: Dictionary, errs: Array) -> void:
 			_int(wb[j], "skill_atk_pct_add", "%s[%d]" % [path, j], cid, errs, 0, 100)
 
 
+static func encs_in(d: Dictionary) -> Dictionary:
+	var m: Dictionary = {}
+	for e in d.get("encounters", []):
+		if typeof(e) == TYPE_DICTIONARY:
+			m[str(e.get("id", ""))] = true
+	return m
+
+
+## 활성 성향 id 인지(비활성은 금지).
+static func _is_active_personality(d: Dictionary, id: String) -> bool:
+	for p in d.get("personalities", []):
+		if typeof(p) == TYPE_DICTIONARY and str(p.get("id", "")) == id:
+			return bool(p.get("enabled", true))
+	return false
+
+
 ## PR8-a: 소질 4종·무기 역할 4종·이벤트 훅·역할 2인 배지·장신구 슬롯(구조만). 기존 classes/races/badges 는 그대로 둔다.
 static func _validate_pr8(d: Dictionary, errs: Array) -> void:
 	if not d.has("pr8"):
@@ -455,10 +491,125 @@ static func _validate_pr8(d: Dictionary, errs: Array) -> void:
 		_int(bd, "basic_ticks_add", p, bid, errs, -90, 90)
 		_int(bd, "skill_ticks_add", p, bid, errs, -200, 200)
 		_int(bd, "heal_pct_add", p, bid, errs, 0, 400)
-	# 장신구 슬롯 구조(PR8-a 는 빈 목록 — 콘텐츠는 PR8-b)
+	# PR8-b: 연쇄 장신구 6종 — 트리거 훅·효과·수치·문구 참조
 	var acc = p8.get("accessories", null)
 	if typeof(acc) != TYPE_ARRAY:
-		errs.append(_e("DATA_RANGE", "pr8.accessories", "", "배열 필요(PR8-a 는 빈 배열)"))
+		errs.append(_e("DATA_RANGE", "pr8.accessories", "", "장신구 목록은 배열"))
+		acc = []
+	elif acc.size() != PR8_ACCESSORY_COUNT:
+		errs.append(_e("DATA_COUNT", "pr8.accessories", "", "장신구는 정확히 %d종" % PR8_ACCESSORY_COUNT))
+	var acc_ids: Dictionary = {}
+	for i in range(acc.size()):
+		if typeof(acc[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", "pr8.accessories[%d]" % i, "", "객체 아님"))
+			continue
+		var ac: Dictionary = acc[i]
+		var pa: String = "pr8.accessories[%d]" % i
+		var aid: String = _str(ac, "id", pa, "", errs, true)
+		if acc_ids.has(aid):
+			errs.append(_e("DATA_DUP_ID", pa + ".id", aid, "장신구 ID 중복"))
+		acc_ids[aid] = true
+		_str(ac, "label", pa, aid, errs)
+		var trig: String = _enum(ac, "trigger", PR8_HOOKS, pa, aid, errs)
+		var eff: String = _enum(ac, "effect", PR8_ACCESSORY_EFFECTS, pa, aid, errs)
+		var need_trig: String = str(PR8_ACCESSORY_TRIGGERS[i]) if i < PR8_ACCESSORY_TRIGGERS.size() else ""
+		var need_eff: String = str(PR8_ACCESSORY_EFFECTS[i]) if i < PR8_ACCESSORY_EFFECTS.size() else ""
+		if trig != "" and trig != need_trig:
+			errs.append(_e("DATA_BAD_ENUM", pa + ".trigger", aid, "장신구 %d 의 청취 훅은 %s" % [i, need_trig]))
+		if eff != "" and eff != need_eff:
+			errs.append(_e("DATA_BAD_ENUM", pa + ".effect", aid, "장신구 %d 의 효과는 %s" % [i, need_eff]))
+		if eff == "heal_shield" or eff == "kill_heal":
+			_int(ac, "pct", pa, aid, errs, 1, 100)
+		elif eff == "mark_bonus_damage" or eff == "break_bonus_damage" or eff == "taken_bonus_damage":
+			_int(ac, "pct", pa, aid, errs, 1, 200)
+		else:
+			_int(ac, "pct", pa, aid, errs, 0, 0)
+		var pk: String = _str(ac, "popup_key", pa, aid, errs)
+		if pk != "" and not d.get("ui_text", {}).has(pk):
+			errs.append(_e("DATA_MISSING_REF", pa + ".popup_key", aid, "ui_text 에 팝업 문구 없음: %s" % pk))
+		var dk2: String = _str(ac, "desc_key", pa, aid, errs)
+		if dk2 != "" and not d.get("ui_text", {}).has(dk2):
+			errs.append(_e("DATA_MISSING_REF", pa + ".desc_key", aid, "ui_text 에 설명 문구 없음: %s" % dk2))
+	# PR8-b: 1차 전직 3종 — 소질·무기·숙련 조건·효과·문구 참조
+	var fc = p8.get("first_classes", null)
+	if typeof(fc) != TYPE_ARRAY or fc.size() != PR8_FIRST_CLASS_COUNT:
+		errs.append(_e("DATA_COUNT", "pr8.first_classes", "", "1차 전직은 정확히 %d종" % PR8_FIRST_CLASS_COUNT))
+		fc = []
+	var fc_ids: Dictionary = {}
+	for i in range(fc.size()):
+		if typeof(fc[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", "pr8.first_classes[%d]" % i, "", "객체 아님"))
+			continue
+		var fcl: Dictionary = fc[i]
+		var pf: String = "pr8.first_classes[%d]" % i
+		var fid: String = _str(fcl, "id", pf, "", errs, true)
+		if fc_ids.has(fid):
+			errs.append(_e("DATA_DUP_ID", pf + ".id", fid, "전직 ID 중복"))
+		fc_ids[fid] = true
+		if i < PR8_FIRST_CLASS_KEYS.size() and fid != "" and fid != str(PR8_FIRST_CLASS_KEYS[i]):
+			errs.append(_e("DATA_BAD_ENUM", pf + ".id", fid, "전직 %d 의 id 는 %s" % [i, str(PR8_FIRST_CLASS_KEYS[i])]))
+		_str(fcl, "label", pf, fid, errs)
+		_ref(_str(fcl, "talent_id", pf, fid, errs), talent_ids, pf + ".talent_id", fid, errs)
+		_ref(_str(fcl, "weapon_id", pf, fid, errs), weapons, pf + ".weapon_id", fid, errs)
+		_int(fcl, "mastery_req", pf, fid, errs, 1, 99)
+		var fe: String = _enum(fcl, "effect", PR8_FIRST_CLASS_EFFECTS, pf, fid, errs)
+		if i < PR8_FIRST_CLASS_EFFECTS.size() and fe != "" and fe != str(PR8_FIRST_CLASS_EFFECTS[i]):
+			errs.append(_e("DATA_BAD_ENUM", pf + ".effect", fid, "전직 %d 의 효과는 %s" % [i, str(PR8_FIRST_CLASS_EFFECTS[i])]))
+		var fpk: String = _str(fcl, "popup_key", pf, fid, errs)
+		if fpk != "" and not d.get("ui_text", {}).has(fpk):
+			errs.append(_e("DATA_MISSING_REF", pf + ".popup_key", fid, "ui_text 에 팝업 문구 없음: %s" % fpk))
+		var fdk: String = _str(fcl, "desc_key", pf, fid, errs)
+		if fdk != "" and not d.get("ui_text", {}).has(fdk):
+			errs.append(_e("DATA_MISSING_REF", pf + ".desc_key", fid, "ui_text 에 설명 문구 없음: %s" % fdk))
+	# PR8-b: 보스 후 한 층 더 — 강화 수치·보상
+	var ef8: Dictionary = _obj(p8, "extra_floor", "pr8", "", errs)
+	if not ef8.is_empty():
+		_int(ef8, "hp_pct_add", "pr8.extra_floor", "", errs, 1, 200)
+		_int(ef8, "atk_pct_add", "pr8.extra_floor", "", errs, 1, 200)
+		_int(ef8, "gold_per_floor", "pr8.extra_floor", "", errs, 0, BIG)
+		_int(ef8, "accessory_drop", "pr8.extra_floor", "", errs, 0, 6)
+	# PR8-b: 검증 모드 — 고정 전투·고정 시드·고정 파티(파티원은 후보 풀에 존재하는 조합)
+	var vf: Dictionary = _obj(p8, "verify", "pr8", "", errs)
+	if not vf.is_empty():
+		_int(vf, "seed", "pr8.verify", "", errs, 1, BIG)
+		var ven: String = _str(vf, "encounter_id", "pr8.verify", "", errs)
+		_ref(ven, encs_in(d), "pr8.verify.encounter_id", "", errs)
+		var vp = vf.get("party", null)
+		var vids: Dictionary = {}
+		if typeof(vp) != TYPE_ARRAY or vp.size() < 1 or vp.size() > 4:
+			errs.append(_e("DATA_RANGE", "pr8.verify.party", "", "검증 파티는 1..4명"))
+		else:
+			for j in range(vp.size()):
+				if typeof(vp[j]) != TYPE_DICTIONARY:
+					errs.append(_e("DATA_RANGE", "pr8.verify.party[%d]" % j, "", "객체 아님"))
+					continue
+				var pv2: String = "pr8.verify.party[%d]" % j
+				var veid: String = _str(vp[j], "entity_id", pv2, "", errs, true)
+				if vids.has(veid):
+					errs.append(_e("DATA_DUP_ID", pv2 + ".entity_id", veid, "검증 파티 entity_id 중복"))
+				vids[veid] = true
+				_ref(_str(vp[j], "talent_id", pv2, veid, errs), talent_ids, pv2 + ".talent_id", veid, errs)
+				_ref(_str(vp[j], "weapon_id", pv2, veid, errs), weapons, pv2 + ".weapon_id", veid, errs)
+				var vp_id: String = _str(vp[j], "personality_id", pv2, veid, errs)
+				if vp_id != "" and not _is_active_personality(d, vp_id):
+					errs.append(_e("DATA_BAD_ENUM", pv2 + ".personality_id", veid, "활성 성향이 아님: %s" % vp_id))
+		var vs = vf.get("slots", null)
+		if typeof(vs) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", "pr8.verify.slots", "", "객체 필요"))
+		else:
+			var slot_set: Dictionary = {}
+			for sl in d.get("slots", []):
+				if typeof(sl) == TYPE_DICTIONARY:
+					slot_set[str(sl.get("id", ""))] = true
+			for k in vs.keys():
+				if not slot_set.has(str(k)):
+					errs.append(_e("DATA_BAD_ENUM", "pr8.verify.slots", str(k), "알 수 없는 슬롯"))
+				elif typeof(vs[k]) == TYPE_ARRAY:
+					for eid2 in vs[k]:
+						if not vids.has(str(eid2)):
+							errs.append(_e("DATA_MISSING_REF", "pr8.verify.slots." + str(k), str(eid2), "검증 파티에 없는 대원"))
+				elif vs[k] != null and not vids.has(str(vs[k])):
+					errs.append(_e("DATA_MISSING_REF", "pr8.verify.slots." + str(k), str(vs[k]), "검증 파티에 없는 대원"))
 
 
 # ───────────────────────── 필드 도우미 ─────────────────────────

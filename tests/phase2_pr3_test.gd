@@ -148,7 +148,7 @@ func _finish() -> void:
 # ───────────────────────── 0. 데이터(추가 문구) ─────────────────────────
 
 func _t_data() -> void:
-	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8a_proposal_01", "데이터 schema 2 · rules_revision 유지")
+	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8b_chain_classes_01", "데이터 schema 2 · rules_revision 유지")
 	for k in V.UI_TEXT_KEYS:
 		check(str(d["ui_text"].get(k, "")) != "", "ui_text 필수 문구 %s" % k)
 	var bad := ""
@@ -252,8 +252,10 @@ func _t_settlement() -> void:
 	check(c["p"]["last_settled_run_id"] == c["run"]["run_id"], "정산 시 last_settled_run_id 기록")
 	c = _settle_case("LOSS", 4, 3)
 	check(int(c["p"]["shard"]) == 12 and int(c["run"]["cleared_count"]) == 3, "3승 후 E4 패배 = 12")
-	c = _settle_case("WIN", 8, 7)   # PR5: 데모 8전투 — 마지막 전투는 E8
-	check(c["f"]["next"] == "SETTLE" and int(c["run"]["cleared_count"]) == 8 and int(c["p"]["shard"]) == 30 and c["run"]["pending_loot"] == null, "E8 승리(8승) = 30(6+3×8), 보상 없이 정산")
+	c = _settle_case("WIN", 8, 7)   # PR5: 데모 8전투 — 마지막 전투는 E8 · PR8-b: 보스 격파 후 [정산하고 끝] vs [한 층 더]
+	check(c["f"]["next"] == "BOSS_CHOICE" and str(c["run"]["phase"]) == "BOSS_CHOICE" and bool(c["run"]["boss_cleared"]) and int(c["run"]["cleared_count"]) == 8 and int(c["p"]["shard"]) == 0 and c["run"]["pending_loot"] == null, "E8 승리 → 보스 격파 선택(BOSS_CHOICE): 보상 확정 대기·지급 전")
+	var cs: Dictionary = rr.choose_settle(c["p"], c["run"])
+	check(cs["ok"] and cs["next"] == "SETTLE" and int(c["p"]["shard"]) == 30 and bool(c["run"]["settled"]) and str(c["run"]["phase"]) == "END", "E8 승리(8승) + 정산하고 끝 = 30(6+3×8)")
 	c = _settle_case("WIN", 4, 3)
 	check(c["f"]["next"] == "REWARD" and int(c["run"]["cleared_count"]) == 4 and int(c["p"]["shard"]) == 0 and c["run"]["pending_loot"] != null, "E4 중간 보스 승리는 정산이 아니라 보상(여관) (PR5)")
 	c = _settle_case("TIMEOUT", 3, 2)
@@ -311,7 +313,7 @@ func _t_start_candidates() -> void:
 	var s: Dictionary = rr.start_run(p, 42)
 	var run: Dictionary = s["run"]
 	check(s["ok"] and run["pending_candidates"].size() == 3 and str(run["phase"]) == "START_DRAFT" and run["roster"].is_empty(), "시작 후보 기본 3개 · START_DRAFT")
-	check(run["run_id"] == "run_1" and int(run["seed"]) == 42 and str(run["mode_id"]) == "demo" and str(run["rules_revision"]) == "pr8a_proposal_01", "run 필드: run_1 · seed · demo · rules_revision")
+	check(run["run_id"] == "run_1" and int(run["seed"]) == 42 and str(run["mode_id"]) == "demo" and str(run["rules_revision"]) == "pr8b_chain_classes_01", "run 필드: run_1 · seed · demo · rules_revision")
 	check(str(run["pending_candidates"][0]["entity_id"]) == "cand_1" and str(run["pending_candidates"][2]["entity_id"]) == "cand_3", "후보는 임시 ID cand_1…")
 	check(run["slots"].size() == 6 and run["rng_states"].size() == 3 and run["rng_counts"].size() == 3, "slots 6칸 · rng 3 스트림")
 	check(rr.validate_run(run).is_empty(), "START_DRAFT 런 검증 통과")
@@ -790,6 +792,10 @@ func drive(seed_in: int, ranks: Dictionary = {}, force_win: bool = false, shard0
 			else:
 				rr.train(run, str(run["roster"][0]["entity_id"]))
 			phases.append(str(run["phase"]))
+		elif f["next"] == "BOSS_CHOICE":
+			# PR8-b: 보스 격파 후 [정산하고 끝] 선택
+			rr.choose_settle(p, run)
+			phases.append(str(run["phase"]))
 	return {"p": p, "run": run, "phases": phases, "results": results, "hashes": hashes}
 
 
@@ -801,8 +807,8 @@ func _t_full_loop() -> void:
 	var want_phases: Array = ["START_DRAFT", "PREPARE"]
 	for _i in range(7):
 		want_phases.append_array(["BATTLE", "REWARD", "PREPARE"])
-	want_phases.append_array(["BATTLE", "END"])
-	check(fw["phases"] == want_phases, "phase 전이: START_DRAFT→PREPARE→(BATTLE→REWARD→PREPARE)×7→BATTLE→END (%s)" % str(fw["phases"]))
+	want_phases.append_array(["BATTLE", "BOSS_CHOICE", "END"])
+	check(fw["phases"] == want_phases, "phase 전이: START_DRAFT→PREPARE→(BATTLE→REWARD→PREPARE)×7→BATTLE→BOSS_CHOICE→END (%s)" % str(fw["phases"]))
 	check(run["roster"].size() == 4 and int(run["e"]) == 8, "3회 영입으로 4인(정원 4) · 나머지는 단련 · e=8")
 	check(rr.validate_run(run).is_empty() and rr.validate_profile(fw["p"]).is_empty(), "완주 후 런·프로필 검증 통과")
 	var ids: Array = []
@@ -842,7 +848,9 @@ func _t_full_loop() -> void:
 	var pr3: Array = run_at([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 8, 7)
 	rr.begin_battle(pr3[1])
 	var fin: Dictionary = rr.finish_battle(pr3[0], pr3[1], "WIN")
-	check(fin["next"] == "SETTLE" and pr3[1]["pending_loot"] == null and str(pr3[1]["reward_step"]) == "NONE", "E8(마지막) 승리는 보상 없이 정산 (PR5: E4→E8)")
+	check(fin["next"] == "BOSS_CHOICE" and pr3[1]["pending_loot"] == null and str(pr3[1]["reward_step"]) == "NONE" and str(pr3[1]["phase"]) == "BOSS_CHOICE", "E8(마지막) 승리는 보상 없이 보스 격파 선택(PR8-b)")
+	var fin2: Dictionary = rr.choose_settle(pr3[0], pr3[1])
+	check(fin2["ok"] and bool(pr3[1]["settled"]) and int(pr3[0]["shard"]) == 30, "E8 승리 후 `정산하고 끝` → 정산 30(6+3×8)")
 
 
 # ───────────────────────── 12. 결정론 ─────────────────────────
@@ -1303,6 +1311,7 @@ func _t_ui() -> void:
 	b.run = pw[1]
 	rr.begin_battle(b.run)
 	rr.finish_battle(b.profile, b.run, "WIN")
+	rr.choose_settle(b.profile, b.run)
 	b.show_settle()
 	check(texts_have(b, "승리!") and texts_have(b, "클리어 8전투") and texts_have(b, "기본 6 + 클리어 8×3 = 30") and texts_have(b, "보유 서리 조각 30"), "UI: E8 승리 정산 30 (6 + 8×3)")
 	var pe: Array = run_at([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 3, 2, 82)
