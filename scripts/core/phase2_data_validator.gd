@@ -53,7 +53,19 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"meta_label_tavern_start_coin", "meta_desc_tavern_start_coin", "meta_label_tavern_sell_bonus", "meta_desc_tavern_sell_bonus",
 	"meta_label_tavern_reroll_discount", "meta_desc_tavern_reroll_discount",
 	## PR5: 타이틀 화면
-	"run_title_logo", "run_btn_start_game", "run_btn_to_title"]
+	"run_title_logo", "run_btn_start_game", "run_btn_to_title",
+	## PR8-a: 소질·무기 역할·2슬롯(무기/장신구)·무기 맞바꾸기·마력 표식
+	"pr8_talent_line", "pr8_role_line", "pr8_slots_line", "pr8_slot_empty", "pr8_roster_line", "pr8_swap_btn",
+	"pr8_swap_pick", "pr8_swap_done", "pr8_swap_same", "pr8_swap_state", "pr8_mastery_line", "pr8_detail_talent",
+	"pr8_talent_combat_sense", "pr8_talent_mana_affinity", "pr8_talent_tough_body", "pr8_talent_life_affinity",
+	"pr8_mark_applied", "pr8_mark_consumed", "pr8_talent_trigger", "pr8_absorb_off", "pr8_forge_off"]
+## PR8-a: 공통 전투 이벤트 버스 훅 8종(순서 고정)
+const PR8_HOOKS: Array = ["on_attack_hit", "on_damage_taken", "on_heal", "on_shield_gained",
+	"on_shield_broken", "on_mark_applied", "on_kill", "on_bonus_damage"]
+## PR8-a: 무기 4종 → 기본 역할 4종(검/방패/지팡이/활). 역할 id 순서는 데이터 순서.
+const PR8_ROLE_WEAPONS: Array = ["sword", "shield", "staff", "bow"]
+const PR8_TALENT_TYPES: Array = ["bonus_damage", "apply_mark", "first_hp_shield", "self_heal"]
+const PR8_TALENT_COUNT: int = 4
 const TAVERN_KEYS: Array = ["start_coins", "win_coins", "recruit_cost", "reroll_cost", "sell_base", "sell_grade_bonus", "sell_option_bonus",
 	"forge_cost", "forge_xp_gain", "forge_limit"]
 const NODE_BRANCHES: Array = ["party", "solo", "tavern"]
@@ -304,6 +316,149 @@ static func _validate_weapon_row_bonus(d: Dictionary, errs: Array) -> void:
 			_enum(wb[j], "row", ["F", "B"], "%s[%d]" % [path, j], cid, errs)
 			_enum(wb[j], "weapon_id", EXPECTED_WEAPONS, "%s[%d]" % [path, j], cid, errs)
 			_int(wb[j], "skill_atk_pct_add", "%s[%d]" % [path, j], cid, errs, 0, 100)
+
+
+## PR8-a: 소질 4종·무기 역할 4종·이벤트 훅·역할 2인 배지·장신구 슬롯(구조만). 기존 classes/races/badges 는 그대로 둔다.
+static func _validate_pr8(d: Dictionary, errs: Array) -> void:
+	if not d.has("pr8"):
+		errs.append(_e("DATA_RANGE", "pr8", "", "PR8 규칙 객체 누락"))
+		return
+	var p8: Dictionary = _obj(d, "pr8", "", "", errs)
+	if p8.is_empty():
+		return
+	_int(p8, "shield_cap_pct", "pr8", "", errs, 1, 100)
+	_int(p8, "mark_bonus_pct", "pr8", "", errs, 1, 200)
+	_int(p8, "mastery_per_win", "pr8", "", errs, 1, 10)
+	var hooks = p8.get("event_hooks", null)
+	if typeof(hooks) != TYPE_ARRAY or hooks.size() != PR8_HOOKS.size():
+		errs.append(_e("DATA_COUNT", "pr8.event_hooks", "", "이벤트 훅은 정확히 %d종" % PR8_HOOKS.size()))
+	else:
+		for i in range(PR8_HOOKS.size()):
+			if hooks[i] != PR8_HOOKS[i]:
+				errs.append(_e("DATA_BAD_ENUM", "pr8.event_hooks[%d]" % i, "", "훅 순서·이름은 %s" % PR8_HOOKS[i]))
+	# 역할 4종: 무기 4종과 1:1, 직업 배지·스킬 참조 무결성
+	var weapons: Dictionary = {}
+	for w in d.get("weapons", []):
+		if typeof(w) == TYPE_DICTIONARY:
+			weapons[w.get("id", "")] = true
+	var skills: Dictionary = {}
+	for sk in d.get("skills", []):
+		if typeof(sk) == TYPE_DICTIONARY:
+			skills[sk.get("id", "")] = true
+	var roles_a = p8.get("roles", null)
+	var role_ids: Dictionary = {}
+	var role_weapons: Dictionary = {}
+	if typeof(roles_a) != TYPE_ARRAY or roles_a.size() != PR8_ROLE_WEAPONS.size():
+		errs.append(_e("DATA_COUNT", "pr8.roles", "", "역할은 정확히 %d종(무기 4종과 1:1)" % PR8_ROLE_WEAPONS.size()))
+		roles_a = []
+	for i in range(roles_a.size()):
+		if typeof(roles_a[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", "pr8.roles[%d]" % i, "", "객체 아님"))
+			continue
+		var rl: Dictionary = roles_a[i]
+		var p: String = "pr8.roles[%d]" % i
+		var rid: String = _str(rl, "id", p, "", errs, true)
+		if role_ids.has(rid):
+			errs.append(_e("DATA_DUP_ID", p + ".id", rid, "역할 ID 중복"))
+		role_ids[rid] = true
+		_str(rl, "label", p, rid, errs)
+		var wid: String = _str(rl, "weapon_id", p, rid, errs)
+		_ref(wid, weapons, p + ".weapon_id", rid, errs)
+		if wid != "" and role_weapons.has(wid):
+			errs.append(_e("DATA_DUP_ID", p + ".weapon_id", rid, "같은 무기에 역할이 둘 이상"))
+		role_weapons[wid] = rid
+		_int(rl, "hp", p, rid, errs, 1, BIG)
+		_int(rl, "atk", p, rid, errs, 1, BIG)
+		_int(rl, "basic_ticks", p, rid, errs, _geti(d["constants"], "min_basic_ticks", 12), _geti(d["constants"], "max_basic_ticks", 90))
+		_enum(rl, "basic_target", TARGET_MODES, p, rid, errs)
+		_enum(rl, "preferred_row", ["F", "B"], p, rid, errs)
+		_enum(rl, "range", ["melee", "ranged"], p, rid, errs)
+		var sid: String = _str(rl, "skill_id", p, rid, errs)
+		_ref(sid, skills, p + ".skill_id", rid, errs)
+		if rl.has("start_shield_pct"):
+			_int(rl, "start_shield_pct", p, rid, errs, 1, 100)
+			_int(rl, "start_shield_ticks", p, rid, errs, 1, _geti(d["constants"], "max_ticks", 1200))
+		var rms = rl.get("row_mods", null)
+		if typeof(rms) != TYPE_ARRAY or rms.size() != 2:
+			errs.append(_e("DATA_COUNT", p + ".row_mods", rid, "row_mods 는 F,B 2개"))
+		else:
+			var want: Array = ["F", "B"]
+			for j in range(2):
+				if typeof(rms[j]) != TYPE_DICTIONARY:
+					errs.append(_e("DATA_RANGE", "%s.row_mods[%d]" % [p, j], rid, "객체 아님"))
+					continue
+				var rp: String = "%s.row_mods[%d]" % [p, j]
+				if _enum(rms[j], "row", want, rp, rid, errs) != want[j]:
+					errs.append(_e("DATA_BAD_ENUM", rp + ".row", rid, "row 순서는 F,B"))
+				_int(rms[j], "out_pct", rp, rid, errs, 1, 300)
+				_int(rms[j], "incoming_pct_add", rp, rid, errs, 0, 160)
+				_int(rms[j], "period_add", rp, rid, errs, -90, 90)
+				_bool(rms[j], "shield_removes_negative", rp, rid, errs)
+	for w2 in weapons.keys():
+		if not role_weapons.has(w2):
+			errs.append(_e("DATA_COUNT", "pr8.roles", w2, "무기 %s 에 대응하는 역할이 없음" % w2))
+	# 소질 4종: 효과 타입·수치
+	var talents_a = p8.get("talents", null)
+	var talent_ids: Dictionary = {}
+	if typeof(talents_a) != TYPE_ARRAY or talents_a.size() != PR8_TALENT_COUNT:
+		errs.append(_e("DATA_COUNT", "pr8.talents", "", "소질은 정확히 %d종" % PR8_TALENT_COUNT))
+		talents_a = []
+	for i in range(talents_a.size()):
+		if typeof(talents_a[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", "pr8.talents[%d]" % i, "", "객체 아님"))
+			continue
+		var tl: Dictionary = talents_a[i]
+		var p: String = "pr8.talents[%d]" % i
+		var tid: String = _str(tl, "id", p, "", errs, true)
+		if talent_ids.has(tid):
+			errs.append(_e("DATA_DUP_ID", p + ".id", tid, "소질 ID 중복"))
+		talent_ids[tid] = true
+		_str(tl, "label", p, tid, errs)
+		var dk: String = _str(tl, "desc_key", p, tid, errs)
+		if dk != "" and not d.get("ui_text", {}).has(dk):
+			errs.append(_e("DATA_MISSING_REF", p + ".desc_key", tid, "ui_text 에 문구 없음: %s" % dk))
+		var ef = tl.get("effect", null)
+		if typeof(ef) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", p + ".effect", tid, "객체 필요"))
+			continue
+		var et: String = _enum(ef, "type", PR8_TALENT_TYPES, p + ".effect", tid, errs)
+		if et == "bonus_damage" or et == "apply_mark" or et == "self_heal":
+			var ev: int = _int(ef, "every", p + ".effect", tid, errs, 1, 10)
+			if ev != 2:
+				errs.append(_e("DATA_RANGE", p + ".effect.every", tid, "기본 공격 적중 간격은 2"))
+		if et == "bonus_damage" or et == "first_hp_shield" or et == "self_heal":
+			_int(ef, "pct", p + ".effect", tid, errs, 1, 100)
+	# 역할 2인 배지 4종(구 classes 배지와 같은 구조, member_id = 역할 id)
+	var rb_a = p8.get("role_badges", null)
+	var rb_ids: Dictionary = {}
+	if typeof(rb_a) != TYPE_ARRAY or rb_a.size() != PR8_ROLE_WEAPONS.size():
+		errs.append(_e("DATA_COUNT", "pr8.role_badges", "", "역할 배지는 정확히 %d종" % PR8_ROLE_WEAPONS.size()))
+		rb_a = []
+	for i in range(rb_a.size()):
+		if typeof(rb_a[i]) != TYPE_DICTIONARY:
+			errs.append(_e("DATA_RANGE", "pr8.role_badges[%d]" % i, "", "객체 아님"))
+			continue
+		var bd: Dictionary = rb_a[i]
+		var p: String = "pr8.role_badges[%d]" % i
+		var bid: String = _str(bd, "id", p, "", errs, true)
+		if rb_ids.has(bid):
+			errs.append(_e("DATA_DUP_ID", p + ".id", bid, "역할 배지 ID 중복"))
+		rb_ids[bid] = true
+		if _enum(bd, "axis", ["class"], p, bid, errs) == "class":
+			_ref(_str(bd, "member_id", p, bid, errs), role_ids, p + ".member_id", bid, errs)
+		_int(bd, "min_count", p, bid, errs, 2, 2)
+		_int(bd, "max_stacks", p, bid, errs, 1, 1)
+		_int(bd, "hp_pct_add", p, bid, errs, 0, 400)
+		_int(bd, "atk_pct_add", p, bid, errs, 0, 350)
+		_int(bd, "damage_reduction_pct", p, bid, errs, 0, 100)
+		_int(bd, "skill_atk_pct_add", p, bid, errs, 0, 350)
+		_int(bd, "basic_ticks_add", p, bid, errs, -90, 90)
+		_int(bd, "skill_ticks_add", p, bid, errs, -200, 200)
+		_int(bd, "heal_pct_add", p, bid, errs, 0, 400)
+	# 장신구 슬롯 구조(PR8-a 는 빈 목록 — 콘텐츠는 PR8-b)
+	var acc = p8.get("accessories", null)
+	if typeof(acc) != TYPE_ARRAY:
+		errs.append(_e("DATA_RANGE", "pr8.accessories", "", "배열 필요(PR8-a 는 빈 배열)"))
 
 
 # ───────────────────────── 필드 도우미 ─────────────────────────
@@ -988,6 +1143,7 @@ static func validate(d: Dictionary) -> Dictionary:
 	_validate_node_tree(d, meta, errs)
 	_validate_tavern(d, errs)
 	_validate_weapon_row_bonus(d, errs)
+	_validate_pr8(d, errs)
 
 	# rng
 	var rng: Dictionary = _obj(d, "rng", "", "", errs)

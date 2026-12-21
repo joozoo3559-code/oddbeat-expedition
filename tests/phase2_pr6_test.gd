@@ -200,7 +200,7 @@ func _pick_step(b, eid: String) -> void:
 
 func _t_data() -> void:
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/phase2_data.json"))
-	check(int(raw["schema_version"]) == 2 and str(raw["rules_revision"]) == "phase2_proposal_09", "데이터: schema 2 · rules_revision phase2_proposal_09 유지")
+	check(int(raw["schema_version"]) == 2 and str(raw["rules_revision"]) == "pr8a_proposal_01", "데이터: schema 2 · rules_revision pr8a_proposal_01 유지")
 	check(d["regions"].size() == 3 and d["encounters"].size() == 12 and d["modes"].size() == 2 and d["enemies"].size() == 4 and d["qa_fixtures"].size() == 19, "데이터: regions 3 · encounters 12 · modes 2 · enemies 4 · qa_fixtures 19 불변")
 	check(_count_floats(d) == 0, "데이터: float 0개(정수만)")
 	var tv: Dictionary = d["tavern"]
@@ -231,7 +231,7 @@ func _t_data() -> void:
 	check(not V.validate(bad)["ok"], "검증기: tavern_forge_hint 누락 거절")
 
 
-# ───────────────────────── 2. 코어: 장비 강화 ─────────────────────────
+# ───────────────────────── 2. 코어: 장비 강화 (PR8-a 비활성화 · 데이터는 안전 보존) ─────────────────────────
 
 func _t_core_forge() -> void:
 	var cost: int = int(d["tavern"]["forge_cost"])
@@ -240,90 +240,26 @@ func _t_core_forge() -> void:
 	var pr: Array = at_tavern(42)
 	var run: Dictionary = pr[1]
 	check(str(run["phase"]) == "REWARD" and str(run["reward_step"]) == "RECRUIT_OR_TRAIN", "코어: 여관 RECRUIT_OR_TRAIN 단계")
-	check(int(run["forge_used"]) == 0 and rr.forge_used(run) == 0 and rr.forge_remaining(run) == limit and rr.forge_cost(run) == cost, "코어: 런 시작·여관 진입 forge_used 0 · 남은 %d · 비용 %d" % [limit, cost])
+	check(int(run["forge_used"]) == 0 and rr.forge_used(run) == 0 and rr.forge_remaining(run) == limit and rr.forge_cost(run) == cost, "코어: 보존된 강화 데이터 — forge_used 0 · 남은 %d · 비용 %d" % [limit, cost])
 	var eid: String = str(run["roster"][0]["entity_id"])
 	run["coins"] = 4 * cost
+	# PR8-a: can_forge · forge_gear 모두 PR8_DISABLED, 상태 불변
 	var cf: Dictionary = rr.can_forge(run)
-	check(bool(cf["ok"]) and int(cf["cost"]) == cost and int(cf["xp_gain"]) == 1 and int(cf["remaining"]) == limit and str(cf["reason"]) == "", "코어: can_forge ok · cost/xp_gain/remaining")
-	var rng_before: String = JSON.stringify([run["rng_states"], run["rng_counts"]])
-	var cand_before: String = JSON.stringify(run["pending_candidates"])
-	var u: Dictionary = rr.unit_of(run, eid)
-	var xp0: int = int(u["gear"]["xp"])
-	var g0: int = int(rr.gear_summary(str(u["class_id"]), u["gear"])["g"])
-	var r: Dictionary = rr.forge_gear(run, eid)
-	check(bool(r["ok"]) and int(run["coins"]) == 4 * cost - cost and int(r["cost"]) == cost and int(r["coins"]) == 4 * cost - cost, "코어: 강화 성공 → 동전 정확히 -%d" % cost)
-	check(int(r["xp_before"]) == xp0 and int(r["xp_after"]) == xp0 + 1 and int(rr.unit_of(run, eid)["gear"]["xp"]) == xp0 + 1, "코어: 장비 경험 +1")
-	check(int(r["grade_before"]) == g0 and int(r["grade_after"]) == int(rr.gear_summary(str(u["class_id"]), u["gear"])["g"]), "코어: 결과의 등급 전/후가 gear_summary 와 일치")
-	check(int(run["forge_used"]) == 1 and rr.forge_remaining(run) == limit - 1, "코어: forge_used +1 · 남은 횟수 -1")
-	check(str(run["phase"]) == "REWARD" and str(run["reward_step"]) == "RECRUIT_OR_TRAIN" and int(run["e"]) == 1, "코어: 단계·전투 번호 미진행")
-	check(JSON.stringify([run["rng_states"], run["rng_counts"]]) == rng_before and JSON.stringify(run["pending_candidates"]) == cand_before, "코어: RNG 상태·영입 후보 불변(난수 소비 없음)")
-	# 한도
-	var r2: Dictionary = rr.forge_gear(run, eid)
-	check(bool(r2["ok"]) and int(run["forge_used"]) == limit and rr.forge_remaining(run) == 0, "코어: 한도(%d)번째까지 성공" % limit)
+	check(not bool(cf["ok"]) and str(cf["code"]) == "PR8_DISABLED" and str(cf["reason"]) == str(d["ui_text"]["pr8_forge_off"]), "코어(PR8-a): can_forge → PR8_DISABLED · 사유 `%s`" % str(d["ui_text"]["pr8_forge_off"]))
+	check(int(cf["cost"]) == cost and int(cf["xp_gain"]) == 1 and cf.has("remaining"), "코어(PR8-a): can_forge 가 비용·경험 안내 데이터는 그대로 돌려줌")
 	var snap: String = JSON.stringify(run)
-	var r3: Dictionary = rr.forge_gear(run, eid)
-	check(not bool(r3["ok"]) and str(r3["errors"][0]["code"]) == "DATA_RANGE" and JSON.stringify(run) == snap, "코어: 한도 초과 거절(DATA_RANGE) · 상태 불변")
-	var cf2: Dictionary = rr.can_forge(run)
-	check(not bool(cf2["ok"]) and str(cf2["code"]) == "DATA_RANGE" and str(cf2["reason"]) == "이번 여관 강화를 다 썼어요", "코어: can_forge 한도 소진 사유")
-	# 동전 부족
-	var run2: Dictionary = at_tavern(43)[1]
-	run2["coins"] = cost - 1
-	var snap2: String = JSON.stringify(run2)
-	var eid2: String = str(run2["roster"][0]["entity_id"])
-	var rc: Dictionary = rr.forge_gear(run2, eid2)
-	check(not bool(rc["ok"]) and str(rc["errors"][0]["code"]) == "COIN_INSUFFICIENT" and JSON.stringify(run2) == snap2, "코어: 동전 부족 COIN_INSUFFICIENT · 상태 불변")
-	check(str(rr.can_forge(run2)["reason"]) == "동전이 모자라요 (%d 필요)" % cost, "코어: 동전 부족 사유 = tavern_need_coins")
-	# 보유자 아님 / 단계 아님
-	run2["coins"] = 4 * cost
-	snap2 = JSON.stringify(run2)
-	var rm: Dictionary = rr.forge_gear(run2, "a_nobody")
-	check(not bool(rm["ok"]) and str(rm["errors"][0]["code"]) == "DATA_MISSING_REF" and JSON.stringify(run2) == snap2, "코어: 보유자 아님 DATA_MISSING_REF · 상태 불변")
-	var pr_loot: Array = started(44)
-	rr.auto_place(pr_loot[1])
-	rr.begin_battle(pr_loot[1])
-	rr.finish_battle(pr_loot[0], pr_loot[1], "WIN", [])
-	check(str(pr_loot[1]["reward_step"]) == "LOOT", "코어: 전리품 단계 준비")
-	pr_loot[1]["coins"] = 4 * cost
-	var rl: Dictionary = rr.forge_gear(pr_loot[1], str(pr_loot[1]["roster"][0]["entity_id"]))
-	check(not bool(rl["ok"]) and str(rl["errors"][0]["code"]) == "REWARD_ALREADY_CLAIMED" and int(pr_loot[1]["coins"]) == 4 * cost, "코어: 전리품 단계에서는 REWARD_ALREADY_CLAIMED · 동전 불변")
+	var r: Dictionary = rr.forge_gear(run, eid)
+	check(not bool(r["ok"]) and str(r["errors"][0]["code"]) == "PR8_DISABLED" and JSON.stringify(run) == snap, "코어(PR8-a): forge_gear → PR8_DISABLED · 동전·경험·단계 불변")
+	check(int(run["coins"]) == 4 * cost and int(run["forge_used"]) == 0 and int(rr.unit_of(run, eid)["gear"]["xp"]) == 0, "코어(PR8-a): 강화 거절 후 동전 %d · forge_used 0 · 경험 0" % (4 * cost))
+	# 보유자 아님·단계 아님도 같은 비활성 경로(먼저 막힘)
+	check(str(rr.forge_gear(run, "a_nobody")["errors"][0]["code"]) == "PR8_DISABLED", "코어(PR8-a): 보유자가 아니어도 강화 진입이 먼저 막힘")
 	var pr_prep: Array = started(45)
-	check(not bool(rr.can_forge(pr_prep[1])["ok"]), "코어: 준비 단계에서는 강화 불가")
-	# 등급 경계 1·3·6·10·15
-	var th: Array = d["equipment_progression"]["grade_thresholds"]
-	var run3: Dictionary = at_tavern(46)[1]
-	var eid3: String = str(run3["roster"][0]["entity_id"])
-	var cls3: String = str(run3["roster"][0]["class_id"])
-	for bnd in [1, 3, 6, 10, 15]:
-		run3["coins"] = 4 * cost
-		run3["forge_used"] = 0
-		rr.unit_of(run3, eid3)["gear"]["xp"] = bnd - 1
-		var gb: int = int(rr.gear_summary(cls3, rr.unit_of(run3, eid3)["gear"])["g"])
-		var rg: Dictionary = rr.forge_gear(run3, eid3)
-		var ga: int = int(rr.gear_summary(cls3, rr.unit_of(run3, eid3)["gear"])["g"])
-		check(bool(rg["ok"]) and ga == gb + 1 and int(rr.unit_of(run3, eid3)["gear"]["xp"]) == bnd, "코어: 경험 %d→%d 에서 등급 %d→%d (+1)" % [bnd - 1, bnd, gb, ga])
-	check(th == [0, 1, 3, 6, 10, 15], "코어: 등급 경계 데이터 [0,1,3,6,10,15] 불변")
-	# xp_cap 도달 시 거절
-	run3["coins"] = 4 * cost
-	run3["forge_used"] = 0
-	rr.unit_of(run3, eid3)["gear"]["xp"] = cap
-	var snap3: String = JSON.stringify(run3)
-	var rx: Dictionary = rr.forge_gear(run3, eid3)
-	check(not bool(rx["ok"]) and str(rx["errors"][0]["code"]) == "DATA_RANGE" and JSON.stringify(run3) == snap3, "코어: 장비 경험 최대(%d) 거절 DATA_RANGE · 상태 불변" % cap)
-	# recruit/train 으로 _advance → forge_used 리셋
-	var run4: Dictionary = at_tavern(47)[1]
-	run4["coins"] = 4 * cost
-	var eid4: String = str(run4["roster"][0]["entity_id"])
-	rr.forge_gear(run4, eid4)
-	check(int(run4["forge_used"]) == 1, "코어: 강화 1회 뒤 forge_used 1")
-	var rt: Dictionary = rr.train(run4, eid4)
-	check(bool(rt["ok"]) and str(run4["phase"]) == "PREPARE" and int(run4["forge_used"]) == 0, "코어: 단련으로 다음 준비 → forge_used 0 리셋")
-	var run5: Dictionary = at_tavern(48)[1]
-	run5["coins"] = 4 * cost
-	rr.forge_gear(run5, str(run5["roster"][0]["entity_id"]))
-	var cid: String = str(run5["pending_candidates"][0]["entity_id"])
-	var rrc: Dictionary = rr.recruit(run5, cid)
-	check(bool(rrc["ok"]) and int(run5["forge_used"]) == 0 and int(run5["coins"]) == 4 * cost - cost - int(d["tavern"]["recruit_cost"]), "코어: 영입으로 다음 준비 → forge_used 0 · 동전 -강화 -영입")
-	# validate_run
+	check(not bool(rr.can_forge(pr_prep[1])["ok"]) and str(rr.can_forge(pr_prep[1])["code"]) == "PR8_DISABLED", "코어(PR8-a): 준비 단계에서도 강화 불가")
+	# 데이터·보조 함수는 안전 정리용으로 남아 있다 (삭제 아님)
+	check(int(d["tavern"]["forge_cost"]) == 10 and int(d["tavern"]["forge_xp_gain"]) == 1 and int(d["tavern"]["forge_limit"]) == 2, "데이터 보존: forge_cost 10 · forge_xp_gain 1 · forge_limit 2")
+	check(d["equipment_progression"]["grade_thresholds"] == [0, 1, 3, 6, 10, 15] and cap == 15, "데이터 보존: 등급 경계 [0,1,3,6,10,15] · xp_cap 15")
+	check(rr.rules.grade_of(0) == 0 and rr.rules.grade_of(1) == 1 and rr.rules.grade_of(15) == 5, "보존: grade_of 경계 동작 그대로")
+	# 검증기: forge_used 허용 범위 그대로 (저장본 호환)
 	var vr: Dictionary = at_tavern(49)[1]
 	vr["forge_used"] = 1
 	check(rr.validate_run(vr).is_empty(), "검증: forge_used 1 정상 통과")
@@ -337,14 +273,13 @@ func _t_core_forge() -> void:
 	check(not rr.validate_run(vr).is_empty(), "검증: forge_used 정수 아님 거절")
 	vr.erase("forge_used")
 	check(rr.validate_run(vr).is_empty() and rr.forge_used(vr) == 0 and rr.forge_remaining(vr) == limit, "검증: 필드 없는 구버전 저장본도 통과 · 0 으로 취급")
-	# 저장·복원
+	# 저장·복원: forge_used·동전 보존 (필드를 지워도 읽힘)
 	var sv: Array = at_tavern(50)
-	sv[1]["coins"] = 4 * cost
-	rr.forge_gear(sv[1], str(sv[1]["roster"][0]["entity_id"]))
-	var sres: Dictionary = rr.save_state(sv[0], sv[1], P_PATH2, R_PATH2)
-	check(bool(sres["ok"]), "저장: 성공")
+	sv[1]["coins"] = 7
+	sv[1]["forge_used"] = 1
+	check(bool(rr.save_state(sv[0], sv[1], P_PATH2, R_PATH2)["ok"]), "저장: 성공")
 	var ld: Dictionary = rr.load_state(P_PATH2, R_PATH2)
-	check(bool(ld["ok"]) and int(ld["run"]["forge_used"]) == 1 and int(ld["run"]["coins"]) == 4 * cost - cost, "복원: forge_used 1 · 동전 보존")
+	check(bool(ld["ok"]) and int(ld["run"]["forge_used"]) == 1 and int(ld["run"]["coins"]) == 7, "복원: forge_used 1 · 동전 7 보존")
 	var txt: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(R_PATH2))
 	txt.erase("forge_used")
 	var f := FileAccess.open(R_PATH2, FileAccess.WRITE)
@@ -352,14 +287,14 @@ func _t_core_forge() -> void:
 	f.close()
 	var ld2: Dictionary = rr.load_state(P_PATH2, R_PATH2)
 	check(bool(ld2["ok"]) and rr.forge_used(ld2["run"]) == 0, "복원: forge_used 없는 저장본도 불러오기 성공")
-	# 결정론: 같은 시드의 강화 결과
+	# 결정론: 강화를 시도해도 런 상태가 똑같다
 	var ra: Dictionary = at_tavern(51)[1]
 	var rb: Dictionary = at_tavern(51)[1]
 	ra["coins"] = 4 * cost
 	rb["coins"] = 4 * cost
 	rr.forge_gear(ra, str(ra["roster"][0]["entity_id"]))
 	rr.forge_gear(rb, str(rb["roster"][0]["entity_id"]))
-	check(JSON.stringify(ra) == JSON.stringify(rb), "결정론: 같은 시드·같은 강화 → 같은 런 상태")
+	check(JSON.stringify(ra) == JSON.stringify(rb), "결정론: 같은 시드·같은 강화 시도 → 같은 런 상태(변화 없음)")
 
 
 # ───────────────────────── 3. 1막 UnitView 불변 ─────────────────────────
@@ -787,7 +722,7 @@ func _t_darkest_fx() -> void:
 	await process_frame
 
 
-# ───────────────────────── 7. 여관 장비 강화 UI ─────────────────────────
+# ───────────────────────── 7. 여관: 장비 강화 숨김 · 단련/영입 UI (PR8-a) ─────────────────────────
 
 func _tavern_board(n: int, coins: int, seed_in: int = 60) -> Array:
 	var b = _make_board(null)
@@ -815,128 +750,69 @@ func _t_tavern_ui() -> void:
 		var run: Dictionary = tb[1]
 		await process_frame
 		check(b.screen == "REWARD" and str(run["reward_step"]) == "RECRUIT_OR_TRAIN", "여관 %d명: RECRUIT_OR_TRAIN 화면" % n)
-		check(b.forge_buttons.size() == n and b.train_buttons.size() == n, "여관 %d명: 강화 버튼 %d개 · 단련 버튼 %d개" % [n, b.forge_buttons.size(), b.train_buttons.size()])
-		check(b.forge_title_label != null and b.forge_title_label.text == "장비 강화" and texts_have(b, "장비 강화"), "여관 %d명: 제목 `장비 강화`" % n)
-		check(b.forge_hint_label != null and b.forge_hint_label.text == "동전 %d → 장비 경험 +1 (이번 여관 0/%d)" % [cost, int(d["tavern"]["forge_limit"])], "여관 %d명: 안내 `%s`" % [n, b.forge_hint_label.text])
-		var names_ok: bool = true
-		for u in run["roster"]:
-			var want: String = "%s %s 강화" % [b._label_of("races", str(u["race_id"])), b._label_of("classes", str(u["class_id"]))]
-			if not b.forge_buttons.has(str(u["entity_id"])) or b.forge_buttons[str(u["entity_id"])].text != want:
-				names_ok = false
-		check(names_ok, "여관 %d명: 버튼 글자 `종족 직업 강화`" % n)
-		# 파티 정원이 가득 차면 오른쪽 영입 영역이 조기 return — 왼쪽 강화 칸은 그대로 보여야 한다
+		# PR8-a: 강화 칸·버튼·문구 숨김
+		check(b.forge_panel == null and b.forge_buttons.is_empty() and not texts_have(b, "장비 강화") and not texts_have(b, "강화"), "여관 %d명(PR8): 장비 강화 칸·버튼·문구 없음(숨김)" % n)
+		check(b.train_buttons.size() == n, "여관 %d명: 단련 버튼 %d개" % [n, b.train_buttons.size()])
+		check(str(rr.can_forge(run)["code"]) == "PR8_DISABLED", "여관 %d명: 코어도 강화 비활성(PR8_DISABLED)" % n)
+		check(b.coins_label != null and b.coins_label.text.find("보유 동전 %d" % (6 * cost)) >= 0, "여관 %d명: 보유 동전 표시" % n)
 		var full: bool = n >= rr.party_cap(run)
 		check((b.party_full_label != null) == full, "여관 %d명: 정원 가득=%s · 가득 안내 라벨 %s" % [n, str(full), str(b.party_full_label != null)])
-		var fp: Rect2 = b.forge_panel.get_global_rect()
-		check(b.forge_panel.is_visible_in_tree() and fp.position.x >= 40.0 and fp.end.x <= 742.0 and fp.end.y <= 634.0, "여관 %d명: 강화 칸 왼쪽 열(x 40~740) · y ≤ 634 (끝 %.0f)" % [n, fp.end.y])
-		var titles: Array = []
-		for c in b._content.get_children():
-			if c is Label and (c as Label).text == "혼자 단련":
-				titles.append(c)
-		check(titles.size() == 1 and not fp.intersects(_wr(titles[0])), "여관 %d명: `혼자 단련` 제목 1개 · 강화 칸과 교차 없음" % n)
 		var bad_rows: int = 0
 		for tid in b.train_buttons.keys():
 			var row: Control = b.train_buttons[tid].get_parent()
-			if fp.intersects(row.get_global_rect()):
-				bad_rows += 1
 			for tid2 in b.train_buttons.keys():
 				if tid2 != tid and row.get_global_rect().intersects(b.train_buttons[tid2].get_parent().get_global_rect()):
 					bad_rows += 1
 			if row.get_global_rect().size.y < 66.0:
 				bad_rows += 1
-		check(bad_rows == 0, "여관 %d명: 단련 행(높이 ≥ 66)과 강화 칸·행끼리 교차 없음" % n)
-		var sell_bad: int = 0
-		for c in b._content.get_children():
-			if c is Label and (((c as Label).text.begins_with("판매했어요")) or (c as Label).text.begins_with("판매")) and fp.intersects(_wr(c)):
-				sell_bad += 1
-		check(sell_bad == 0, "여관 %d명: 판매 안내 문구와 교차 없음" % n)
-		check(fp.end.y <= 638.0, "여관 %d명: 하단 바(y 638) 위" % n)
-		# 버튼들: 강화 칸 안 · 서로 교차 없음 · 높이 32~36
-		var btn_bad: int = 0
-		var bl: Array = b.forge_buttons.values()
-		for i in range(bl.size()):
-			# 헤드리스는 버튼 높이를 글꼴 줄 높이로 부풀려 측정하므로 폭·위치는 실제값, 높이는 선언값(FORGE_BTN_H)으로 본다
-			var br := Rect2(bl[i].get_global_position(), Vector2(bl[i].size.x, P2R.FORGE_BTN_H))
-			if not fp.encloses(br) or P2R.FORGE_BTN_H < 32.0 or P2R.FORGE_BTN_H > 36.0:
-				btn_bad += 1
-			for j in range(i + 1, bl.size()):
-				if br.intersects(Rect2(bl[j].get_global_position(), Vector2(bl[j].size.x, P2R.FORGE_BTN_H))):
-					btn_bad += 1
-		check(btn_bad == 0, "여관 %d명: 강화 버튼 높이 32~36 · 칸 안 · 서로 교차 없음" % n)
-		check(b.forge_hint_label.get_global_rect().position.y >= fp.position.y and not _wr(b.forge_hint_label).intersects(_wr(b.forge_title_label)), "여관 %d명: 제목·안내 줄 겹침 없음" % n)
+		check(bad_rows == 0, "여관 %d명: 단련 행(높이 ≥ 66)끼리 교차 없음" % n)
+		check(texts_have(b, "혼자 단련") and texts_have(b, "단련 +1") and texts_have(b, "0원"), "여관 %d명: `혼자 단련` · `단련 +1` · `0원` 그대로" % n)
 		buttons_in_bounds(b, "여관 %d명" % n)
 		no_forbidden(b, "여관 %d명" % n)
-		var any_enabled: bool = false
-		for eid in b.forge_buttons.keys():
-			any_enabled = any_enabled or not b.forge_buttons[eid].disabled
-		check(any_enabled and b.forge_reason_label.text == "", "여관 %d명: 동전 충분 → 강화 가능 · 사유 없음" % n)
 		b.queue_free()
 		await process_frame
 
-	# 클릭 흐름
+	# 클릭: 단련 → k+1 · 다음 준비 · 저장
 	var tb2: Array = _tavern_board(3, 3 * cost)
 	var b3 = tb2[0]
 	var run3: Dictionary = tb2[1]
 	await process_frame
 	var eid: String = str(run3["roster"][1]["entity_id"])
-	var xp0: int = int(run3["roster"][1]["gear"]["xp"])
-	b3.forge_buttons[eid].pressed.emit()
-	check(int(run3["coins"]) == 3 * cost - cost and int(rr.unit_of(run3, eid)["gear"]["xp"]) == xp0 + 1, "클릭: 동전 -%d · 장비 경험 +1" % cost)
-	check(b3.screen == "REWARD" and str(run3["reward_step"]) == "RECRUIT_OR_TRAIN" and int(run3["e"]) == 1, "클릭: 화면·단계 그대로(REWARD · RECRUIT_OR_TRAIN)")
-	check(b3.forge_hint_label.text == "동전 %d → 장비 경험 +1 (이번 여관 1/2)" % cost, "클릭: 안내 1/2 로 갱신 (%s)" % b3.forge_hint_label.text)
-	check(b3.coins_label.text.find(str(3 * cost - cost)) >= 0 and b3.coins_label.text.find("보유 동전") >= 0, "클릭: `보유 동전 N` 갱신 (%s)" % b3.coins_label.text)
-	var who: String = "%s %s" % [b3._label_of("races", str(run3["roster"][1]["race_id"])), b3._label_of("classes", str(run3["roster"][1]["class_id"]))]
-	var want_msg: String = "%s 장비 강화! 경험 %d → %d (등급 %d)" % [who, xp0, xp0 + 1, rr.rules.grade_of(xp0 + 1)]
-	check(b3.message == want_msg and b3._banner.text == want_msg, "클릭: 메시지 `%s`" % want_msg)
-	check(b3.forge_buttons.size() == 3 and b3.last_claim.get("sold", false), "클릭: 같은 여관 화면 다시 그림(판매 안내 유지)")
+	var k0: int = int(run3["roster"][1]["k"])
+	b3.train_buttons[eid].pressed.emit()
+	await process_frame
+	check(int(rr.unit_of(run3, eid)["k"]) == k0 + 1 and str(run3["phase"]) == "PREPARE" and int(run3["e"]) == 2, "클릭: 단련 → 기량 +1 · 다음 전투 준비(E2)")
+	check(int(run3["coins"]) == 3 * cost, "클릭: 단련은 동전 0 소모 유지")
 	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(R_PATH))
-	check(int(saved["forge_used"]) == 1 and int(saved["coins"]) == 3 * cost - cost, "클릭: 자동 저장에 forge_used·동전 반영")
-	b3.forge_buttons[eid].pressed.emit()
-	check(int(run3["coins"]) == 3 * cost - 2 * cost and b3.forge_hint_label.text.find("2/2") >= 0, "클릭: 두 번째 강화 → 2/2")
-	var all_off: bool = true
-	for k in b3.forge_buttons.keys():
-		all_off = all_off and b3.forge_buttons[k].disabled
-	check(all_off and b3.forge_reason_label.text == "이번 여관 강화를 다 썼어요", "한도 소진: 모든 버튼 disabled · 사유 `이번 여관 강화를 다 썼어요`")
+	check(str(saved["phase"]) == "PREPARE" and int(saved["e"]) == 2 and int(saved["roster"][1]["k"]) == k0 + 1, "클릭: 자동 저장 반영")
+	# 직접 호출: 강화는 보드에서도 거절
 	var snap: String = JSON.stringify(run3)
-	var direct: bool = b3.forge(eid)
-	check(not direct and JSON.stringify(run3) == snap, "한도 소진: 직접 호출해도 거절 · 상태 불변")
-	check(int(run3["coins"]) == 3 * cost - 2 * cost and int(run3["forge_used"]) == 2, "한도 소진: 직접 호출해도 상태 불변")
+	check(not b3.forge(eid) and JSON.stringify(run3) == snap, "PR8: 보드 forge() 직접 호출도 거절 · 상태 불변")
 	b3.queue_free()
 	await process_frame
 
-	# 동전 부족
-	var tb3: Array = _tavern_board(3, cost - 1)
+	# 동전 부족·경험 최대 시나리오에서도 강화 UI 없음 (단련은 0원이라 가능)
+	var tb3: Array = _tavern_board(3, 0)
 	var b4 = tb3[0]
 	await process_frame
+	check(b4.forge_panel == null and b4.train_buttons.size() == 3, "동전 0: 강화 UI 없음 · 단련 3명")
 	var off4: bool = true
-	for k in b4.forge_buttons.keys():
-		off4 = off4 and b4.forge_buttons[k].disabled
-	check(off4 and b4.forge_reason_label.text == "동전이 모자라요 (%d 필요)" % cost, "동전 부족: 모든 버튼 disabled · 사유 `동전이 모자라요 (%d 필요)`" % cost)
+	for k in b4.train_buttons.keys():
+		off4 = off4 and not b4.train_buttons[k].disabled
+	check(off4, "동전 0: 단련(0원)은 모두 가능")
 	b4.queue_free()
 	await process_frame
 
-	# 장비 경험 최대: 일부만 최대면 그 버튼만 disabled · 전부면 사유
+	# 장비 경험 최대: 기존 단련 버튼·0원 라벨은 그대로
 	var tb4: Array = _tavern_board(3, 6 * cost)
 	var b5 = tb4[0]
 	var run5: Dictionary = tb4[1]
 	await process_frame
-	run5["roster"][0]["gear"]["xp"] = int(d["equipment_progression"]["xp_cap"])
-	b5.show_reward()
-	await process_frame
-	var e0: String = str(run5["roster"][0]["entity_id"])
-	var e1: String = str(run5["roster"][1]["entity_id"])
-	check(b5.forge_buttons[e0].disabled and not b5.forge_buttons[e1].disabled and b5.forge_reason_label.text == "장비 경험이 최대예요", "경험 최대: 해당 버튼만 disabled · 사유 `장비 경험이 최대예요`")
 	for u in run5["roster"]:
 		u["gear"]["xp"] = int(d["equipment_progression"]["xp_cap"])
 	b5.show_reward()
 	await process_frame
-	var off5: bool = true
-	for k in b5.forge_buttons.keys():
-		off5 = off5 and b5.forge_buttons[k].disabled
-	check(off5 and b5.forge_reason_label.text == "장비 경험이 최대예요", "경험 최대: 전원 최대 → 모두 disabled")
-	# 기존 단련 버튼·0원 라벨은 그대로
-	check(b5.train_buttons.size() == 3 and texts_have(b5, "단련 +1") and texts_have(b5, "0원"), "기존: `단련 +1` 버튼 · `0원` 라벨 그대로")
-	# 전리품 단계에는 강화 칸 없음
+	check(b5.forge_panel == null and b5.train_buttons.size() == 3 and texts_have(b5, "단련 +1") and texts_have(b5, "0원"), "경험 최대: 강화 UI 없음 · `단련 +1`·`0원` 그대로")
 	b5.queue_free()
 	await process_frame
 	# 전리품 단계(LOOT)에는 강화 칸이 없다
@@ -1000,13 +876,10 @@ func _t_flow() -> void:
 			break
 		check(b.screen == "REWARD", "흐름 E%d: 여관" % e)
 		var eid: String = str(b.run["roster"][0]["entity_id"])
-		b.claim(eid, "absorb")
-		b.run["coins"] = int(b.run["coins"]) + int(d["tavern"]["forge_cost"]) + 4   # 강화·영입 모두 해 볼 수 있게 동전 보충(테스트용)
+		b.claim(eid, "replace")
+		check(b.screen == "REWARD" and str(b.run["reward_step"]) == "RECRUIT_OR_TRAIN" and b.forge_panel == null and b.forge_buttons.is_empty(), "흐름 E%d(PR8): 전리품 교체 → 영입/단련 단계 · 강화 칸 없음" % e)
+		b.run["coins"] = int(b.run["coins"]) + 4   # 영입·리롤을 해 볼 수 있게 동전 보충(테스트용)
 		b.show_reward()
-		if not b.forge_buttons.is_empty() and not b.forge_buttons[eid].disabled:
-			b.forge_buttons[eid].pressed.emit()
-			forged += 1
-			check(b.screen == "REWARD" and str(b.run["reward_step"]) == "RECRUIT_OR_TRAIN", "흐름 E%d: 강화 뒤에도 여관 화면" % e)
 		buttons_in_bounds(b, "흐름 E%d 여관" % e)
 		if not b.recruit_buttons.is_empty() and rr.can_recruit_now(b.run)["ok"]:
 			b.pick_recruit(b.recruit_buttons.keys()[0])
@@ -1014,8 +887,8 @@ func _t_flow() -> void:
 		else:
 			b.train(eid)
 			trained += 1
-		check(b.screen == "PREP" and int(b.run["forge_used"]) == 0, "흐름 E%d: 다음 준비 · forge_used 0" % e)
-	check(forged >= 3 and recruited + trained >= 3, "흐름: 강화 %d회 · 영입 %d · 단련 %d" % [forged, recruited, trained])
+		check(b.screen == "PREP" and int(b.run["forge_used"]) == 0 and int(b.run["e"]) == e + 1, "흐름 E%d: 다음 준비(E%d) · forge_used 0" % [e, e + 1])
+	check(forged == 0 and recruited + trained >= 3, "흐름: 강화 %d회(PR8 숨김) · 영입 %d · 단련 %d" % [forged, recruited, trained])
 	check(b.fx_count() == 0 or b._fx_layer == null, "흐름: 화면 전환 뒤 이펙트 잔여 없음")
 	b.queue_free()
 	audio.queue_free()

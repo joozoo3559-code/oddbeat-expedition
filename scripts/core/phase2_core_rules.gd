@@ -26,6 +26,13 @@ var prog: Dictionary = {}
 var training: Dictionary = {}
 var meta_upgrades: Dictionary = {}  # id -> upgrade
 var scaling: Array = []
+## PR8-a: 소질·무기 역할. 역할은 classes 와 같은 모양(hp/atk/basic_ticks/basic_target/row_mods)이라
+## 엔진의 기존 직업 조회(rules.classes[class_id])가 그대로 동작한다. classes 사전에 함께 색인하고
+## 역할×무기 스킬 조합도 skill_by_combo 에 등록한다.
+var pr8: Dictionary = {}
+var roles_by_weapon: Dictionary = {}   # weapon_id -> role
+var roles_by_id: Dictionary = {}       # role id -> role
+var talents: Dictionary = {}           # talent id -> talent
 
 
 func _init(d: Dictionary) -> void:
@@ -38,6 +45,17 @@ func _init(d: Dictionary) -> void:
 	for x in d["skills"]:
 		skills[x["id"]] = x
 		skill_by_combo["%s|%s" % [x["class_id"], x["weapon_id"]]] = x
+	pr8 = d.get("pr8", {})
+	for r in pr8.get("roles", []):
+		var rid: String = str(r["id"])
+		classes[rid] = r
+		roles_by_id[rid] = r
+		roles_by_weapon[str(r["weapon_id"])] = r
+		var sid: String = str(r.get("skill_id", ""))
+		if sid != "" and skills.has(sid):
+			skill_by_combo["%s|%s" % [rid, str(r["weapon_id"])]] = skills[sid]
+	for t in pr8.get("talents", []):
+		talents[str(t["id"])] = t
 	for x in d["option_defs"]:
 		options[x["id"]] = x
 	prog = d["equipment_progression"]
@@ -106,6 +124,36 @@ func gear_terms(gear: Dictionary) -> Dictionary:
 
 func skill_for(class_id: String, weapon_id: String) -> Dictionary:
 	return skill_by_combo.get("%s|%s" % [class_id, weapon_id], {})
+
+
+# ───────────────────────── PR8-a: 역할·소질 ─────────────────────────
+
+## 무기 → 기본 역할(검=전사 · 방패=탱커 · 지팡이=마법사 · 활=궁수). 없으면 {}.
+func role_for_weapon(weapon_id: String) -> Dictionary:
+	return roles_by_weapon.get(weapon_id, {})
+
+
+func role_id_for_weapon(weapon_id: String) -> String:
+	return str(roles_by_weapon.get(weapon_id, {}).get("id", ""))
+
+
+func is_role_id(id: String) -> bool:
+	return roles_by_id.has(id)
+
+
+func role_of_id(id: String) -> Dictionary:
+	return roles_by_id.get(id, {})
+
+
+func talent_of(id: String) -> Dictionary:
+	return talents.get(id, {})
+
+
+## 보호막 합산 상한 = 최대 HP 의 shield_cap_pct%(PR8-a §1 공통 규칙). 0 이하 max_hp 는 0.
+func shield_cap(max_hp: int) -> int:
+	if max_hp <= 0:
+		return 0
+	return fdiv(max_hp * int(pr8.get("shield_cap_pct", 20)), 100)
 
 
 # ───────────────────────── 줄(앞/뒤열) 보정 §3.3 ─────────────────────────
@@ -235,17 +283,19 @@ func apply_damage(unit: Dictionary, damage: int) -> Dictionary:
 
 
 ## 보호막은 하나의 잔량만. amount >= 잔량이면 교체(+만료 t+duration), 작으면 잔량·만료 모두 유지.
-## 반환 true=교체됨. 잔량 0 이면 만료 상태 제거.
-func grant_shield(unit: Dictionary, amount: int, duration: int, t_now: int) -> bool:
+## cap > 0 이면 보호막 잔량을 cap 이하로 제한한다(PR8-a: 최대 HP 20% 상한). 반환 true=교체됨.
+## 잔량 0 이면 만료 상태 제거.
+func grant_shield(unit: Dictionary, amount: int, duration: int, t_now: int, cap: int = 0) -> bool:
 	var rem: int = int(unit["shield"])
 	if rem <= 0:
 		unit["shield"] = 0
 		unit["shield_expires_at"] = 0
 		rem = 0
-	if amount >= rem:
-		unit["shield"] = amount
+	var eff: int = mini(amount, cap) if cap > 0 else amount
+	if eff >= rem:
+		unit["shield"] = eff
 		unit["shield_expires_at"] = t_now + duration
-		if amount <= 0:
+		if eff <= 0:
 			unit["shield_expires_at"] = 0
 		return true
 	return false

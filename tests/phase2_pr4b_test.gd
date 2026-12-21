@@ -182,7 +182,7 @@ func _rect_hit(a: Control, b: Control) -> bool:
 # ───────────────────────── 1. 데이터 계약 ─────────────────────────
 
 func _t_data_contract() -> void:
-	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "phase2_proposal_09", "데이터: schema_version 2 · rules_revision phase2_proposal_09 유지")
+	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8a_proposal_01", "데이터: schema_version 2 · rules_revision pr8a_proposal_01 유지")
 	check(d["qa_fixtures"].size() == 19, "데이터: qa_fixtures 19개 유지")
 	check(str(d["ui_text"].get("run_party_cap", "")) == "최대 인원 {n}명" and V.UI_TEXT_KEYS.has("run_party_cap"), "데이터: ui_text.run_party_cap 등록(+ validator UI_TEXT_KEYS)")
 	check(V.validate(d)["ok"], "데이터: 검증 통과")
@@ -366,7 +366,7 @@ func _t_ui_theme() -> void:
 	b.show_reward()
 	var eid: String = str(b.run["roster"][0]["entity_id"])
 	_themed(b.loot_buttons[eid]["replace"], "`교체`")
-	_themed(b.loot_buttons[eid]["absorb"], "`흡수`")
+	check(b.loot_buttons[eid]["absorb"] == null, "테마(PR8): 흡수 버튼 없음(비활성·숨김)")
 	_themed(b.sell_button, "`판매`")
 	_in_bounds(b, "여관 전리품(테마)")
 	_no_forbidden(b, "여관 전리품(테마)")
@@ -462,34 +462,36 @@ func _t_prep_party_cap_and_healer() -> void:
 	check(b.views.has("a_h") and b.views["a_h"].sprite_path() == RACE_HUMAN_PNG, "힐러: 준비 화면 타일 스프라이트 = 종족 도트 race_human.png (PR5)")
 	check(b.views["a_h"].sprite_path() != MAGE_PNG, "힐러: 마법사 도트로 폴백하지 않음")
 	_no_forbidden(b, "준비(힐러)")
-	var dr: Array = started(43)
-	var drun: Dictionary = dr[1]
+	# PR8-a: 시작 후보(드래프트)·여관 후보 카드 스프라이트 = 무기 기본 역할 도트
 	var drun2: Dictionary = rr.start_run(profile_with(), 44)["run"]
 	var cands: Array = drun2["pending_candidates"]
-	cands[0]["class_id"] = "H"
 	cands[0]["gear"]["weapon_id"] = "staff"
+	cands[0]["class_id"] = "mage"
+	cands[1]["gear"]["weapon_id"] = "sword"
+	cands[1]["class_id"] = "warrior"
 	b.profile = profile_with()
 	b.run = drun2
 	b.show_draft()
 	var card0: Panel = b.cand_buttons[str(cands[0]["entity_id"])]["panel"]
-	check(_uses_healer_texture(card0, UnitView.race_sprite_path_for(str(cands[0]["race_id"]))), "힐러: 시작 후보(드래프트) 카드 스프라이트 = 그 후보의 종족 도트 (PR5)")
 	var card1: Panel = b.cand_buttons[str(cands[1]["entity_id"])]["panel"]
-	check(not _uses_healer_texture(card1) or str(cands[1]["class_id"]) == "H", "힐러: 다른 직업 카드는 healer.png 가 아님")
-	check(not _uses_healer_texture(card0), "힐러: 종족 도트 우선이라 카드에 healer.png 직업 도트는 쓰지 않음 (PR5)")
+	check(_uses_healer_texture(card0, UnitView.role_sprite_path_for("mage")), "PR8: 시작 후보(드래프트) 카드 스프라이트 = 역할 도트(마법사 → mage.png)")
+	check(not _uses_healer_texture(card1, UnitView.role_sprite_path_for("mage")) and _uses_healer_texture(card1, UnitView.role_sprite_path_for("warrior")), "PR8: 다른 역할 카드는 해당 역할 도트(전사 → warrior.png)")
+	check(UnitView.role_sprite_path_for("tanker").ends_with("healer.png") and UnitView.role_sprite_path_for("archer").ends_with("ranger.png"), "PR8: 탱커·궁수 역할 도트 매핑(탱커는 임시 healer.png · 궁수 ranger.png)")
 	# 여관 영입 후보
 	var rw: Array = at_reward(42)
 	rr.sell_loot(rw[1])
-	rw[1]["pending_candidates"][0]["class_id"] = "H"
+	rw[1]["pending_candidates"][0]["gear"]["weapon_id"] = "staff"
+	rw[1]["pending_candidates"][0]["class_id"] = "mage"
 	b.profile = rw[0]
 	b.run = rw[1]
 	b.show_reward()
 	var first: String = str(rw[1]["pending_candidates"][0]["entity_id"])
-	check(b.recruit_buttons.has(first), "힐러: 여관 후보 카드 존재")
+	check(b.recruit_buttons.has(first), "PR8: 여관 후보 카드 존재")
 	var shop_ok: bool = false
 	for c in b._content.get_children():
-		if c is Panel and _uses_healer_texture(c, UnitView.race_sprite_path_for(str(rw[1]["pending_candidates"][0]["race_id"]))):
+		if c is Panel and _uses_healer_texture(c, UnitView.role_sprite_path_for("mage")):
 			shop_ok = true
-	check(shop_ok, "힐러: 여관 상점 후보 카드 스프라이트 = 그 후보의 종족 도트 (PR5)")
+	check(shop_ok, "PR8: 여관 상점 후보 카드 스프라이트 = 역할 도트(마법사 → mage.png)")
 	# 2막 체험 보드(phase2_board)도 UnitView 매핑을 공유
 	check(UnitView.sprite_path_for(false, "H", "cautious", "") == HEALER_PNG and P2B.UnitView.CLASS_SPRITES.get("H", "") == "healer.png", "힐러: 2막 체험 보드도 같은 매핑(H → healer.png)")
 	b.queue_free()
@@ -522,7 +524,8 @@ func _check_loot_layout(b, n: int) -> void:
 		var row: Control = b.loot_buttons[eid]["replace"].get_parent()
 		last_row_bottom = maxf(last_row_bottom, row.get_global_rect().end.y)
 		check(row.size.y >= 80.0 - 0.5, "겹침(%s): 행 높이 80 확보" % tag)
-		for mode in ["replace", "absorb"]:
+		check(b.loot_buttons[eid]["absorb"] == null and b.loot_preview_labels[eid]["absorb"] == null, "겹침(%s): %s 흡수 칸 없음(PR8 비활성·숨김)" % [tag, eid])
+		for mode in ["replace"]:
 			var lbl: Label = b.loot_preview_labels[eid][mode]
 			var btn: Button = b.loot_buttons[eid][mode]
 			check(not _rect_hit(lbl, btn), "겹침(%s): %s %s 미리보기 텍스트와 버튼 rect 교차 없음" % [tag, eid, mode])
@@ -629,7 +632,7 @@ func _t_tavern_layout_and_sfx() -> void:
 		var rw: Array = at_reward(sd)
 		var u0: String = str(rw[1]["roster"][0]["entity_id"])
 		var clone: Dictionary = rw[1].duplicate(true)
-		rr.claim_loot(clone, u0, "absorb")
+		rr.claim_loot(clone, u0, "replace")
 		var jp: bool = false
 		var solo: bool = false
 		for c in clone["pending_candidates"]:
@@ -644,7 +647,7 @@ func _t_tavern_layout_and_sfx() -> void:
 			b.run = rw[1]
 			b.show_reward()
 			audio.reset_counts()
-			check(b.claim(u0, "absorb"), "효과음: 잭팟 첫 표시 경로(흡수 직후)")
+			check(b.claim(u0, "replace"), "효과음: 잭팟 첫 표시 경로(교체 직후)")
 			check(audio.get_play_count("jackpot_chime") == 1 and audio.get_play_count("chain") == 0, "효과음: `잭팟!` 첫 표시 → jackpot_chime 1 · chain 0")
 			b.show_reward()   # 같은 후보 한 벌을 다시 그려도 중복 재생 없음
 			check(audio.get_play_count("jackpot_chime") == 1, "효과음: 같은 후보 한 벌은 한 번만(중복 재생 금지)")
@@ -656,13 +659,14 @@ func _t_tavern_layout_and_sfx() -> void:
 			b.run = rw[1]
 			b.show_reward()
 			audio.reset_counts()
-			check(b.claim(u0, "absorb"), "효과음: 솔로 잭팟 후보 경로")
+			check(b.claim(u0, "replace"), "효과음: 솔로 잭팟 후보 경로")
 			check(audio.get_play_count("jackpot_chime") == 0, "효과음: `솔로 잭팟`만 있으면 jackpot_chime 미재생(기존 동작 유지)")
 			solo_done = true
 		if jp_done and solo_done:
 			break
 	check(jp_done, "효과음: 잭팟 후보 시드 존재")
-	check(solo_done, "효과음: 솔로 잭팟만 있는 시드 존재")
+	check(not solo_done, "효과음(PR8): 솔로 잭팟(소시오패스+변칙 무기)은 없음 — 무기가 곧 역할이라 변칙 무기 없음 (legacy 전용)")
+	# PR8-a: 후보의 직업 = 무기의 기본 역할이라 `소시오패스 + 변칙 무기` 솔로 잭팟은 성립하지 않는다(legacy 단위 전용 규칙).
 	b.queue_free()
 	audio.queue_free()
 

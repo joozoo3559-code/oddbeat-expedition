@@ -80,7 +80,17 @@ func normalize(roster: Array, slots: Dictionary, errs: Array) -> Array:
 			errs.append({"code": "DATA_BAD_ENUM", "path": "roster." + eid + ".gear.weapon_id", "id": eid, "message": "알 수 없는 장비"})
 			continue
 		syn.check_ids(str(r.get("race_id", "")), str(r.get("personality_id", "")), "roster." + eid, eid, errs)
+		# PR8-a: 소질 단위면 종족 없음 · 역할은 무기에서 파생된 기본 역할이어야 한다.
+		var talent_id: String = str(r.get("talent_id", ""))
+		if talent_id != "":
+			if not rules.talents.has(talent_id):
+				errs.append({"code": "DATA_BAD_ENUM", "path": "roster." + eid + ".talent_id", "id": eid, "message": "알 수 없는 소질 '%s'" % talent_id})
+			if str(r.get("race_id", "")) != "":
+				errs.append({"code": "DATA_BAD_ENUM", "path": "roster." + eid + ".race_id", "id": eid, "message": "PR8 단위에는 종족이 없음"})
+			if rules.role_id_for_weapon(str(gear["weapon_id"])) != cls:
+				errs.append({"code": "DATA_BAD_ENUM", "path": "roster." + eid + ".class_id", "id": eid, "message": "PR8 역할이 무기의 기본 역할과 다름"})
 		out.append({"id": eid, "race_id": str(r.get("race_id", "")), "class_id": cls, "personality_id": str(r.get("personality_id", "")),
+			"talent_id": talent_id, "accessory_id": str(r.get("accessory_id", "")),
 			"k": int(r.get("k", 0)), "slot_id": sid, "gear": gear})
 	for eid in by_id.keys():
 		if not used.has(eid):
@@ -190,6 +200,7 @@ func build_preview(roster: Array, slots: Dictionary, meta: Dictionary = {}, enco
 		out_units.append({
 			"id": u["id"], "slot_id": u["slot_id"], "index": u["index"], "row_kind": u["row_kind"], "race_id": u["race_id"],
 			"class_id": u["class_id"], "personality_id": u["personality_id"], "k": u["k"], "weapon_id": u["weapon_id"], "g": u["g"],
+			"talent_id": str(u.get("talent_id", "")), "accessory_id": str(u.get("accessory_id", "")),
 			"skill_id": u["skill_id"], "max_hp": u["max_hp"], "atk_pct": u["atk_pct"], "incoming_pct": u["incoming_pct"],
 			"basic_ticks": u["basic_ticks"], "skill_ticks": u["skill_ticks"], "row_out": u["row_out"], "crowd_factor": u["crowd_factor"],
 			"isolated": u["isolated"], "crowded": u["crowded"], "frenzy": u["frenzy"], "mood": u["mood"], "alive_neighbors": u["alive_neighbors"],
@@ -303,7 +314,13 @@ func auto_place_beginner(roster: Array, meta: Dictionary = {}, _encounter_id: St
 		rows_of[String(sid).substr(0, 1)].append(sid)
 	var want: Dictionary = {"F": [], "B": []}
 	for id in ids:
-		want[str(std_rows.get(str(by_id[id]["class_id"]), "F"))].append(id)
+		# PR8-a 단위(소질 있음)는 역할의 preferred_row 로 기본 줄을 정한다(전사·탱커 앞 / 마법사·궁수 뒤).
+		var pref: String = ""
+		if str(by_id[id].get("talent_id", "")) != "":
+			pref = str(rules.role_of_id(str(by_id[id]["class_id"])).get("preferred_row", "F"))
+		else:
+			pref = str(std_rows.get(str(by_id[id]["class_id"]), "F"))
+		want[pref if pref == "B" else "F"].append(id)
 	# 넘치는 인원은 반대 줄로
 	var cap_f: int = rows_of["F"].size()
 	var cap_b: int = rows_of["B"].size()
@@ -382,7 +399,8 @@ func normalize_fast(ids: Array, by_id: Dictionary, vec: Array) -> Array:
 		if not gear.has("options"):
 			gear = {"weapon_id": gear["weapon_id"], "xp": int(gear.get("xp", 0)), "options": {}}
 		out.append({"id": ids[j], "race_id": str(r.get("race_id", "")), "class_id": r["class_id"],
-			"personality_id": str(r.get("personality_id", "")), "k": int(r.get("k", 0)), "slot_id": _slot_ids[int(vec[j])], "gear": gear})
+			"personality_id": str(r.get("personality_id", "")), "talent_id": str(r.get("talent_id", "")),
+			"accessory_id": str(r.get("accessory_id", "")), "k": int(r.get("k", 0)), "slot_id": _slot_ids[int(vec[j])], "gear": gear})
 	return out
 
 

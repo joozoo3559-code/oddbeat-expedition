@@ -46,7 +46,10 @@ func _init(d: Dictionary, core_rules = null) -> void:
 	for r in d["races"]:
 		races[r["id"]] = r
 	race_conflicts = d["race_conflicts"]
-	badges_def = d["badges"]
+	# PR8-a: 역할 2인 배지(무기→기본 역할) 4종을 구 배지 목록 뒤에 이어 붙인다.
+	# 구 종족/직업 배지는 legacy 단위(race_id/class_id 가 W·M·R·H)에서만 매칭되고,
+	# PR8 단위(class_id = 역할 id)는 아래 역할 배지만 매칭한다.
+	badges_def = d["badges"] + d.get("pr8", {}).get("role_badges", [])
 	slot_by_index.resize(d["slots"].size())
 	for s in d["slots"]:
 		slot_defs[s["id"]] = s
@@ -124,12 +127,12 @@ func has_race_conflict(ra: String, rb: String) -> bool:
 
 # ───────────────────────── 2인 배지 §3.1 ─────────────────────────
 
-## 팀 전체 2인 배지(자리 무관). 종류당 1개(2~6명 모두 1회). 표시 순서 = 데이터 순서(종족 → 직업).
-## 종족·성향 ID 가 하나도 없는 파티(PR1 방식)는 배지 없음.
+## 팀 전체 2인 배지(자리 무관). 종류당 1개(2~6명 모두 1회). 표시 순서 = 데이터 순서(종족 → 직업 → PR8 역할).
+## 종족·성향 ID·소질 ID 가 하나도 없는 파티(PR1 방식)는 배지 없음.
 func active_badges(units: Array) -> Array:
 	var mode: bool = false
 	for u in units:
-		if str(u.get("race_id", "")) != "" or str(u.get("personality_id", "")) != "":
+		if str(u.get("race_id", "")) != "" or str(u.get("personality_id", "")) != "" or str(u.get("talent_id", "")) != "":
 			mode = true
 	var out: Array = []
 	if not mode:
@@ -257,7 +260,7 @@ func compute_party(units: Array, meta: Dictionary = {}) -> Dictionary:
 		apply_dynamic(s, alive_neighbor_count(s["slot_id"], by_slot), false)
 	var mode: bool = false
 	for u in units:
-		if str(u.get("race_id", "")) != "" or str(u.get("personality_id", "")) != "":
+		if str(u.get("race_id", "")) != "" or str(u.get("personality_id", "")) != "" or str(u.get("talent_id", "")) != "":
 			mode = true
 	return {"units": snaps, "by_slot": by_slot, "badges": active, "edges": edges, "synergy_mode": mode}
 
@@ -291,6 +294,7 @@ func _build_snap(u: Dictionary, bterms: Dictionary, c_atk: int, c_per: int, opp_
 	return {
 		"id": u["id"], "slot_id": u["slot_id"], "index": int(slot["index"]), "col": int(slot["col"]), "row": int(slot["row"]),
 		"row_kind": row_kind, "race_id": rid, "class_id": u["class_id"], "personality_id": pid, "k": int(u["k"]),
+		"talent_id": str(u.get("talent_id", "")), "accessory_id": str(u.get("accessory_id", "")),
 		"gear": gear, "weapon_id": gear["weapon_id"], "g": int(terms["g"]), "terms": terms,
 		"a0": int(cls["atk"]), "h0": int(cls["hp"]), "p0": int(cls["basic_ticks"]), "skill_id": sk["id"], "skill_cd": int(sk["cd_ticks"]),
 		"basic_target": cls["basic_target"], "max_hp": mhp, "hp": mhp,

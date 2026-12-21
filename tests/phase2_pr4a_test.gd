@@ -95,6 +95,16 @@ func _draft_all(run: Dictionary) -> void:
 		rr.choose_start(run, str(run["pending_candidates"][0]["entity_id"]))
 
 
+const ROLE_OF_WEAPON := {"sword": "warrior", "shield": "tanker", "staff": "mage", "bow": "archer"}
+
+
+## PR8-a 단위: 소질 + 성향 + 무기(→ 기본 역할).
+func pr8_unit(id: String, talent: String, pers: String, w: String = "sword", k: int = 0) -> Dictionary:
+	var o: Dictionary = {"sword": 0, "bow": 0, "staff": 0, "shield": 0}
+	return {"entity_id": id, "talent_id": talent, "personality_id": pers, "class_id": ROLE_OF_WEAPON[w], "k": k,
+		"gear": {"weapon_id": w, "xp": 0, "options": o}, "accessory_id": "", "mastery": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}
+
+
 func unit(id: String, race: String, cls: String, pers: String, w: String = "sword", k: int = 0) -> Dictionary:
 	var o: Dictionary = {"sword": 0, "bow": 0, "staff": 0, "shield": 0}
 	return {"entity_id": id, "race_id": race, "class_id": cls, "personality_id": pers, "k": k, "gear": {"weapon_id": w, "xp": 0, "options": o}}
@@ -114,7 +124,7 @@ func at_reward(seed_in: int = 42, upg: Dictionary = {}, nodes: Dictionary = {}) 
 
 func _t_e1_all() -> void:
 	var pool: Array = rr.build_pool()
-	check(pool.size() == 384, "E1: 후보 풀 4×4×6×4 = 384 (%d)" % pool.size())
+	check(pool.size() == 96, "E1(PR8): 후보 풀 소질 4 × 활성 6성향 × 무기 4 = 96 (%d)" % pool.size())
 	var wins: int = 0
 	var escapes: int = 0
 	var worst_pct: float = 100.0
@@ -126,7 +136,7 @@ func _t_e1_all() -> void:
 		for sid in pl["placement"].keys():
 			slot = sid
 		var r = Runner.new(d)
-		var def: Dictionary = {"entity_id": "a_1", "race_id": u["race_id"], "class_id": u["class_id"], "personality_id": u["personality_id"], "k": 0, "slot": slot, "gear": u["gear"]}
+		var def: Dictionary = {"entity_id": "a_1", "talent_id": u["talent_id"], "class_id": u["class_id"], "personality_id": u["personality_id"], "k": 0, "slot": slot, "gear": u["gear"], "accessory_id": ""}
 		r.setup([def], "frost_01", 1, 7, {})
 		r.run_to_end()
 		if r.result == "WIN":
@@ -135,7 +145,7 @@ func _t_e1_all() -> void:
 			worst_pct = minf(worst_pct, 100.0 * float(a["hp"]) / float(a["max_hp"]))
 		elif r.result == "ESCAPE":
 			escapes += 1
-	check(wins == 384, "E1: 0노드 · 초보 배치 · 실전투 384/384 승리 (%d)" % wins)
+	check(wins == 96, "E1(PR8): 0노드 · 초보 배치 · 실전투 96/96 승리 (%d)" % wins)
 	check(escapes == 0, "E1: 겁쟁이 도망 엔딩 0건")
 	print("  [E1] 384전투 승 %d · 최소 남은 HP %.0f%%" % [wins, worst_pct])
 
@@ -242,7 +252,7 @@ func _play(seed_in: int, ranks: Dictionary, smart: bool) -> Array:
 
 func _reward_random(run: Dictionary, s: int) -> void:
 	var u: Dictionary = run["roster"][(s + int(run["e"])) % run["roster"].size()]
-	rr.claim_loot(run, u["entity_id"], "absorb")
+	rr.claim_loot(run, u["entity_id"], "replace")
 	if rr.can_recruit_now(run)["ok"]:
 		var c: Dictionary = run["pending_candidates"][(s + int(run["e"]) * 3) % run["pending_candidates"].size()]
 		rr.recruit(run, c["entity_id"])
@@ -265,7 +275,7 @@ func _reward_smart(run: Dictionary) -> void:
 	if not full_party:
 		rr.claim_loot(run, "", "sell")
 	else:
-		rr.claim_loot(run, _lowest(run, "xp")["entity_id"], "absorb")
+		rr.claim_loot(run, _lowest(run, "xp")["entity_id"], "replace")
 		rr.train(run, _lowest(run, "k")["entity_id"])
 		return
 	var tries: int = 0
@@ -441,22 +451,22 @@ func _t_coins() -> void:
 	# 동전 부족 영입 거절
 	var poor: Array = at_reward(22)
 	poor[1]["coins"] = 2
-	rr.claim_loot(poor[1], str(poor[1]["roster"][0]["entity_id"]), "absorb")
+	rr.claim_loot(poor[1], str(poor[1]["roster"][0]["entity_id"]), "replace")
 	var rej: Dictionary = rr.recruit(poor[1], str(poor[1]["pending_candidates"][0]["entity_id"]))
 	check(not rej["ok"] and str(rej["errors"][0]["code"]) == "COIN_INSUFFICIENT" and rr.coins_of(poor[1]) == 2 and poor[1]["roster"].size() == 1, "동전 부족: 영입 거절(COIN_INSUFFICIENT) · 상태 불변")
 	# 단련은 0원
 	var tr: Array = at_reward(22)
-	rr.claim_loot(tr[1], str(tr[1]["roster"][0]["entity_id"]), "absorb")
+	rr.claim_loot(tr[1], str(tr[1]["roster"][0]["entity_id"]), "replace")
 	var cb: int = rr.coins_of(tr[1])
 	check(rr.train(tr[1], str(tr[1]["roster"][0]["entity_id"]))["ok"] and rr.coins_of(tr[1]) == cb, "단련: 동전 0 소모")
 	# 리롤: -1 · 새 후보 · 중복 없음 · 소진 시 거절
 	var rl: Array = at_reward(23)
 	var rrun: Dictionary = rl[1]
-	rr.claim_loot(rrun, str(rrun["roster"][0]["entity_id"]), "absorb")
-	var old_ids: Array = rrun["pending_candidates"].map(func(c): return str(c["race_id"]) + str(c["class_id"]) + str(c["personality_id"]) + str(c["gear"]["weapon_id"]))
+	rr.claim_loot(rrun, str(rrun["roster"][0]["entity_id"]), "replace")
+	var old_ids: Array = rrun["pending_candidates"].map(func(c): return str(c["talent_id"]) + str(c["class_id"]) + str(c["personality_id"]) + str(c["gear"]["weapon_id"]))
 	var c_before: int = rr.coins_of(rrun)
 	var rrl: Dictionary = rr.reroll_candidates(rrun)
-	var new_ids: Array = rrun["pending_candidates"].map(func(c): return str(c["race_id"]) + str(c["class_id"]) + str(c["personality_id"]) + str(c["gear"]["weapon_id"]))
+	var new_ids: Array = rrun["pending_candidates"].map(func(c): return str(c["talent_id"]) + str(c["class_id"]) + str(c["personality_id"]) + str(c["gear"]["weapon_id"]))
 	var uniq: Dictionary = {}
 	for k in new_ids:
 		uniq[k] = true
@@ -467,7 +477,7 @@ func _t_coins() -> void:
 	check(not rj["ok"] and str(rj["errors"][0]["code"]) == "COIN_INSUFFICIENT" and rrun["pending_candidates"] == cands_keep, "동전 0: 리롤 거절 · 후보 불변")
 	# 첫 리롤 무료 노드
 	var fr: Array = at_reward(23, {}, {"tavern_reroll_discount": 1})
-	rr.claim_loot(fr[1], str(fr[1]["roster"][0]["entity_id"]), "absorb")
+	rr.claim_loot(fr[1], str(fr[1]["roster"][0]["entity_id"]), "replace")
 	var cf: int = rr.coins_of(fr[1])
 	check(rr.reroll_cost(fr[1]) == 0 and rr.reroll_candidates(fr[1])["ok"] and rr.coins_of(fr[1]) == cf and rr.reroll_cost(fr[1]) == 1, "리롤 할인: 첫 리롤 무료, 두 번째는 -1")
 	# 이월 + 저장/복원
@@ -493,7 +503,7 @@ func _t_coins() -> void:
 func _t_jackpot() -> void:
 	var rw: Array = at_reward(31)
 	var run: Dictionary = rw[1]
-	run["roster"] = [unit("a_0001", "human", "W", "empath", "sword")]
+	run["roster"] = [pr8_unit("a_0001", "combat_sense", "empath", "sword")]
 	for sid in rr.slot_ids:
 		run["slots"][sid] = null
 	run["slots"]["F1"] = "a_0001"
@@ -505,7 +515,7 @@ func _t_jackpot() -> void:
 		var info: Dictionary = rr.jackpot_info(run, c)
 		if bool(info["jackpot"]) and jp_yes.is_empty():
 			jp_yes = c
-		if not bool(info["jackpot"]) and jp_no.is_empty() and t["race_id"] != "human" and t["class_id"] != "W":
+		if not bool(info["jackpot"]) and jp_no.is_empty() and t["talent_id"] != "combat_sense" and t["personality_id"] != "empath":
 			jp_no = c
 		if not jp_yes.is_empty() and not jp_no.is_empty():
 			break
@@ -520,7 +530,7 @@ func _t_jackpot() -> void:
 	# 솔로 잭팟
 	var solo_off: Dictionary = unit("a_0009", "human", "W", "sociopath", "bow")
 	var solo_std: Dictionary = unit("a_0010", "human", "W", "sociopath", "sword")
-	check(bool(rr.jackpot_info(run, solo_off)["solo_jackpot"]) and not bool(rr.jackpot_info(run, solo_std)["solo_jackpot"]), "솔로 잭팟: 소시오패스 + 변칙 무기만")
+	check(bool(rr.jackpot_info(run, solo_off)["solo_jackpot"]) and not bool(rr.jackpot_info(run, solo_std)["solo_jackpot"]), "솔로 잭팟(legacy 단위): 소시오패스 + 변칙 무기만")
 	check(not bool(rr.jackpot_info(run, unit("a_0011", "human", "W", "cautious", "bow"))["solo_jackpot"]), "솔로 잭팟: 다른 성향은 아님")
 
 
@@ -561,7 +571,7 @@ func _t_nodes() -> void:
 	var sp: Dictionary = profile_with({"meta_atk": 1, "unlock_start4": 1}, {}, 100)
 	check(rr.buy_node(sp, "solo_train_boost")["ok"], "솔로 길: 시작 후보 해금 후 혼자 단련 강화 구매")
 	var tb: Array = at_reward(41, {"meta_atk": 1, "unlock_start4": 1}, {"solo_train_boost": 1})
-	rr.claim_loot(tb[1], str(tb[1]["roster"][0]["entity_id"]), "absorb")
+	rr.claim_loot(tb[1], str(tb[1]["roster"][0]["entity_id"]), "replace")
 	var tid: String = str(tb[1]["roster"][0]["entity_id"])
 	rr.train(tb[1], tid)
 	check(int(rr.unit_of(tb[1], tid)["k"]) == 2, "혼자 단련 강화: 기량 +2 (k 0 → 2)")
@@ -692,7 +702,7 @@ func _script(seed_in: int) -> Dictionary:
 		rr.sell_loot(run)
 		rr.reroll_candidates(run)
 		trace.append(rr.coins_of(run))
-		trace.append(run["pending_candidates"].map(func(c): return str(c["entity_id"]) + str(c["race_id"]) + str(c["class_id"]) + str(c["personality_id"]) + str(c["gear"]["weapon_id"])))
+		trace.append(run["pending_candidates"].map(func(c): return str(c["entity_id"]) + str(c["talent_id"]) + str(c["class_id"]) + str(c["personality_id"]) + str(c["gear"]["weapon_id"])))
 		if rr.can_recruit_now(run)["ok"]:
 			rr.recruit(run, str(run["pending_candidates"][0]["entity_id"]))
 		else:
@@ -802,7 +812,7 @@ func _t_ui() -> void:
 	check(b.screen == "REWARD" and str(b.run["reward_step"]) == "LOOT", "UI: 승리 → 여관 상점(전리품 단계)")
 	check(_has(b, "여관 상점") and _has(b, "보유 동전 3") and _has(b, "전리품"), "UI 여관: 제목 · 보유 동전 3 · 전리품")
 	var eid: String = str(b.run["roster"][0]["entity_id"])
-	check(b.loot_buttons[eid]["replace"].text == "교체" and b.loot_buttons[eid]["absorb"].text == "흡수" and b.sell_button != null and b.sell_button.text == "판매", "UI 여관: 교체 · 흡수 · 판매 버튼")
+	check(b.loot_buttons[eid]["replace"].text == "교체" and b.loot_buttons[eid]["absorb"] == null and b.sell_button != null and b.sell_button.text == "판매", "UI 여관(PR8): 교체 · 판매 버튼 · 흡수 숨김")
 	check(_has(b, "+동전 %d" % rr.sell_price(b.run, b.run["pending_loot"])), "UI 여관: 판매 보상 `+동전 N` 표시")
 	check(b.recruit_reroll_button == null and b.recruit_buttons.is_empty(), "UI 여관: 전리품 단계에는 리롤/영입 버튼 없음")
 	_no_forbidden(b, "여관")
@@ -835,7 +845,7 @@ func _t_ui() -> void:
 	var shown: bool = false
 	for sd in range(1, 120):
 		var rw: Array = at_reward(sd)
-		rr.claim_loot(rw[1], str(rw[1]["roster"][0]["entity_id"]), "absorb")
+		rr.claim_loot(rw[1], str(rw[1]["roster"][0]["entity_id"]), "replace")
 		var any_jp: bool = false
 		for c in rw[1]["pending_candidates"]:
 			if bool(rr.jackpot_info(rw[1], c)["jackpot"]):
@@ -862,7 +872,7 @@ func _t_ui() -> void:
 		var rw: Array = at_reward(sd)
 		var u0: String = str(rw[1]["roster"][0]["entity_id"])
 		var clone: Dictionary = rw[1].duplicate(true)
-		rr.claim_loot(clone, u0, "absorb")
+		rr.claim_loot(clone, u0, "replace")
 		var jp: bool = false
 		for c in clone["pending_candidates"]:
 			if bool(rr.jackpot_info(clone, c)["jackpot"]):
@@ -872,7 +882,7 @@ func _t_ui() -> void:
 		b2.profile = rw[0]
 		b2.run = rw[1]
 		b2.show_reward()
-		check(b2.claim(u0, "absorb"), "UI 잭팟: 첫 표시 경로(흡수 직후)")
+		check(b2.claim(u0, "replace"), "UI 잭팟: 첫 표시 경로(교체 직후)")
 		check(_has(b2, "잭팟!") and not b2.jackpot_pulses.is_empty(), "UI 잭팟: 첫 표시에 `잭팟!` 라벨 · 펄스 생성")
 		for cid in b2.jackpot_pulses.keys():
 			var gl = b2.jackpot_pulses[cid]["glow"]

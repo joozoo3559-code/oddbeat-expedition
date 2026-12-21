@@ -9,6 +9,10 @@ const CLASS_SPRITES := {"W": "warrior.png", "M": "mage.png", "R": "ranger.png", 
 const ENEMY_SPRITES := {"wolf": "enemy_wolf.png", "hunter": "enemy_hunter.png", "guard": "enemy_guard.png", "boss": "enemy_boss.png"}
 ## 원본이 오른쪽을 보는 적만 뒤집는다(적은 왼쪽을 봐야 함). 늑대·경비병·보스는 원본이 이미 왼쪽.
 const ENEMY_FLIP_H := {"hunter": true}
+## PR8-a: 소질·무기 기본 역할(검=전사 · 방패=탱커 · 지팡이=마법사 · 활=궁수) 도트. 2주 검증 동안 기존 직업 도트를 임시로 쓴다(아트 교체는 검증 뒤).
+const ROLE_SPRITES := {"warrior": "warrior.png", "tanker": "healer.png", "mage": "mage.png", "archer": "ranger.png"}
+## PR8-a 역할 배지 색
+const ROLE_BADGE_COLORS := {"warrior": "#e0894a", "tanker": "#7fd0ff", "mage": "#b48cff", "archer": "#6fe3a1"}
 const SOCIO_RANGER_SPRITE := "sociopath_ranger.png"
 ## PR5: 2막(Phase 2) 아군은 종족 대표 도트를 우선 쓴다(직업 도트 CLASS_SPRITES 는 1막 클래식·폴백용으로 그대로).
 const RACE_SPRITES := {"human": "race_human.png", "dwarf": "race_dwarf.png", "goblin": "race_goblin.png", "elf": "race_elf.png"}
@@ -122,6 +126,8 @@ var _bob_phase: float = 0.0
 var _p2_look: bool = false
 var _tile_mode: String = TILE_MODE_CLASSIC
 var _shadow: Polygon2D = null
+var _sprite_zoom: float = 1.0        # PR8-a 겹침 완화: 붐비는 열 스프라이트 축소 배율(발바닥 고정)
+var _label_align: String = "left"     # PR8-a 겹침 완화: 붐비는 열 가운데 줄은 이름·HP 바를 오른쪽 정렬
 
 
 ## 아군(class_id, personality_id) / 적(enemy_id) → 스프라이트 경로. 없으면 "".
@@ -138,7 +144,14 @@ static func race_sprite_path_for(race_id: String) -> String:
 	return SPRITE_DIR + str(RACE_SPRITES[race_id]) if RACE_SPRITES.has(race_id) else ""
 
 
+## PR8-a 역할 id → 역할 도트 경로. 모르면 "".
+static func role_sprite_path_for(role_id: String) -> String:
+	return SPRITE_DIR + str(ROLE_SPRITES[role_id]) if ROLE_SPRITES.has(role_id) else ""
+
+
 static func class_badge_color_for(class_id: String) -> Color:
+	if ROLE_BADGE_COLORS.has(class_id):
+		return Color(str(ROLE_BADGE_COLORS[class_id]))
 	return Color(str(CLASS_BADGE_COLORS.get(class_id, "#9fb3d9")))
 
 
@@ -461,6 +474,9 @@ func set_p2_look(on: bool) -> void:
 	_ko_overlay.color = Color(0.05, 0.07, 0.12, P2_KO_OVERLAY_ALPHA if on else 0.45)
 	_apply_team_style()
 	_apply_border()
+	if on:
+		set_sprite_zoom(_sprite_zoom)
+		_apply_label_align()
 	_stop_idle()
 	_start_idle()
 
@@ -576,6 +592,49 @@ func shadow_rect() -> Rect2:
 
 func shadow_node() -> Polygon2D:
 	return _shadow
+
+
+# ───────────────────────── PR8-a: 겹침 완화 훅 ─────────────────────────
+
+## 스프라이트만 발바닥 기준으로 축소(mul<1). sprite_display_rect()(기준 사각형)는 그대로 두고 표시 배율만 바꾼다.
+func set_sprite_zoom(mul: float) -> void:
+	_ensure_built()
+	_sprite_zoom = clampf(mul, 0.5, 1.0)
+	if not _p2_look:
+		_sprite.scale = Vector2.ONE
+		return
+	var r: Rect2 = _sprite_rect()
+	_sprite.pivot_offset = Vector2(P2_FOOT_X, P2_FOOT_Y) - r.position
+	_sprite.scale = Vector2(_sprite_zoom, _sprite_zoom)
+
+
+func sprite_zoom() -> float:
+	return _sprite_zoom
+
+
+## 이름·HP 바·숫자 가로 정렬("left" 기본 / "right": 가운데 줄이 앞·뒤 줄 몸통을 피한다).
+func set_label_align(side: String) -> void:
+	_ensure_built()
+	_label_align = "right" if side == "right" else "left"
+	_apply_label_align()
+
+
+func label_align() -> String:
+	return _label_align
+
+
+func _apply_label_align() -> void:
+	if not _p2_look:
+		return
+	if _label_align == "right":
+		var lx: float = TILE_W - 6.0 - (TILE_W - 84.0)
+		_name_label.position.x = lx
+		_hp_bar.position.x = TILE_W - 8.0 - P2_HP_BAR_W
+		_hp_label.position.x = TILE_W - 8.0 - P2_HP_BAR_W
+	else:
+		_name_label.position.x = 6.0
+		_hp_bar.position.x = P2_HP_BAR_POS.x
+		_hp_label.position.x = P2_HP_BAR_POS.x
 
 
 func _ensure_shadow() -> void:
