@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "rules_revision": "phase2_proposal_09",
+  "rules_revision": "pr8a_proposal_01",
   "constants": {
     "tick_ms": 50,
     "max_ticks": 1200,
@@ -685,7 +685,28 @@
     "meta_label_tavern_sell_bonus": "판매가 상승",
     "meta_desc_tavern_sell_bonus": "전리품 판매가 +{n}.",
     "meta_label_tavern_reroll_discount": "리롤 할인",
-    "meta_desc_tavern_reroll_discount": "전투마다 첫 리롤이 무료예요."
+    "meta_desc_tavern_reroll_discount": "전투마다 첫 리롤이 무료예요.",
+    "pr8_talent_line": "소질 {t}",
+    "pr8_role_line": "직업 {r}",
+    "pr8_slots_line": "[무기 {w}] [장신구 {a}]",
+    "pr8_slot_empty": "없음",
+    "pr8_roster_line": "{t} · {r}\n{s} · {p} · {w} {m}승",
+    "pr8_swap_btn": "무기 맞바꾸기",
+    "pr8_swap_pick": "무기를 바꿀 대원을 골라요",
+    "pr8_swap_done": "무기 맞바꿈 — {a}: {ra} / {b}: {rb}",
+    "pr8_swap_same": "같은 대원끼리는 바꿀 수 없어요",
+    "pr8_swap_state": "준비 중에만 무기를 바꿀 수 있어요",
+    "pr8_mastery_line": "{w} 숙련 {n}승",
+    "pr8_detail_talent": "소질 {t} — {d}",
+    "pr8_talent_combat_sense": "기본 공격 2회 적중마다 같은 적에게 50% 추가 피해",
+    "pr8_talent_mana_affinity": "기본 공격 2회 적중마다 마력 표식 (다음 기본 공격 +25%)",
+    "pr8_talent_tough_body": "전투 중 최초 HP 피해 시 최대 HP 20% 보호막",
+    "pr8_talent_life_affinity": "기본 공격 2회 적중마다 자기 최대 HP 15% 회복",
+    "pr8_mark_applied": "마력 표식!",
+    "pr8_mark_consumed": "마력 표식 폭발!",
+    "pr8_talent_trigger": "소질 발동!",
+    "pr8_absorb_off": "흡수는 이번 버전에서 쉬어요",
+    "pr8_forge_off": "장비 강화는 이번 버전에서 쉬어요"
   },
   "tags": [
     {
@@ -1588,22 +1609,197 @@
     ],
     "node_tree": {
       "branches": [
-        {"id": "party", "col": 0},
-        {"id": "solo", "col": 1},
-        {"id": "tavern", "col": 2}
+        {
+          "id": "party",
+          "col": 0
+        },
+        {
+          "id": "solo",
+          "col": 1
+        },
+        {
+          "id": "tavern",
+          "col": 2
+        }
       ],
       "nodes": [
-        {"id": "meta_hp", "branch": "party", "tier": 1, "row": 0, "col": 0, "requires": [], "max_rank": 5, "costs": [8, 14, 22, 32, 44], "effect": {}},
-        {"id": "unlock_recruit4", "branch": "party", "tier": 2, "row": 1, "col": 0, "requires": ["meta_hp"], "max_rank": 1, "costs": [12], "effect": {}},
-        {"id": "unlock_party5", "branch": "party", "tier": 3, "row": 2, "col": 0, "requires": ["unlock_recruit4"], "max_rank": 1, "costs": [30], "effect": {"party_cap_add": 1}},
-        {"id": "meta_atk", "branch": "solo", "tier": 1, "row": 0, "col": 1, "requires": [], "max_rank": 5, "costs": [8, 14, 22, 32, 44], "effect": {}},
-        {"id": "unlock_start4", "branch": "solo", "tier": 2, "row": 1, "col": 1, "requires": ["meta_atk"], "max_rank": 1, "costs": [10], "effect": {}},
-        {"id": "solo_train_boost", "branch": "solo", "tier": 3, "row": 2, "col": 1, "requires": ["unlock_start4"], "max_rank": 1, "costs": [18], "effect": {"train_extra": 1}},
-        {"id": "unlock_starter", "branch": "solo", "tier": 3, "row": 3, "col": 1, "requires": ["unlock_start4"], "max_rank": 1, "costs": [20], "effect": {}},
-        {"id": "tavern_start_coin", "branch": "tavern", "tier": 1, "row": 0, "col": 2, "requires": [], "max_rank": 1, "costs": [8], "effect": {"start_coins_add": 2}},
-        {"id": "tavern_sell_bonus", "branch": "tavern", "tier": 2, "row": 1, "col": 2, "requires": ["tavern_start_coin"], "max_rank": 1, "costs": [14], "effect": {"sell_add": 1}},
-        {"id": "tavern_reroll_discount", "branch": "tavern", "tier": 3, "row": 2, "col": 2, "requires": ["tavern_sell_bonus"], "max_rank": 1, "costs": [20], "effect": {"free_rerolls_per_reward": 1}},
-        {"id": "unlock_loot_reroll", "branch": "tavern", "tier": 3, "row": 3, "col": 2, "requires": ["tavern_sell_bonus"], "max_rank": 1, "costs": [16], "effect": {}}
+        {
+          "id": "meta_hp",
+          "branch": "party",
+          "tier": 1,
+          "row": 0,
+          "col": 0,
+          "requires": [],
+          "max_rank": 5,
+          "costs": [
+            8,
+            14,
+            22,
+            32,
+            44
+          ],
+          "effect": {}
+        },
+        {
+          "id": "unlock_recruit4",
+          "branch": "party",
+          "tier": 2,
+          "row": 1,
+          "col": 0,
+          "requires": [
+            "meta_hp"
+          ],
+          "max_rank": 1,
+          "costs": [
+            12
+          ],
+          "effect": {}
+        },
+        {
+          "id": "unlock_party5",
+          "branch": "party",
+          "tier": 3,
+          "row": 2,
+          "col": 0,
+          "requires": [
+            "unlock_recruit4"
+          ],
+          "max_rank": 1,
+          "costs": [
+            30
+          ],
+          "effect": {
+            "party_cap_add": 1
+          }
+        },
+        {
+          "id": "meta_atk",
+          "branch": "solo",
+          "tier": 1,
+          "row": 0,
+          "col": 1,
+          "requires": [],
+          "max_rank": 5,
+          "costs": [
+            8,
+            14,
+            22,
+            32,
+            44
+          ],
+          "effect": {}
+        },
+        {
+          "id": "unlock_start4",
+          "branch": "solo",
+          "tier": 2,
+          "row": 1,
+          "col": 1,
+          "requires": [
+            "meta_atk"
+          ],
+          "max_rank": 1,
+          "costs": [
+            10
+          ],
+          "effect": {}
+        },
+        {
+          "id": "solo_train_boost",
+          "branch": "solo",
+          "tier": 3,
+          "row": 2,
+          "col": 1,
+          "requires": [
+            "unlock_start4"
+          ],
+          "max_rank": 1,
+          "costs": [
+            18
+          ],
+          "effect": {
+            "train_extra": 1
+          }
+        },
+        {
+          "id": "unlock_starter",
+          "branch": "solo",
+          "tier": 3,
+          "row": 3,
+          "col": 1,
+          "requires": [
+            "unlock_start4"
+          ],
+          "max_rank": 1,
+          "costs": [
+            20
+          ],
+          "effect": {}
+        },
+        {
+          "id": "tavern_start_coin",
+          "branch": "tavern",
+          "tier": 1,
+          "row": 0,
+          "col": 2,
+          "requires": [],
+          "max_rank": 1,
+          "costs": [
+            8
+          ],
+          "effect": {
+            "start_coins_add": 2
+          }
+        },
+        {
+          "id": "tavern_sell_bonus",
+          "branch": "tavern",
+          "tier": 2,
+          "row": 1,
+          "col": 2,
+          "requires": [
+            "tavern_start_coin"
+          ],
+          "max_rank": 1,
+          "costs": [
+            14
+          ],
+          "effect": {
+            "sell_add": 1
+          }
+        },
+        {
+          "id": "tavern_reroll_discount",
+          "branch": "tavern",
+          "tier": 3,
+          "row": 2,
+          "col": 2,
+          "requires": [
+            "tavern_sell_bonus"
+          ],
+          "max_rank": 1,
+          "costs": [
+            20
+          ],
+          "effect": {
+            "free_rerolls_per_reward": 1
+          }
+        },
+        {
+          "id": "unlock_loot_reroll",
+          "branch": "tavern",
+          "tier": 3,
+          "row": 3,
+          "col": 2,
+          "requires": [
+            "tavern_sell_bonus"
+          ],
+          "max_rank": 1,
+          "costs": [
+            16
+          ],
+          "effect": {}
+        }
       ]
     }
   },
@@ -1615,8 +1811,18 @@
     "sell_base": 2,
     "sell_grade_bonus": 1,
     "sell_option_bonus": 1,
-    "standard_weapons": {"W": "sword", "M": "staff", "R": "bow", "H": "staff"},
-    "standard_rows": {"W": "F", "R": "F", "M": "B", "H": "B"},
+    "standard_weapons": {
+      "W": "sword",
+      "M": "staff",
+      "R": "bow",
+      "H": "staff"
+    },
+    "standard_rows": {
+      "W": "F",
+      "R": "F",
+      "M": "B",
+      "H": "B"
+    },
     "beginner_passes": 2,
     "forge_cost": 10,
     "forge_xp_gain": 1,
@@ -2032,13 +2238,353 @@
   "sample_party": {
     "encounter_id": "frost_02",
     "roster": [
-      {"entity_id": "a_0001", "race_id": "human", "class_id": "W", "personality_id": "sociopath", "k": 0, "gear": {"weapon_id": "sword", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
-      {"entity_id": "a_0002", "race_id": "goblin", "class_id": "R", "personality_id": "impulsive", "k": 0, "gear": {"weapon_id": "shield", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
-      {"entity_id": "a_0003", "race_id": "elf", "class_id": "M", "personality_id": "cautious", "k": 0, "gear": {"weapon_id": "staff", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
-      {"entity_id": "a_0004", "race_id": "dwarf", "class_id": "H", "personality_id": "coward", "k": 0, "gear": {"weapon_id": "sword", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
-      {"entity_id": "a_0005", "race_id": "human", "class_id": "R", "personality_id": "empath", "k": 0, "gear": {"weapon_id": "bow", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}},
-      {"entity_id": "a_0006", "race_id": "goblin", "class_id": "H", "personality_id": "greedy", "k": 0, "gear": {"weapon_id": "staff", "xp": 0, "options": {"sword": 0, "bow": 0, "staff": 0, "shield": 0}}}
+      {
+        "entity_id": "a_0001",
+        "race_id": "human",
+        "class_id": "W",
+        "personality_id": "sociopath",
+        "k": 0,
+        "gear": {
+          "weapon_id": "sword",
+          "xp": 0,
+          "options": {
+            "sword": 0,
+            "bow": 0,
+            "staff": 0,
+            "shield": 0
+          }
+        }
+      },
+      {
+        "entity_id": "a_0002",
+        "race_id": "goblin",
+        "class_id": "R",
+        "personality_id": "impulsive",
+        "k": 0,
+        "gear": {
+          "weapon_id": "shield",
+          "xp": 0,
+          "options": {
+            "sword": 0,
+            "bow": 0,
+            "staff": 0,
+            "shield": 0
+          }
+        }
+      },
+      {
+        "entity_id": "a_0003",
+        "race_id": "elf",
+        "class_id": "M",
+        "personality_id": "cautious",
+        "k": 0,
+        "gear": {
+          "weapon_id": "staff",
+          "xp": 0,
+          "options": {
+            "sword": 0,
+            "bow": 0,
+            "staff": 0,
+            "shield": 0
+          }
+        }
+      },
+      {
+        "entity_id": "a_0004",
+        "race_id": "dwarf",
+        "class_id": "H",
+        "personality_id": "coward",
+        "k": 0,
+        "gear": {
+          "weapon_id": "sword",
+          "xp": 0,
+          "options": {
+            "sword": 0,
+            "bow": 0,
+            "staff": 0,
+            "shield": 0
+          }
+        }
+      },
+      {
+        "entity_id": "a_0005",
+        "race_id": "human",
+        "class_id": "R",
+        "personality_id": "empath",
+        "k": 0,
+        "gear": {
+          "weapon_id": "bow",
+          "xp": 0,
+          "options": {
+            "sword": 0,
+            "bow": 0,
+            "staff": 0,
+            "shield": 0
+          }
+        }
+      },
+      {
+        "entity_id": "a_0006",
+        "race_id": "goblin",
+        "class_id": "H",
+        "personality_id": "greedy",
+        "k": 0,
+        "gear": {
+          "weapon_id": "staff",
+          "xp": 0,
+          "options": {
+            "sword": 0,
+            "bow": 0,
+            "staff": 0,
+            "shield": 0
+          }
+        }
+      }
     ],
-    "slots": {"F1": "a_0001", "F2": "a_0002", "F3": "a_0003", "B1": "a_0004", "B2": "a_0005", "B3": "a_0006"}
+    "slots": {
+      "F1": "a_0001",
+      "F2": "a_0002",
+      "F3": "a_0003",
+      "B1": "a_0004",
+      "B2": "a_0005",
+      "B3": "a_0006"
+    }
+  },
+  "pr8": {
+    "shield_cap_pct": 20,
+    "mark_bonus_pct": 25,
+    "mastery_per_win": 1,
+    "event_hooks": [
+      "on_attack_hit",
+      "on_damage_taken",
+      "on_heal",
+      "on_shield_gained",
+      "on_shield_broken",
+      "on_mark_applied",
+      "on_kill",
+      "on_bonus_damage"
+    ],
+    "roles": [
+      {
+        "id": "warrior",
+        "label": "전사",
+        "weapon_id": "sword",
+        "hp": 100,
+        "atk": 10,
+        "basic_ticks": 30,
+        "basic_target": "FRONT",
+        "skill_id": "W-S",
+        "preferred_row": "F",
+        "range": "melee",
+        "row_mods": [
+          {
+            "row": "F",
+            "out_pct": 100,
+            "incoming_pct_add": 0,
+            "period_add": 0,
+            "shield_removes_negative": false
+          },
+          {
+            "row": "B",
+            "out_pct": 80,
+            "incoming_pct_add": 0,
+            "period_add": 0,
+            "shield_removes_negative": true
+          }
+        ]
+      },
+      {
+        "id": "tanker",
+        "label": "탱커",
+        "weapon_id": "shield",
+        "hp": 100,
+        "atk": 10,
+        "basic_ticks": 30,
+        "basic_target": "FRONT",
+        "skill_id": "W-D",
+        "preferred_row": "F",
+        "range": "melee",
+        "row_mods": [
+          {
+            "row": "F",
+            "out_pct": 100,
+            "incoming_pct_add": 0,
+            "period_add": 0,
+            "shield_removes_negative": false
+          },
+          {
+            "row": "B",
+            "out_pct": 80,
+            "incoming_pct_add": 0,
+            "period_add": 0,
+            "shield_removes_negative": true
+          }
+        ],
+        "start_shield_pct": 20,
+        "start_shield_ticks": 1200
+      },
+      {
+        "id": "mage",
+        "label": "마법사",
+        "weapon_id": "staff",
+        "hp": 82,
+        "atk": 8,
+        "basic_ticks": 28,
+        "basic_target": "FRONT",
+        "skill_id": "M-T",
+        "preferred_row": "B",
+        "range": "ranged",
+        "row_mods": [
+          {
+            "row": "F",
+            "out_pct": 100,
+            "incoming_pct_add": 25,
+            "period_add": 0,
+            "shield_removes_negative": true
+          },
+          {
+            "row": "B",
+            "out_pct": 100,
+            "incoming_pct_add": 0,
+            "period_add": 0,
+            "shield_removes_negative": false
+          }
+        ],
+        "weapon_row_bonus": [
+          {
+            "row": "B",
+            "weapon_id": "staff",
+            "skill_atk_pct_add": 20
+          }
+        ]
+      },
+      {
+        "id": "archer",
+        "label": "궁수",
+        "weapon_id": "bow",
+        "hp": 90,
+        "atk": 7,
+        "basic_ticks": 24,
+        "basic_target": "BACK",
+        "skill_id": "R-B",
+        "preferred_row": "B",
+        "range": "ranged",
+        "row_mods": [
+          {
+            "row": "F",
+            "out_pct": 108,
+            "incoming_pct_add": 10,
+            "period_add": 0,
+            "shield_removes_negative": true
+          },
+          {
+            "row": "B",
+            "out_pct": 100,
+            "incoming_pct_add": 0,
+            "period_add": -2,
+            "shield_removes_negative": false
+          }
+        ]
+      }
+    ],
+    "talents": [
+      {
+        "id": "combat_sense",
+        "label": "전투 감각",
+        "desc_key": "pr8_talent_combat_sense",
+        "effect": {
+          "type": "bonus_damage",
+          "every": 2,
+          "pct": 50
+        }
+      },
+      {
+        "id": "mana_affinity",
+        "label": "마력 감응",
+        "desc_key": "pr8_talent_mana_affinity",
+        "effect": {
+          "type": "apply_mark",
+          "every": 2
+        }
+      },
+      {
+        "id": "tough_body",
+        "label": "강인한 체질",
+        "desc_key": "pr8_talent_tough_body",
+        "effect": {
+          "type": "first_hp_shield",
+          "pct": 20
+        }
+      },
+      {
+        "id": "life_affinity",
+        "label": "생명 감응",
+        "desc_key": "pr8_talent_life_affinity",
+        "effect": {
+          "type": "self_heal",
+          "every": 2,
+          "pct": 15
+        }
+      }
+    ],
+    "role_badges": [
+      {
+        "id": "role_warrior_2",
+        "axis": "class",
+        "member_id": "warrior",
+        "min_count": 2,
+        "max_stacks": 1,
+        "hp_pct_add": 8,
+        "atk_pct_add": 0,
+        "damage_reduction_pct": 0,
+        "skill_atk_pct_add": 0,
+        "basic_ticks_add": 0,
+        "skill_ticks_add": 0,
+        "heal_pct_add": 0
+      },
+      {
+        "id": "role_tanker_2",
+        "axis": "class",
+        "member_id": "tanker",
+        "min_count": 2,
+        "max_stacks": 1,
+        "hp_pct_add": 0,
+        "atk_pct_add": 0,
+        "damage_reduction_pct": 8,
+        "skill_atk_pct_add": 0,
+        "basic_ticks_add": 0,
+        "skill_ticks_add": 0,
+        "heal_pct_add": 0
+      },
+      {
+        "id": "role_mage_2",
+        "axis": "class",
+        "member_id": "mage",
+        "min_count": 2,
+        "max_stacks": 1,
+        "hp_pct_add": 0,
+        "atk_pct_add": 0,
+        "damage_reduction_pct": 0,
+        "skill_atk_pct_add": 8,
+        "basic_ticks_add": 0,
+        "skill_ticks_add": 0,
+        "heal_pct_add": 0
+      },
+      {
+        "id": "role_archer_2",
+        "axis": "class",
+        "member_id": "archer",
+        "min_count": 2,
+        "max_stacks": 1,
+        "hp_pct_add": 0,
+        "atk_pct_add": 0,
+        "damage_reduction_pct": 0,
+        "skill_atk_pct_add": 0,
+        "basic_ticks_add": -2,
+        "skill_ticks_add": 0,
+        "heal_pct_add": 0
+      }
+    ],
+    "accessories": []
   }
 }

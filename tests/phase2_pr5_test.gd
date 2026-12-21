@@ -184,7 +184,7 @@ func _count_floats(v) -> int:
 
 func _t_data() -> void:
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/phase2_data.json"))
-	check(int(raw["schema_version"]) == 2 and str(raw["rules_revision"]) == "phase2_proposal_09", "데이터: schema 2 · rules_revision phase2_proposal_09 유지")
+	check(int(raw["schema_version"]) == 2 and str(raw["rules_revision"]) == "pr8a_proposal_01", "데이터: schema 2 · rules_revision pr8a_proposal_01 유지")
 	check(d["regions"].size() == 3 and d["encounters"].size() == 12 and d["modes"].size() == 2 and d["enemies"].size() == 4 and d["qa_fixtures"].size() == 19, "데이터: regions 3 · encounters 12 · modes 2 · enemies 4 · qa_fixtures 19 불변")
 	check(_count_floats(d) == 0, "데이터: float 0개(정수만)")
 	check(d["modes"][0]["id"] == "demo" and d["modes"][0]["encounter_ids"] == DEMO_IDS and int(d["modes"][0]["party_cap"]) == 4, "데이터: demo = frost_01..04 + ash_01..04, 정원 4")
@@ -414,7 +414,7 @@ func _reward_step(b) -> void:
 	if b.screen != "REWARD":
 		return
 	var eid: String = str(b.run["roster"][0]["entity_id"])
-	b.claim(eid, "absorb")
+	b.claim(eid, "replace")
 	_pick_step(b, eid)
 
 
@@ -471,7 +471,7 @@ func _t_flow_eight() -> void:
 		buttons_in_bounds(b, "E%d 여관" % e)
 		no_forbidden(b, "E%d 여관" % e)
 		var eid: String = str(b.run["roster"][0]["entity_id"])
-		b.claim(eid, "absorb")
+		b.claim(eid, "replace")
 		check(b.screen == "REWARD" and str(b.run["reward_step"]) == "RECRUIT_OR_TRAIN" and bg_path(b) == want_bg, "E%d 여관: 전리품 후에도 같은 배경" % e)
 		_pick_step(b, eid)
 		check(b.screen == "PREP" and int(b.run["e"]) == e + 1, "E%d 보상 후 → E%d 준비" % [e, e + 1])
@@ -563,24 +563,25 @@ func _t_sprites_ui() -> void:
 	for k in b.views.keys():
 		if str(k).begins_with("e_"):
 			check(b.views[k].class_badge_text() == "" and b.views[k].sprite_path().find("enemy_") >= 0, "전투 타일 %s: 적은 직업 배지 없음 · 적 스프라이트 그대로" % k)
-	# 드래프트 카드
+	# 드래프트 카드 (PR8: 무기의 기본 역할 도트 · 역할/장비 배지)
 	var run2: Dictionary = rr.start_run(rr.new_profile(), 45)["run"]
 	var cands: Array = run2["pending_candidates"]
-	var kinds: Array = [["goblin", "W", "sword"], ["elf", "M", "staff"], ["dwarf", "R", "bow"]]
+	var kinds: Array = [["warrior", "sword"], ["mage", "staff"], ["archer", "bow"]]
 	for i in range(3):
-		cands[i]["race_id"] = kinds[i][0]
-		cands[i]["class_id"] = kinds[i][1]
-		cands[i]["gear"]["weapon_id"] = kinds[i][2]
+		cands[i]["class_id"] = kinds[i][0]
+		cands[i]["gear"]["weapon_id"] = kinds[i][1]
 	b.profile = rr.new_profile()
 	b.run = run2
 	b.show_draft()
 	check(bg_path(b) == BG_FROST, "스프라이트(드래프트): 서리 고개 배경")
 	for i in range(3):
 		var card: Panel = b.cand_buttons[str(cands[i]["entity_id"])]["panel"]
-		check(_uses(card, RACE_PNG[kinds[i][0]]) and not _uses(card, WARRIOR_PNG), "드래프트 카드(%s %s): 종족 도트 사용 · warrior.png 아님" % [kinds[i][0], kinds[i][1]])
+		check(_uses(card, UnitView.role_sprite_path_for(kinds[i][0])), "드래프트 카드(%s %s): 역할 도트 %s" % [kinds[i][0], kinds[i][1], UnitView.role_sprite_path_for(kinds[i][0]).get_file()])
+		if i > 0:
+			check(not _uses(card, WARRIOR_PNG), "드래프트 카드(%s): 전사 도트 아님" % kinds[i][0])
 		var cb2: Control = _find_named(card, "ClassBadge")
 		var wb2: Control = _find_named(card, "WeaponBadge")
-		check(cb2 != null and wb2 != null, "드래프트 카드(%s): 직업·장비 배지 노드" % kinds[i][0])
+		check(cb2 != null and wb2 != null, "드래프트 카드(%s): 역할·장비 배지 노드" % kinds[i][0])
 		if cb2 != null and wb2 != null:
 			var clash: Array = []
 			for l in _labels_of(card, [cb2, wb2]):
@@ -588,8 +589,8 @@ func _t_sprites_ui() -> void:
 					clash.append(l.text)
 			check(clash.is_empty() and not _wr(cb2).intersects(_wr(wb2)), "드래프트 카드(%s): 배지가 글자 줄·서로와 겹치지 않음 %s" % [kinds[i][0], str(clash)])
 			check(card.get_global_rect().encloses(_wr(cb2)) and card.get_global_rect().encloses(_wr(wb2)), "드래프트 카드(%s): 배지가 카드 안" % kinds[i][0])
-			check(_label_text(cb2) == ["전", "마", "정"][i] and _label_text(wb2) == ["검", "지", "활"][i], "드래프트 카드(%s): 배지 글자 `%s`·`%s`" % [kinds[i][0], _label_text(cb2), _label_text(wb2)])
-	buttons_in_bounds(b, "드래프트(종족)")
+			check(_label_text(cb2) == ["전", "마", "궁"][i] and _label_text(wb2) == ["검", "지", "활"][i], "드래프트 카드(%s): 배지 글자 `%s`·`%s`" % [kinds[i][0], _label_text(cb2), _label_text(wb2)])
+	buttons_in_bounds(b, "드래프트(역할)")
 	# 여관 후보 카드(잿불 숲 분위기)
 	var prw: Dictionary = rr.new_profile()
 	var rw: Dictionary = rr.start_run(prw, 46)["run"]
@@ -602,11 +603,10 @@ func _t_sprites_ui() -> void:
 	rr.finish_battle(prw, rw, "WIN", [])
 	rr.sell_loot(rw)
 	var rc: Array = rw["pending_candidates"]
-	var rk: Array = [["goblin", "W", "sword"], ["elf", "H", "staff"], ["dwarf", "R", "bow"]]
+	var rk: Array = [["warrior", "sword"], ["mage", "staff"], ["archer", "bow"]]
 	for i in range(3):
-		rc[i]["race_id"] = rk[i][0]
-		rc[i]["class_id"] = rk[i][1]
-		rc[i]["gear"]["weapon_id"] = rk[i][2]
+		rc[i]["class_id"] = rk[i][0]
+		rc[i]["gear"]["weapon_id"] = rk[i][1]
 	b.profile = prw
 	b.run = rw
 	b.show_reward()
@@ -620,13 +620,15 @@ func _t_sprites_ui() -> void:
 			for u in rc:
 				if str(u["entity_id"]) == cid:
 					cand = u
-			var rid: String = str(cand["race_id"])
-			if RACE_PNG.has(rid):
+			var rid: String = str(cand["class_id"])
+			if UnitView.ROLE_SPRITES.has(rid):
 				shop_n += 1
-				check(_uses(c, RACE_PNG[rid]) and not _uses(c, WARRIOR_PNG) and not _uses(c, "res://assets/sprites/healer.png"), "여관 후보 카드(%s %s): 종족 도트" % [rid, str(cand["class_id"])])
+				check(_uses(c, UnitView.role_sprite_path_for(rid)), "여관 후보 카드(%s %s): 역할 도트 %s" % [rid, str(cand["gear"]["weapon_id"]), UnitView.role_sprite_path_for(rid).get_file()])
+				if rid != "warrior":
+					check(not _uses(c, WARRIOR_PNG), "여관 후보 카드(%s): 전사 도트 아님" % rid)
 				var cbs: Control = _find_named(c, "ClassBadge")
 				var wbs: Control = _find_named(c, "WeaponBadge")
-				check(cbs != null and wbs != null and _label_text(cbs) == b._class_icon(str(cand["class_id"])) and _label_text(wbs) == b._weapon_icon(str(cand["gear"]["weapon_id"])), "여관 후보 카드(%s): 직업·장비 배지 글자" % rid)
+				check(cbs != null and wbs != null and _label_text(cbs) == b._class_icon(str(cand["class_id"])) and _label_text(wbs) == b._weapon_icon(str(cand["gear"]["weapon_id"])), "여관 후보 카드(%s): 역할·장비 배지 글자" % rid)
 				var clash2: Array = []
 				for l in _labels_of(c, [cbs, wbs]):
 					if _wr(cbs).intersects(_wr(l)) or _wr(wbs).intersects(_wr(l)):
@@ -634,9 +636,9 @@ func _t_sprites_ui() -> void:
 				check(clash2.is_empty() and not _wr(cbs).intersects(_wr(wbs)), "여관 후보 카드(%s): 배지가 글자·서로와 겹치지 않음 %s" % [rid, str(clash2)])
 				var rb: Button = _first_button(c)
 				check(not _wr(cbs).intersects(rb.get_global_rect()) and not _wr(wbs).intersects(rb.get_global_rect()), "여관 후보 카드(%s): 배지가 `영입` 버튼과 겹치지 않음" % rid)
-	check(shop_n >= 3, "여관 후보 카드: 종족 도트 카드 %d장 확인" % shop_n)
-	buttons_in_bounds(b, "여관(종족)")
-	no_forbidden(b, "여관(종족)")
+	check(shop_n >= 3, "여관 후보 카드: 역할 도트 카드 %d장 확인" % shop_n)
+	buttons_in_bounds(b, "여관(역할)")
+	no_forbidden(b, "여관(역할)")
 	# 종족 도트가 없는 종족 id 는 직업 도트로 폴백(방어)
 	var odd: Dictionary = unit("a_odd", "unknown", "H", "empath", "staff")
 	check(b._ally_sprite_path(odd) == "res://assets/sprites/healer.png", "폴백: 모르는 종족은 직업 도트(healer.png)")
@@ -718,7 +720,7 @@ func _t_real_playback() -> void:
 
 func _t_e1_all() -> void:
 	var pool: Array = rr.build_pool()
-	check(pool.size() == 384, "E1: 후보 풀 4×4×6×4 = 384 (%d)" % pool.size())
+	check(pool.size() == 96, "E1(PR8): 후보 풀 소질 4 × 활성 6성향 × 무기 4 = 96 (%d)" % pool.size())
 	var wins: int = 0
 	for t in pool:
 		var u: Dictionary = rr.make_unit("a_1", t)
@@ -727,9 +729,9 @@ func _t_e1_all() -> void:
 		for sid in pl["placement"].keys():
 			slot = sid
 		var r = Runner.new(d)
-		var def: Dictionary = {"entity_id": "a_1", "race_id": u["race_id"], "class_id": u["class_id"], "personality_id": u["personality_id"], "k": 0, "slot": slot, "gear": u["gear"]}
+		var def: Dictionary = {"entity_id": "a_1", "talent_id": u["talent_id"], "class_id": u["class_id"], "personality_id": u["personality_id"], "k": 0, "slot": slot, "gear": u["gear"], "accessory_id": ""}
 		r.setup([def], "frost_01", 1, 7, {})
 		r.run_to_end()
 		if r.result == "WIN":
 			wins += 1
-	check(wins == 384, "E1: 0노드 · 초보 배치 · 실전투 384/384 승리 (%d) — 8전투 확장 후에도 불변" % wins)
+	check(wins == 96, "E1(PR8): 0노드 · 초보 배치 · 실전투 96/96 승리 (%d) — 8전투 확장 후에도 불변" % wins)

@@ -29,6 +29,11 @@ const FIELD_Y0 := 294.0             # = FOOT_Y0(462) - UnitView.P2_FOOT_Y(168). 
 const YSORT_Z_BASE := 10            # PR7: 유닛 z_index 밴드(10..) — _line_layer(40)·_fx_layer(50) 아래
 const YSORT_LIFT_Z := 39            # 돌진하는 타일 잠깐 맨 앞(같은 유닛 레이어 안) → 0.25초 뒤 Y-Sort z 복원
 const WARN_PILL_DY := -24.0         # PR7: 줄 불리 경고 pill 을 타일 맨 위(머리·이름) 위로
+## PR8-a: 같은 열에 3명 이상 몰릴 때 겹침 완화 — 줄별 가로 엇갈림(앞열 중간이 오른쪽) · 스프라이트 축소 · 가운데 줄 이름/HP 바 오른쪽 정렬
+const CROWD_MIN_UNITS := 3
+const CROWD_ZOOM := 0.86
+const CROWD_F_DX := [-32.0, 20.0, -32.0]
+const CROWD_B_DX := [32.0, -20.0, 32.0]
 ## PR7: 연쇄 화살표·상극 X 마커 — 겹친 줄에서도 유닛 UI(이름·HP 바·상태 문구·배지)와 겹치지 않게 크기·자리를 조정
 const EDGE_RED_BAR_HALF := 20.0
 const EDGE_RED_X_HALF := 10.0
@@ -145,6 +150,8 @@ var start_game_button: Button            # 타이틀 `게임 시작`
 var title_logo: Label                    # 타이틀 로고 `오프클래스`
 # 준비·전투
 var selected_id: String = ""
+var swap_source_id: String = ""            # PR8-a: 무기 맞바꾸기 모드의 원본 대원
+var swap_button: Button
 var runner = null
 var preview: Dictionary = {}
 var cells: Dictionary = {}
@@ -269,6 +276,58 @@ func _label_of(list_key: String, id: String) -> String:
 		if e["id"] == id:
 			return str(e["label"])
 	return id
+
+
+# ───────────────────────── PR8-a 단위 도우미 ─────────────────────────
+
+func _is_pr8_unit(u: Dictionary) -> bool:
+	return u.has("talent_id")
+
+
+func _is_pr8_run() -> bool:
+	if run == null:
+		return false
+	for u in run["roster"]:
+		if _is_pr8_unit(u):
+			return true
+	return false
+
+
+## 직업/역할 이름: PR8 역할 id(warrior/tanker/mage/archer)는 역할 표를, 구 직업 id 는 classes 표를 읽는다.
+func _class_label(class_id: String) -> String:
+	var rl: Dictionary = rr.rules.role_of_id(class_id)
+	if not rl.is_empty():
+		return str(rl["label"])
+	return _label_of("classes", class_id)
+
+
+func _talent_label(u: Dictionary) -> String:
+	var tid: String = str(u.get("talent_id", ""))
+	return str(rr.rules.talent_of(tid).get("label", tid))
+
+
+func _talent_desc(u: Dictionary) -> String:
+	var tid: String = str(u.get("talent_id", ""))
+	var dk: String = str(rr.rules.talent_of(tid).get("desc_key", ""))
+	return str(ui.get(dk, ""))
+
+
+func _mastery_of(u: Dictionary, weapon_id: String) -> int:
+	var m = u.get("mastery", {})
+	return int(m.get(weapon_id, 0)) if typeof(m) == TYPE_DICTIONARY else 0
+
+
+## 목록·문장용 짧은 이름(PR8: 소질 + 역할 / legacy: 종족 + 직업).
+func _unit_display_name(u: Dictionary) -> String:
+	if _is_pr8_unit(u):
+		return "%s %s" % [_talent_label(u), _class_label(str(u["class_id"]))]
+	return "%s %s" % [_label_of("races", str(u.get("race_id", ""))), _label_of("classes", str(u["class_id"]))]
+
+
+func _unit_color(u: Dictionary) -> Color:
+	if _is_pr8_unit(u):
+		return UnitView.class_badge_color_for(str(u["class_id"]))
+	return Color(RACE_COLOR.get(str(u.get("race_id", "")), "#ffffff"))
 
 
 # ───────────────────────── 공통 위젯 ─────────────────────────
@@ -464,6 +523,8 @@ func _clear_content() -> void:
 	bubble_labels.clear()
 	settle_lines.clear()
 	confirm_button = null
+	swap_button = null
+	swap_source_id = ""
 	start_game_button = null
 	title_logo = null
 	new_button = null
@@ -847,8 +908,10 @@ func show_draft() -> void:
 	_refresh_draft()
 
 
-## Phase 2 아군 스프라이트: 종족 대표 도트 우선, 없으면 직업 도트(기존 매핑)로 폴백.
+## PR8: 소질 단위는 역할 도트(무기→기본 역할). legacy 단위는 종족 대표 도트 우선, 없으면 직업 도트로 폴백.
 func _ally_sprite_path(u: Dictionary) -> String:
+	if _is_pr8_unit(u):
+		return UnitView.role_sprite_path_for(str(u["class_id"]))
 	var rp: String = UnitView.race_sprite_path_for(str(u["race_id"]))
 	if rp != "":
 		return rp
@@ -857,9 +920,9 @@ func _ally_sprite_path(u: Dictionary) -> String:
 	return UnitView.sprite_path_for(false, sprite_cls, str(u["personality_id"]), "")
 
 
-## 직업/장비 배지 글자(1글자). `classes[]`·`weapons[]` 의 label 첫 글자만 쓴다(새 문구 없음).
+## 직업/장비 배지 글자(1글자). PR8 역할·구 classes[]·weapons[] 의 label 첫 글자만 쓴다(새 문구 없음).
 func _class_icon(class_id: String) -> String:
-	return _label_of("classes", class_id).substr(0, 1)
+	return _class_label(class_id).substr(0, 1)
 
 
 func _weapon_icon(weapon_id: String) -> String:
@@ -913,11 +976,19 @@ func _build_cand_card(u: Dictionary, pos: Vector2, w: float, clickable: bool) ->
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(tr)
 	_card_badges(p, u, Vector2(12, 14), Vector2(w - 12.0 - 38.0, 14), Vector2(38, 32), 18)
-	_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}), 21, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(14, 158), w - 28)
-	_label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 17, INK, Vector2(14, 194), w - 28)
-	_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 15, INK, Vector2(14, 226), w - 28)
-	var gs: Dictionary = rr.gear_summary(cls, u["gear"])
-	_label(p, T("run_unit_grade", {"k": int(u["k"]), "g": int(gs["g"])}), 15, DIM_INK, Vector2(14, 262), w - 28)
+	if _is_pr8_unit(u):
+		# PR8: 소질 · 무기 기본 역할 · 성향 · [무기][장신구] 2슬롯
+		_label(p, "%s · %s" % [_talent_label(u), _class_label(cls)], 21, UnitView.class_badge_color_for(cls), Vector2(14, 158), w - 28)
+		_label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 17, INK, Vector2(14, 194), w - 28)
+		_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 15, INK, Vector2(14, 226), w - 28)
+		_label(p, T("pr8_slots_line", {"w": _label_of("weapons", str(u["gear"]["weapon_id"])), "a": T("pr8_slot_empty")}), 14, GOLD, Vector2(14, 256), w - 28)
+		_label(p, T("run_unit_grade", {"k": int(u["k"]), "g": int(rr.gear_summary(cls, u["gear"])["g"])}), 14, DIM_INK, Vector2(14, 286), w - 28)
+	else:
+		_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}), 21, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(14, 158), w - 28)
+		_label(p, T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), 17, INK, Vector2(14, 194), w - 28)
+		_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 15, INK, Vector2(14, 226), w - 28)
+		var gs: Dictionary = rr.gear_summary(cls, u["gear"])
+		_label(p, T("run_unit_grade", {"k": int(u["k"]), "g": int(gs["g"])}), 15, DIM_INK, Vector2(14, 262), w - 28)
 	if clickable:
 		var b := Button.new()
 		b.flat = true
@@ -1107,19 +1178,69 @@ func _make_ally_view(eid: String, sid: String) -> UnitView:
 	var r: Dictionary = _r_of(eid)
 	var v := UnitView.new()
 	_field.add_child(v)
-	v.position = _ally_pos(sid)
+	v.position = _ally_view_pos(sid)
+	v.set_meta("home_pos", v.position)
 	v.set_meta("ground_y", v.position.y)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var cls: String = str(r["class_id"])
-	v.configure({"id": eid, "is_enemy": false, "slot": sid,
-		"body_color": RACE_COLOR.get(str(r["race_id"]), "#8fb4ff"),
-		"sprite": _ally_sprite_path(r),
-		"name": "%s %s" % [_label_of("races", str(r["race_id"])), _label_of("classes", cls)],
-		"weapon_icon": _weapon_icon(str(r["gear"]["weapon_id"])),
-		"class_id": cls, "class_icon": _class_icon(cls)})
+	if _is_pr8_unit(r):
+		v.configure({"id": eid, "is_enemy": false, "slot": sid,
+			"body_color": str(UnitView.ROLE_BADGE_COLORS.get(cls, "#8fb4ff")),
+			"sprite": _ally_sprite_path(r),
+			"name": "%s %s" % [_class_label(cls), _talent_label(r)],
+			"weapon_icon": _weapon_icon(str(r["gear"]["weapon_id"])),
+			"class_id": cls, "class_icon": _class_icon(cls)})
+	else:
+		v.configure({"id": eid, "is_enemy": false, "slot": sid,
+			"body_color": RACE_COLOR.get(str(r["race_id"]), "#8fb4ff"),
+			"sprite": _ally_sprite_path(r),
+			"name": "%s %s" % [_label_of("races", str(r["race_id"])), _label_of("classes", cls)],
+			"weapon_icon": _weapon_icon(str(r["gear"]["weapon_id"])),
+			"class_id": cls, "class_icon": _class_icon(cls)})
 	_apply_p2_look(v)
+	_apply_crowd_look(v, sid)
 	views[eid] = v
 	return v
+
+
+## 같은 열에 3명 이상이면 겹침 완화: 줄별 가로 엇갈림 + 스프라이트 축소 + 가운데 줄 이름/HP 바 오른쪽 정렬.
+func _ally_column_crowded(col: String) -> bool:
+	if run == null:
+		return false
+	var n: int = 0
+	for sid in rr.slot_ids:
+		if String(sid).substr(0, 1) == col and run["slots"].get(sid, null) != null:
+			n += 1
+	return n >= CROWD_MIN_UNITS
+
+
+func _ally_view_pos(sid: String) -> Vector2:
+	var p: Vector2 = _ally_pos(sid)
+	var col: String = String(sid).substr(0, 1)
+	if _ally_column_crowded(col):
+		var row: int = clampi(int(String(sid).substr(1, 1)) - 1, 0, 2)
+		p.x += CROWD_F_DX[row] if col == "F" else CROWD_B_DX[row]
+	return p
+
+
+func _apply_crowd_look(v: UnitView, sid: String) -> void:
+	if not _ally_column_crowded(String(sid).substr(0, 1)):
+		v.set_sprite_zoom(1.0)
+		v.set_label_align("left")
+		return
+	v.set_sprite_zoom(CROWD_ZOOM)
+	v.set_label_align("right" if int(String(sid).substr(1, 1)) == 2 else "left")
+
+
+## 간선 마커·경고 pill 용 현위치: 화면 타일에 있으면 실제 홈 좌표(가로 엇갈림 포함), 없으면 기본 슬롯 좌표.
+func _slot_tile_pos(sid: String) -> Vector2:
+	if run != null:
+		var eid = run["slots"].get(sid, null)
+		if eid != null and views.has(str(eid)):
+			var v: Control = views[str(eid)]
+			if v.has_meta("home_pos"):
+				return v.get_meta("home_pos")
+	return _ally_pos(sid)
 
 
 func _make_enemy_view(uid: String, sid: String, enemy_id: String, label: String) -> UnitView:
@@ -1212,6 +1333,8 @@ func _refresh_prep() -> void:
 	_update_prep_buttons()
 	if not rr.unplaced_ids(run).is_empty():
 		_banner.text = T("run_place_hint") + "  " + T("run_need_place")
+	elif swap_source_id != "":
+		_banner.text = T("pr8_swap_pick")
 	elif message != "":
 		_banner.text = message
 	else:
@@ -1246,8 +1369,8 @@ func _bubble_color(kind: String) -> Color:
 
 
 func _edge_point(e: Dictionary) -> Vector2:
-	var pa: Vector2 = _ally_pos(str(e["a"]))
-	var pb: Vector2 = _ally_pos(str(e["b"]))
+	var pa: Vector2 = _slot_tile_pos(str(e["a"]))
+	var pb: Vector2 = _slot_tile_pos(str(e["b"]))
 	var da: String = str(e["a"]).substr(1, 1)
 	var db: String = str(e["b"]).substr(1, 1)
 	if da == db:
@@ -1255,9 +1378,9 @@ func _edge_point(e: Dictionary) -> Vector2:
 		var row: int = int(da) - 1
 		var dy: float = float(EDGE_H_DY[clampi(row, 0, EDGE_H_DY.size() - 1)])
 		return Vector2((pa.x + pb.x) * 0.5 + TILE.x * 0.5, minf(pa.y, pb.y) + dy)
-	# 다른 줄(세로 이웃): 아래(가까운) 타일의 오른쪽 통로 · 두 타일 중심의 중간보다 살짝 위
-	var lower: Vector2 = pa if pa.y > pb.y else pb
-	return Vector2(lower.x + EDGE_V_X, (pa.y + pb.y) * 0.5 + TILE.y * 0.5 + EDGE_V_DY)
+	# 다른 줄(세로 이웃): 두 타일의 왼쪽 기준 오른쪽 통로(x + 135) · 두 타일 중심의 중간보다 살짝 위
+	# PR8-a: 붐비는 열의 가로 엇갈림이 있어도 마커가 이름·HP 바와 배지 사이 통로에 서도록 왼쪽 타일을 기준으로 삼는다.
+	return Vector2(minf(pa.x, pb.x) + EDGE_V_X, (pa.y + pb.y) * 0.5 + TILE.y * 0.5 + EDGE_V_DY)
 
 
 func _line(a: Vector2, b: Vector2, color: Color, w: float, kind: String) -> void:
@@ -1306,7 +1429,7 @@ func _draw_warnings() -> void:
 		st.content_margin_left = 6
 		st.content_margin_right = 6
 		pill.add_theme_stylebox_override("panel", st)
-		pill.position = _ally_pos(str(sid)) + Vector2(4, WARN_PILL_DY)
+		pill.position = _slot_tile_pos(str(sid)) + Vector2(4, WARN_PILL_DY)
 		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var l := _label(pill, "▲ " + str(ui["warn_row"]), 13, Color("#2b2200"))
 		l.position = Vector2.ZERO
@@ -1336,41 +1459,78 @@ func _draw_badges() -> void:
 		badge_labels.append(pill)
 
 
-## 가운데 패널: 보유자 카드(눌러서 선택) + 선택한 대원 상세.
+## 가운데 패널: 보유자 카드(눌러서 선택) + 선택한 대원 상세 + (PR8) 무기 맞바꾸기 버튼.
 func _update_roster_panel() -> void:
 	for c in roster_buttons.values():
 		_free_node(c)
 	roster_buttons.clear()
+	if swap_button != null:
+		_free_node(swap_button)
+		swap_button = null
 	var y: float = 100.0
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
 		var sid: String = str(_slot_of_entity.get(eid, ""))
-		var gs: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
-		var txt: String = "%s · %s\n%s · %s · k%d g%d" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])),
-			_slot_display(sid), _label_of("personalities", str(u["personality_id"])), int(u["k"]), int(gs["g"])]
+		var txt: String
+		if _is_pr8_unit(u):
+			var wid: String = str(u["gear"]["weapon_id"])
+			txt = T("pr8_roster_line", {"t": _talent_label(u), "r": _class_label(str(u["class_id"])), "s": _slot_display(sid),
+				"p": _label_of("personalities", str(u["personality_id"])), "w": _label_of("weapons", wid),
+				"m": _mastery_of(u, wid)})
+		else:
+			var gs: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
+			txt = "%s · %s\n%s · %s · k%d g%d" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])),
+				_slot_display(sid), _label_of("personalities", str(u["personality_id"])), int(u["k"]), int(gs["g"])]
 		var b := _button(_content, txt, Vector2(520, y), Vector2(240, 54), 13, select_entity.bind(eid))
 		b.toggle_mode = true
 		b.button_pressed = eid == selected_id
+		if swap_source_id == eid:
+			b.button_pressed = true
 		b.name = "Roster_" + eid
 		roster_buttons[eid] = b
 		y += 58.0
 	_info.text = _detail_text()
 	_info.position = Vector2(520, y + 6)
-	_info.size = Vector2(240, 630 - (y + 6))
+	var sel_u: Dictionary = _r_of(selected_id) if selected_id != "" else {}
+	var has_swap: bool = not sel_u.is_empty() and _is_pr8_unit(sel_u)
+	var info_h: float = (592.0 if has_swap else 630.0) - (y + 6)
+	_info.size = Vector2(240, maxf(info_h, 40.0))
+	if has_swap:
+		var sb_text: String = T("pr8_swap_pick") if swap_source_id == selected_id else T("pr8_swap_btn")
+		swap_button = _button(_content, sb_text, Vector2(520, 598), Vector2(240, 32), 15, toggle_swap_mode)
+		swap_button.name = "SwapButton"
+		if str(run["phase"]) != "PREPARE":
+			swap_button.disabled = true
 
 
 func _detail_text() -> String:
 	if selected_id == "" or _r_of(selected_id).is_empty():
 		return T("run_detail_hint")
 	var u: Dictionary = _r_of(selected_id)
-	var gs: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
+	if _is_pr8_unit(u):
+		var wid: String = str(u["gear"]["weapon_id"])
+		var gs: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
+		var lines: Array = [
+			T("pr8_role_line", {"r": _class_label(str(u["class_id"]))}) + " · " + T("pr8_talent_line", {"t": _talent_label(u)}),
+			_talent_desc(u),
+			T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}) + " · " + _slot_display(_slot_of_entity.get(selected_id, "")),
+			T("pr8_slots_line", {"w": _label_of("weapons", wid), "a": T("pr8_slot_empty")}),
+			T("run_unit_weapon", {"w": _gear_name_line(u)}),
+			T("pr8_mastery_line", {"w": _label_of("weapons", wid), "n": _mastery_of(u, wid)}) + " · " + "경험 %d · 등급 %d" % [int(gs["xp"]), int(gs["g"])],
+		]
+		for pu in preview.get("units", []):
+			if str(pu["id"]) == selected_id:
+				lines.append("최대 HP %d · 공격 %d%%" % [int(pu["max_hp"]), int(pu["atk_pct"])])
+				lines.append("기본 %d · 스킬 %d" % [int(pu["pred_basic"]), int(pu["pred_skill"])])
+		return "\n".join(lines)
+	var gs2: Dictionary = rr.gear_summary(str(u["class_id"]), u["gear"])
 	var opts: Array = []
 	for w in rr.weapon_ids:
 		if int(u["gear"]["options"].get(w, 0)) > 0:
 			opts.append("%s +%d" % [_label_of("weapons", w), int(u["gear"]["options"][w])])
 	var line: String = "%s · %s\n%s\n%s\n경험 %d · 등급 %d\n옵션 %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])),
 		T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}), T("run_unit_weapon", {"w": _gear_name_line(u)}),
-		int(gs["xp"]), int(gs["g"]), "없음" if opts.is_empty() else ", ".join(opts)]
+		int(gs2["xp"]), int(gs2["g"]), "없음" if opts.is_empty() else ", ".join(opts)]
 	for pu in preview.get("units", []):
 		if str(pu["id"]) == selected_id:
 			line += "\n최대 HP %d · 공격 %d%%\n기본 %d · 스킬 %d" % [int(pu["max_hp"]), int(pu["atk_pct"]), int(pu["pred_basic"]), int(pu["pred_skill"])]
@@ -1416,10 +1576,51 @@ func _on_cell_input(event: InputEvent, sid: String) -> void:
 func select_entity(eid: String) -> void:
 	if screen != "PREP":
 		return
+	if swap_source_id != "":
+		if eid != swap_source_id:
+			_do_swap(swap_source_id, eid)
+			return
+		swap_source_id = ""
 	selected_id = "" if selected_id == eid else eid
 	_sfx("click")
 	message = ""
 	_refresh_prep()
+
+
+## PR8-a 무기 맞바꾸기 모드 켜기/끄기.
+func toggle_swap_mode() -> void:
+	if screen != "PREP" or selected_id == "":
+		return
+	swap_source_id = "" if swap_source_id == selected_id else selected_id
+	message = ""
+	_sfx("click")
+	_refresh_prep()
+
+
+## 선택한 대원과 다른 대원의 무기를 맞바꿔요(테스트·버튼 공용).
+func swap_weapon_with(other_id: String) -> bool:
+	if screen != "PREP" or selected_id == "":
+		return false
+	return _do_swap(selected_id, other_id)
+
+
+func _do_swap(eid_a: String, eid_b: String) -> bool:
+	var a_before: Dictionary = _r_of(eid_a)
+	var b_before: Dictionary = _r_of(eid_b)
+	var ta: String = _talent_label(a_before) if not a_before.is_empty() else eid_a
+	var tb: String = _talent_label(b_before) if not b_before.is_empty() else eid_b
+	var r: Dictionary = rr.swap_weapons(run, eid_a, eid_b)
+	swap_source_id = ""
+	if not r["ok"]:
+		message = str(r["errors"][0]["message"])
+		_refresh_prep()
+		return false
+	message = T("pr8_swap_done", {"a": ta, "b": tb, "ra": str(r["a"]["label"]), "rb": str(r["b"]["label"])})
+	selected_id = eid_a
+	_save()
+	_sfx("click")
+	_refresh_prep()
+	return true
 
 
 ## 칸 클릭: 아무도 고르지 않았으면 그 칸의 대원을 고르고, 골랐으면 그 칸으로 이동(빈 칸)·맞교환(점유 칸).
@@ -1428,6 +1629,15 @@ func press_cell(sid: String) -> void:
 		return
 	_sfx("click")
 	var occupant = run["slots"].get(sid, null)
+	if swap_source_id != "":
+		if occupant != null and str(occupant) != swap_source_id:
+			_do_swap(swap_source_id, str(occupant))
+			return
+		if occupant != null and str(occupant) == swap_source_id:
+			swap_source_id = ""
+			selected_id = ""
+			_refresh_prep()
+			return
 	if selected_id == "":
 		if occupant != null:
 			selected_id = str(occupant)
@@ -1600,8 +1810,20 @@ func _consume(evs: Array) -> void:
 					_sfx("heal_cast")
 			"shield", "shield_kept":
 				if target != null and views.has(target):
-					_float("막 %d" % int(e["raw_coeff_or_fixed"]), _tile_center(str(target)) + Vector2(0, -60), Color("#7fd0ff"), 18)
-					_sfx("shield")
+					# PR8-a: 보호막 합산 상한 20% — 실제 증가분이 있을 때만 띄운다.
+					var gained_s: int = int(e["payload"].get("gained", int(e["raw_coeff_or_fixed"])))
+					if gained_s > 0:
+						_float("막 +%d" % gained_s, _tile_center(str(target)) + Vector2(0, -60), Color("#7fd0ff"), 18)
+						_sfx("shield")
+			"talent_trigger":
+				if actor != null and views.has(str(actor)):
+					_float(str(ui["pr8_talent_trigger"]), _tile_center(str(actor)) + Vector2(0, -88), GOLD, 20)
+			"mark_applied":
+				if target != null and views.has(str(target)):
+					_float(str(ui["pr8_mark_applied"]), _tile_center(str(target)) + Vector2(0, -66), Color("#c9a8ff"), 18)
+			"mark_consumed":
+				if target != null and views.has(str(target)):
+					_float(str(ui["pr8_mark_consumed"]), _tile_center(str(target)) + Vector2(0, -84), GOLD, 20)
 			"reaction":
 				if actor != null and target != null and views.has(actor) and views.has(target):
 					_chain_light(str(actor), str(target))
@@ -2186,21 +2408,22 @@ func _build_loot() -> void:
 		var eid: String = str(u["entity_id"])
 		var row := _panel(_content, Vector2(40, y), Vector2(700, LOOT_ROW_H), PANEL_FILL, PANEL_BORDER)
 		var sid: String = rr.slot_of(run, eid)
-		_label(row, "%s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(8, 4), 130)
-		_label(row, _label_of("personalities", str(u["personality_id"])) + " · " + _slot_display(sid), 12, INK, Vector2(8, 26), 130, 16)
-		_label(row, _gear_line(str(u["class_id"]), u["gear"]), 10, DIM_INK, Vector2(8, 44), 132, 32)
+		var cls: String = str(u["class_id"])
+		if _is_pr8_unit(u):
+			_label(row, "%s · %s" % [_talent_label(u), _class_label(cls)], 15, _unit_color(u), Vector2(8, 4), 132)
+		else:
+			_label(row, "%s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", cls)], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(8, 4), 130)
+		_label(row, _label_of("personalities", str(u["personality_id"])) + " · " + _slot_display(sid), 12, INK, Vector2(8, 24), 132, 16)
+		_label(row, _gear_line(cls, u["gear"]), 10, DIM_INK, Vector2(8, 42), 132, 32)
 		var rep: Dictionary = rr.loot_preview(run, eid, "replace")
-		var abs_: Dictionary = rr.loot_preview(run, eid, "absorb")
 		var rt: String = _preview_text(u, rep, T("run_btn_replace"))
-		var at: String = _preview_text(u, abs_, T("run_btn_absorb"))
-		var lr: Label = _loot_preview_label(row, rt, RED if bool(rep["loss"]) else INK, float(LOOT_COL_X[0]))
-		var la: Label = _loot_preview_label(row, at, RED if bool(abs_["loss"]) else INK, float(LOOT_COL_X[1]))
-		loot_preview_labels[eid] = {"replace": lr, "absorb": la}
+		var lr: Label = _loot_preview_label(row, rt, RED if bool(rep.get("loss", false)) else INK, float(LOOT_COL_X[0]))
 		var by: float = (LOOT_ROW_H - LOOT_BTN_H) * 0.5
 		var br := _button(row, T("run_btn_replace"), Vector2(float(LOOT_COL_X[0]) + LOOT_TXT_W + 4.0, by), Vector2(LOOT_BTN_W, LOOT_BTN_H), 15, claim.bind(eid, "replace"))
-		var ba := _button(row, T("run_btn_absorb"), Vector2(float(LOOT_COL_X[1]) + LOOT_TXT_W + 4.0, by), Vector2(LOOT_BTN_W, LOOT_BTN_H), 15, claim.bind(eid, "absorb"))
-		loot_buttons[eid] = {"replace": br, "absorb": ba}
-		loot_texts[eid] = {"replace": rt, "absorb": at}
+		# PR8-a: 2슬롯(무기 1칸) — 흡수는 이번 버전에서 비활성/숨김. 교체·판매만 고를 수 있다.
+		loot_preview_labels[eid] = {"replace": lr, "absorb": null}
+		loot_buttons[eid] = {"replace": br, "absorb": null}
+		loot_texts[eid] = {"replace": rt, "absorb": ""}
 		y += LOOT_ROW_STEP
 	# 판매 (보유자 5명이어도 y ≤ 640 → 버튼 아래 끝 ≤ 680)
 	var price: int = rr.sell_price(run, drop)
@@ -2277,7 +2500,7 @@ func _build_pick() -> void:
 			snatch_label = _label(_content, msg, 16, Color("#ff9a4a"), Vector2(40, 134), 700, 22)
 		else:
 			var who: Dictionary = rr.unit_of(run, str(last_claim["recipient_id"]))
-			msg = T("run_claimed", {"n": "%s %s" % [_label_of("races", str(who["race_id"])), _label_of("classes", str(who["class_id"]))]})
+			msg = T("run_claimed", {"n": _unit_display_name(who)})
 			_label(_content, msg, 14, DIM_INK, Vector2(40, 134), 700, 22)
 	var n: int = run["roster"].size()
 	var rstep: float = minf(76.0, 450.0 / float(maxi(n, 1)))   # PR6: 아래에 장비 강화 칸이 들어가므로 행 높이를 살짝 줄임(5명이어도 ≥ 72)
@@ -2286,7 +2509,12 @@ func _build_pick() -> void:
 	for u in run["roster"]:
 		var eid: String = str(u["entity_id"])
 		var p2 := _panel(_content, Vector2(40, y2), Vector2(700, rstep - 4.0), PANEL_FILL, PANEL_BORDER)
-		_label(p2, "%s · %s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])), _label_of("personalities", str(u["personality_id"]))], 15, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(10, 4), 520)
+		var head_txt: String
+		if _is_pr8_unit(u):
+			head_txt = "%s · %s · %s" % [_talent_label(u), _class_label(str(u["class_id"])), _label_of("personalities", str(u["personality_id"]))]
+		else:
+			head_txt = "%s · %s · %s" % [_label_of("races", str(u["race_id"])), _label_of("classes", str(u["class_id"])), _label_of("personalities", str(u["personality_id"]))]
+		_label(p2, head_txt, 15, _unit_color(u), Vector2(10, 4), 520)
 		var tp: Dictionary = rr.train_preview(u, pts)
 		var bt: Button
 		if int(u["k"]) >= int(d["training"]["max_k"]):
@@ -2299,7 +2527,7 @@ func _build_pick() -> void:
 		train_buttons[eid] = bt
 		train_cost_labels[eid] = _label(p2, T("tavern_train_cost"), 14, GOLD, Vector2(644, 24), 50, 20)
 		y2 += rstep
-	_build_forge(y2 + 6.0)   # PR6: 왼쪽 열 아래 `장비 강화` 칸(파티가 가득 차 아래에서 early return 해도 보인다)
+	# PR8-a: `장비 강화` 칸은 이번 버전에서 숨김(_build_forge 는 데이터·함수 보존용으로만 남김)
 	# 오른쪽: 동료 후보
 	_cand_area_title()
 	if n >= rr.party_cap(run):
@@ -2332,7 +2560,7 @@ func _build_pick() -> void:
 			jackpot_labels[cid] = _label(pc, T("tavern_solo_jackpot"), 12, Color("#ffe9a8"), Vector2(290, cstep - 26.0), 80, 18)
 		cy += cstep
 	# 후보 한 벌(목록)당 한 번만: 첫 표시(판매/교체/흡수 직후)와 리롤 모두 이 경로
-	var key: String = ",".join(cands.map(func(c): return str(c["entity_id"]) + str(c["race_id"]) + str(c["class_id"]) + str(c["gear"]["weapon_id"])))
+	var key: String = ",".join(cands.map(func(c): return str(c["entity_id"]) + str(c.get("talent_id", c.get("race_id", ""))) + str(c["class_id"]) + str(c["gear"]["weapon_id"])))
 	if any_jackpot and key != _jackpot_sfx_key:
 		_sfx("jackpot_chime")
 		for jcid in jackpot_pulses.keys():
@@ -2446,8 +2674,12 @@ func _cand_mini_small(p: Control, u: Dictionary, h: float) -> void:
 	# 직업·장비 배지: 스프라이트 아래쪽 두 모서리(글자 줄은 x ≥ h 에서 시작하므로 겹치지 않는다)
 	_card_badges(p, u, Vector2(2, h - 24.0), Vector2(h - 26.0, h - 24.0), Vector2(24, 20), 12)
 	var x0: float = h
-	_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}) + " · " + T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}),
-		14, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(x0, 4), 300 - x0 + 60, 20)
+	if _is_pr8_unit(u):
+		_label(p, "%s · %s · %s" % [_talent_label(u), _class_label(cls), _label_of("personalities", str(u["personality_id"]))],
+			14, _unit_color(u), Vector2(x0, 4), 300 - x0 + 60, 20)
+	else:
+		_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}) + " · " + T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}),
+			14, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(x0, 4), 300 - x0 + 60, 20)
 	_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 12, INK, Vector2(x0, 28), 280 - x0 + 80, 18)
 
 
@@ -2462,8 +2694,12 @@ func _cand_mini(p: Control, u: Dictionary) -> void:
 	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(tr)
-	_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}) + " · " + T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}),
-		16, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(86, 8), 390)
+	if _is_pr8_unit(u):
+		_label(p, "%s · %s · %s" % [_talent_label(u), _class_label(cls), _label_of("personalities", str(u["personality_id"]))],
+			16, _unit_color(u), Vector2(86, 8), 390)
+	else:
+		_label(p, T("run_unit_line", {"race": _label_of("races", str(u["race_id"])), "cls": _label_of("classes", cls)}) + " · " + T("run_unit_pers", {"p": _label_of("personalities", str(u["personality_id"]))}),
+			16, Color(RACE_COLOR.get(str(u["race_id"]), "#ffffff")), Vector2(86, 8), 390)
 	_label(p, T("run_unit_weapon", {"w": _gear_name_line(u)}), 14, INK, Vector2(86, 42), 390)
 
 

@@ -181,7 +181,7 @@ func _sprite_paths() -> Array:
 # ───────────────────────── 1. 상수 · 스프라이트 픽셀 대조 ─────────────────────────
 
 func _t_constants_and_assets() -> void:
-	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "phase2_proposal_09" and V.validate(d)["ok"], "데이터: schema 2 · rules_revision 유지 · 검증기 통과")
+	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8a_proposal_01" and V.validate(d)["ok"], "데이터: schema 2 · rules_revision 유지 · 검증기 통과")
 	# 바닥 띠 상수
 	check(P2R.GROUND_BAND_TOP == 452.0 and P2R.GROUND_BAND_BOTTOM == BOTTOM_BAR_Y, "상수: 바닥 띠 = [%s, %s] (하단 바 638 윗선)" % [str(P2R.GROUND_BAND_TOP), str(P2R.GROUND_BAND_BOTTOM)])
 	check(P2R.ROW_STEP == 70.0 and P2R.FOOT_Y0 == 462.0 and P2R.FIELD_Y0 == P2R.FOOT_Y0 - UnitView.P2_FOOT_Y, "상수: 3줄 발바닥 = FOOT_Y0 462 + ROW_STEP 70 · FIELD_Y0 294 = 462 - P2_FOOT_Y 168")
@@ -564,13 +564,14 @@ func _t_hp_label_layout() -> void:
 	# 밝은 글자 + 어두운 테두리 → 바 채움(초록/빨강)과 어두운 바탕 위 모두 읽힌다
 	check(v._hp_label.get_theme_color("font_color").get_luminance() > 0.7, "HP 숫자: 밝은 글자(어두운 바탕 위에서도 읽힘)")
 	check(v._hp_label.get_theme_color("font_outline_color").get_luminance() < 0.15 and v._hp_label.get_theme_constant("outline_size") >= 2, "HP 숫자: 어두운 테두리 3px(밝은 바 위에서도 읽힘)")
-	# 아군·적 모두 같은 레이아웃
+	# 아군·적 모두 같은 레이아웃 (PR8-a: 같은 열 3명 이상 밀집 시 가운데 줄만 이름·HP 바 오른쪽 정렬 허용)
 	var same_ok: bool = true
 	for k in b.views.keys():
 		var u: UnitView = b.views[k]
-		if u._hp_bar.position != bar_pos or u._hp_bar.size != bar_sz or u._hp_label.position != bar_pos or u._hp_label.get_theme_font_size("font_size") != fsize:
+		var x_ok: bool = u._hp_bar.position.x == bar_pos.x or (u.label_align() == "right" and u._hp_bar.position.x == UnitView.TILE_W - 8.0 - UnitView.P2_HP_BAR_W)
+		if not x_ok or u._hp_bar.position.y != bar_pos.y or u._hp_bar.size != bar_sz or u._hp_label.position != u._hp_bar.position or u._hp_label.get_theme_font_size("font_size") != fsize:
 			same_ok = false
-	check(same_ok, "HP 바·숫자: 아군·적 모든 타일이 같은 18px 바 레이아웃")
+	check(same_ok, "HP 바·숫자: 아군·적 모든 타일이 같은 18px 바 레이아웃(PR8-a 밀집 열 가운데 줄 오른쪽 정렬 포함)")
 	# HP 바·라벨이 타일 아래로 조금 넘어가는 만큼, 하단 바·다른 UI 와 겹치지 않음(바닥 띠 검사에서 확인)
 	check(bar_pos.y + bar_sz.y == 202.0 and UnitView.P2_HP_BAR_POS.y > UnitView.P2_SHADOW_CENTER.y + UnitView.P2_SHADOW_RADIUS.y, "HP 바: 그림자(y162~182) 바로 아래 2px · 바 밑 y202")
 	# 간선 마커 전용 통로: 이름(6..114) · HP 바(8..114) 끝과 직업 배지(156..) 사이 42px

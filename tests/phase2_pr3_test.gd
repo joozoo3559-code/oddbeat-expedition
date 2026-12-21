@@ -148,7 +148,7 @@ func _finish() -> void:
 # ───────────────────────── 0. 데이터(추가 문구) ─────────────────────────
 
 func _t_data() -> void:
-	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "phase2_proposal_09", "데이터 schema 2 · rules_revision 유지")
+	check(int(d["schema_version"]) == 2 and str(d["rules_revision"]) == "pr8a_proposal_01", "데이터 schema 2 · rules_revision 유지")
 	for k in V.UI_TEXT_KEYS:
 		check(str(d["ui_text"].get(k, "")) != "", "ui_text 필수 문구 %s" % k)
 	var bad := ""
@@ -161,11 +161,12 @@ func _t_data() -> void:
 				if p["id"] == pid and s.find(str(p["label"])) >= 0:
 					bad += k + " "
 	check(bad == "", "ui_text 에 ✕·비활성 성향 이름 없음 (%s)" % bad)
-	check(rr.pool_size() == 384, "후보 풀 = 4종족×4직업×활성 6성향×4장비 = 384 (%d)" % rr.pool_size())
+	check(rr.pool_size() == 96, "PR8 후보 풀 = 소질 4 × 활성 6성향 × 무기 4 = 96 (%d)" % rr.pool_size())
 	var pool: Array = rr.build_pool()
-	check(pool[0] == {"race_id": "human", "class_id": "W", "personality_id": "sociopath", "weapon_id": "sword"}, "풀 첫 튜플(고정 순서)")
+	check(pool[0] == {"talent_id": "combat_sense", "personality_id": "sociopath", "weapon_id": "sword"}, "풀 첫 튜플: 전투 감각 · 소시오패스 · 검 (고정 순서)")
 	check(pool[1]["weapon_id"] == "bow" and pool[3]["weapon_id"] == "shield" and pool[4]["personality_id"] == "empath", "weapon 이 최내부, 그다음 성향")
-	check(pool[24]["class_id"] == "M" and pool[96]["race_id"] == "dwarf" and pool[383]["race_id"] == "elf" and pool[383]["class_id"] == "H", "class/race 순서 (W,M,R,H / human,dwarf,goblin,elf)")
+	check(pool[24]["talent_id"] == "mana_affinity" and pool[95]["talent_id"] == "life_affinity" and pool[95]["personality_id"] == "cautious" and pool[95]["weapon_id"] == "shield", "소질 순서(전투 감각→마력 감응→강인한 체질→생명 감응) · 마지막 튜플")
+	check(not "race_id" in pool[0] and not "class_id" in pool[0], "PR8 풀 튜플: 종족·고정 직업 축 제거")
 	var seen_p: Dictionary = {}
 	for t in pool:
 		seen_p[t["personality_id"]] = true
@@ -296,7 +297,7 @@ func _t_settlement() -> void:
 func _cand_ok(cands: Array) -> bool:
 	var seen: Dictionary = {}
 	for c in cands:
-		var key: String = "%s|%s|%s|%s" % [c["race_id"], c["class_id"], c["personality_id"], c["gear"]["weapon_id"]]
+		var key: String = "%s|%s|%s|%s" % [c["talent_id"], c["class_id"], c["personality_id"], c["gear"]["weapon_id"]]
 		if seen.has(key):
 			return false
 		seen[key] = true
@@ -310,7 +311,7 @@ func _t_start_candidates() -> void:
 	var s: Dictionary = rr.start_run(p, 42)
 	var run: Dictionary = s["run"]
 	check(s["ok"] and run["pending_candidates"].size() == 3 and str(run["phase"]) == "START_DRAFT" and run["roster"].is_empty(), "시작 후보 기본 3개 · START_DRAFT")
-	check(run["run_id"] == "run_1" and int(run["seed"]) == 42 and str(run["mode_id"]) == "demo" and str(run["rules_revision"]) == "phase2_proposal_09", "run 필드: run_1 · seed · demo · rules_revision")
+	check(run["run_id"] == "run_1" and int(run["seed"]) == 42 and str(run["mode_id"]) == "demo" and str(run["rules_revision"]) == "pr8a_proposal_01", "run 필드: run_1 · seed · demo · rules_revision")
 	check(str(run["pending_candidates"][0]["entity_id"]) == "cand_1" and str(run["pending_candidates"][2]["entity_id"]) == "cand_3", "후보는 임시 ID cand_1…")
 	check(run["slots"].size() == 6 and run["rng_states"].size() == 3 and run["rng_counts"].size() == 3, "slots 6칸 · rng 3 스트림")
 	check(rr.validate_run(run).is_empty(), "START_DRAFT 런 검증 통과")
@@ -332,7 +333,7 @@ func _t_start_candidates() -> void:
 	check(jr(a["pending_candidates"]) != jr(c["pending_candidates"]), "다른 seed → 다른 후보")
 	# 50 seed: 비활성 성향 미출현·중복 없음·시작 후보는 풀 안
 	var bad := 0
-	var races: Dictionary = {}
+	var tals: Dictionary = {}
 	var clss: Dictionary = {}
 	var wps: Dictionary = {}
 	var perss: Dictionary = {}
@@ -341,12 +342,12 @@ func _t_start_candidates() -> void:
 		if not _cand_ok(rn["pending_candidates"]):
 			bad += 1
 		for cd in rn["pending_candidates"]:
-			races[cd["race_id"]] = true
+			tals[cd["talent_id"]] = true
 			clss[cd["class_id"]] = true
 			wps[cd["gear"]["weapon_id"]] = true
 			perss[cd["personality_id"]] = true
 	check(bad == 0, "seed 1~50: 화면 중복 0 · 비활성 성향 4종 미출현")
-	check(races.size() == 4 and clss.size() == 4 and wps.size() == 4 and perss.size() == 6, "seed 1~50: 4종족·4직업·4장비·활성 6성향이 모두 등장 (%d/%d/%d/%d)" % [races.size(), clss.size(), wps.size(), perss.size()])
+	check(tals.size() == 4 and clss.size() == 4 and wps.size() == 4 and perss.size() == 6, "seed 1~50: 4소질·4역할·4무기·활성 6성향이 모두 등장 (%d/%d/%d/%d)" % [tals.size(), clss.size(), wps.size(), perss.size()])
 	# seed 0 → 1
 	var z: Dictionary = rr.start_run(rr.new_profile(), 0)["run"]
 	var o: Dictionary = rr.start_run(rr.new_profile(), 1)["run"]
@@ -357,7 +358,7 @@ func _t_start_candidates() -> void:
 	check(str(rn2["phase"]) == "PREPARE" and rn2["roster"].size() == 1 and str(rn2["roster"][0]["entity_id"]) == "a_0001" and int(rn2["roster"][0]["k"]) == 0, "시작 확정 → a_0001(k0) · PREPARE")
 	check(rn2["pending_candidates"].is_empty() and int(rn2["e"]) == 1 and rr.all_placed(rn2), "후보 비움 · e=1 · 1인 자동 배치")
 	var tup: Dictionary = rr.start_run(rr.new_profile(), 42)["run"]["pending_candidates"][0]
-	check(rn2["roster"][0]["race_id"] == tup["race_id"] and rn2["roster"][0]["class_id"] == tup["class_id"] and rn2["roster"][0]["personality_id"] == tup["personality_id"] and rn2["roster"][0]["gear"]["weapon_id"] == tup["gear"]["weapon_id"], "시작 유닛 = 고른 튜플(종족·직업·성향·무기, xp0·옵션0)")
+	check(rn2["roster"][0]["talent_id"] == tup["talent_id"] and rn2["roster"][0]["class_id"] == tup["class_id"] and rn2["roster"][0]["personality_id"] == tup["personality_id"] and rn2["roster"][0]["gear"]["weapon_id"] == tup["gear"]["weapon_id"] and rn2["roster"][0]["class_id"] == rr.rules.role_id_for_weapon(tup["gear"]["weapon_id"]) and str(rn2["roster"][0]["accessory_id"]) == "" and rn2["roster"][0]["mastery"] == {"sword": 0, "bow": 0, "staff": 0, "shield": 0}, "시작 유닛 = 고른 튜플(소질·성향·무기 → 기본 역할, xp0·옵션0·장신구 빈칸·숙련 0)")
 	var ch2: Dictionary = rr.choose_start(rn2, "cand_2")
 	check(not ch2["ok"] and has_code(ch2["errors"], "RUN_BAD_STATE"), "시작 확정은 한 번만")
 	# unlock_starter
@@ -366,7 +367,7 @@ func _t_start_candidates() -> void:
 	var base_w: String = str(rs["pending_candidates"][0]["gear"]["weapon_id"])
 	var other: String = "bow" if base_w != "bow" else "staff"
 	var chs: Dictionary = rr.choose_start(rs, "cand_1", other)
-	check(chs["ok"] and rs["roster"][0]["gear"]["weapon_id"] == other and rs["roster"][0]["gear"]["xp"] == 0 and rr.gear_summary("W", rs["roster"][0]["gear"])["opt_total"] == 0, "unlock_starter: 시작 장비 4종 중 선택(xp0·옵션0)")
+	check(chs["ok"] and rs["roster"][0]["gear"]["weapon_id"] == other and rs["roster"][0]["class_id"] == rr.rules.role_id_for_weapon(other) and rs["roster"][0]["gear"]["xp"] == 0 and rr.gear_summary(str(rs["roster"][0]["class_id"]), rs["roster"][0]["gear"])["opt_total"] == 0, "unlock_starter: 시작 무기 선택 → 역할도 새 무기 기본 역할(xp0·옵션0)")
 	var rs2: Dictionary = rr.start_run(ps, 42)["run"]
 	check(rr.choose_start(rs2, "cand_1")["ok"] and rs2["roster"][0]["gear"]["weapon_id"] == base_w, "unlock_starter 해금이어도 기본은 후보의 무기")
 	var rs3: Dictionary = rr.start_run(rr.new_profile(), 42)["run"]
@@ -466,9 +467,9 @@ func _t_loot() -> void:
 	var cl: Array = run_at([unit("a_0001", "human", "W", "empath")], {"F2": "a_0001"}, 1, 0, 9, {"unlock_loot_reroll": 1})
 	rr.begin_battle(cl[1])
 	rr.finish_battle(cl[0], cl[1], "WIN")
-	rr.claim_loot(cl[1], "a_0001", "absorb")
+	rr.claim_loot(cl[1], "a_0001", "replace")
 	check(not rr.reroll_loot(cl[1])["ok"], "전리품 확정 뒤에는 다시 뽑기 불가(취소 불가)")
-	var again: Dictionary = rr.claim_loot(cl[1], "a_0001", "absorb")
+	var again: Dictionary = rr.claim_loot(cl[1], "a_0001", "replace")
 	check(not again["ok"] and has_code(again["errors"], "REWARD_ALREADY_CLAIMED"), "전리품 이중 수령 거부(REWARD_ALREADY_CLAIMED)")
 
 
@@ -515,7 +516,9 @@ func _t_absorb_replace() -> void:
 	check(pre_r["loss"] and pre_r["losses"].has("grade") and pre_r["losses"].has("xp") and pre_r["losses"].has("option:shield") and pre_r["losses"].has("option:staff") and bool(pre_r["skill_changed"]), "교체 손실 표시 데이터: 등급·xp·옵션·스킬 변경")
 	check(int(pre_r["before"]["g"]) == 2 and int(pre_r["after"]["g"]) == 1 and int(pre_r["before"]["opt_total"]) == 3 and int(pre_r["after"]["opt_total"]) == 1 and pre_r["before"]["skill_id"] == "W-S" and pre_r["after"]["skill_id"] == "W-B", "before/after: g 2→1 · 옵션합 3→1 · W-S→W-B")
 	var pre_a: Dictionary = rr.loot_preview(run, "a_0001", "absorb")
-	check(not pre_a["loss"] and not pre_a["skill_changed"] and int(pre_a["after"]["xp"]) == 5 and int(pre_a["after"]["opt_total"]) == 4, "흡수 미리보기: 손실 없음 · xp 3→5 · 옵션합 +1")
+	check(bool(pre_a.get("disabled", false)), "흡수 미리보기: PR8-a 비활성 표시(disabled)")
+	var pre_ab_claim: Dictionary = rr.claim_loot(run, "a_0001", "absorb")
+	check(not pre_ab_claim["ok"] and has_code(pre_ab_claim.get("errors", []), "PR8_DISABLED") and run["pending_loot"] != null and str(run["reward_step"]) == "LOOT", "PR8-a 흡수 확정 거부(PR8_DISABLED) · 전리품·단계 유지")
 	var same: Array = run_at([unit("a_0001", "human", "W", "empath", "sword")], {"F2": "a_0001"}, 1, 0)
 	same[1]["pending_loot"] = rr.make_drop(1, "sword")
 	var ps: Dictionary = rr.loot_preview(same[1], "a_0001", "replace")
@@ -526,16 +529,18 @@ func _t_absorb_replace() -> void:
 	check(cl["ok"] and not cl["snatched"], "같은 종류 교체 허용")
 	var cap_run: Array = run_at([unit("a_0001", "human", "W", "empath", "sword", 0, 15, {"bow": 3})], {"F2": "a_0001"}, 4, 3)
 	cap_run[1]["pending_loot"] = rr.make_drop(8, "bow")
-	var cap_pre: Dictionary = rr.loot_preview(cap_run[1], "a_0001", "absorb")
-	check(cap_pre["no_change"] and not cap_pre["loss"], "상한이면 흡수 변화 0 (허용, no_change 표시)")
+	check(bool(rr.loot_preview(cap_run[1], "a_0001", "absorb").get("disabled", false)), "상한이든 아니든 흡수 미리보기는 비활성")
+	cap_run[1]["phase"] = "REWARD"
+	cap_run[1]["reward_step"] = "LOOT"
+	check(has_code(rr.claim_loot(cap_run[1], "a_0001", "absorb").get("errors", []), "PR8_DISABLED"), "흡수 상한 케이스도 흡수 진입 자체가 비활성")
 	# claim: 교체/흡수 적용과 상태 전이
 	var c1: Array = run_at([unit("a_0001", "human", "W", "empath", "sword"), unit("a_0002", "elf", "M", "coward", "staff", 2, 4, {"staff": 2})], {"F2": "a_0001", "B2": "a_0002"}, 2, 1)
 	c1[1]["phase"] = "REWARD"
 	c1[1]["reward_step"] = "LOOT"
 	c1[1]["pending_loot"] = rr.make_drop(2, "bow")
-	var cr: Dictionary = rr.claim_loot(c1[1], "a_0002", "absorb")
+	var cr: Dictionary = rr.claim_loot(c1[1], "a_0002", "replace")
 	var u2: Dictionary = rr.unit_of(c1[1], "a_0002")
-	check(cr["ok"] and u2["gear"]["weapon_id"] == "staff" and int(u2["gear"]["xp"]) == 5 and int(u2["gear"]["options"]["bow"]) == 1 and int(u2["gear"]["options"]["staff"]) == 2, "claim 흡수: 수령자 a_0002 만 변경")
+	check(cr["ok"] and u2["gear"]["weapon_id"] == "bow" and int(u2["gear"]["xp"]) == 0 and int(u2["gear"]["options"]["bow"]) == 1 and int(u2["gear"]["options"]["staff"]) == 0, "claim 교체: 수령자 a_0002 만 변경(활 xp0 · bow1)")
 	check(jr(rr.unit_of(c1[1], "a_0001")["gear"]) == jr(gear("sword")) and c1[1]["pending_loot"] == null and str(c1[1]["reward_step"]) == "RECRUIT_OR_TRAIN", "다른 보유자 장비 불변 · drop 소비 · RECRUIT_OR_TRAIN")
 	var c2: Array = run_at([unit("a_0001", "human", "W", "empath", "sword", 1, 2, {"staff": 1})], {"F2": "a_0001"}, 3, 2)
 	c2[1]["phase"] = "REWARD"
@@ -550,8 +555,9 @@ func _t_absorb_replace() -> void:
 	c3[1]["phase"] = "REWARD"
 	c3[1]["reward_step"] = "LOOT"
 	c3[1]["pending_loot"] = rr.make_drop(1, "bow")
-	check(not rr.claim_loot(c3[1], "a_0099", "absorb")["ok"], "현재 보유자가 아닌 수령자 거부")
-	check(not rr.claim_loot(c3[1], "a_0001", "swap")["ok"], "교체/흡수 외 모드 거부")
+	check(not rr.claim_loot(c3[1], "a_0099", "replace")["ok"], "현재 보유자가 아닌 수령자 거부")
+	check(has_code(rr.claim_loot(c3[1], "a_0001", "absorb").get("errors", []), "PR8_DISABLED"), "흡수 모드 거부(PR8_DISABLED)")
+	check(not rr.claim_loot(c3[1], "a_0001", "swap")["ok"], "교체/판매 외 모드 거부")
 	check(c3[1]["pending_loot"] != null, "거부된 요청은 전리품을 소비하지 않음")
 
 
@@ -570,7 +576,7 @@ func _t_row_warn_preview() -> void:
 	var lp: Dictionary = rr.loot_preview(run, "a_0001", "replace")
 	check(lp["row_warn_before"] and not lp["row_warn_after"], "loot_preview: 방패로 교체하면 줄 불리 해제 (true → false)")
 	var ab: Dictionary = rr.loot_preview(run, "a_0001", "absorb")
-	check(ab["row_warn_before"] and ab["row_warn_after"], "흡수는 종류가 안 바뀌니 줄 불리 유지")
+	check(bool(ab.get("disabled", false)), "PR8-a: 흡수 미리보기는 비활성")
 	rr.claim_loot(run, "a_0001", "replace")
 	var after: Dictionary = rr.preview_of(run)
 	check(after["ok"] and not after["yellow_slots"].has("F2") and after["yellow_slots"] == ["B2"], "방패 교체 후 미리보기: 앞줄 마법사 노란 경고 제거(뒷줄 전사 경고만 남음)")
@@ -598,7 +604,7 @@ func _t_greedy() -> void:
 	var run: Dictionary = pr[1]
 	var rec_before: String = jr(rr.unit_of(run, "a_0001"))
 	check(rr.has_greedy(run), "욕심쟁이가 로스터에 있음")
-	var r: Dictionary = rr.claim_loot(run, "a_0001", "absorb")
+	var r: Dictionary = rr.claim_loot(run, "a_0001", "replace")
 	check(r["ok"] and bool(r["snatched"]) and str(r["text"]) == str(d["ui_text"]["greedy_snatch"]) and str(r["greedy_id"]) == "a_0002", "욕심쟁이 낼름: snatched true · ui_text.greedy_snatch")
 	check(jr(rr.unit_of(run, "a_0001")) == rec_before, "수령 예정자 장비 불변")
 	check(int(rr.unit_of(run, "a_0002")["gear"]["xp"]) == 4 and rr.unit_of(run, "a_0002")["gear"]["weapon_id"] == "bow", "욕심쟁이 장비 xp +1(3→4)")
@@ -609,9 +615,9 @@ func _t_greedy() -> void:
 	check(bool(rc["snatched"]) and int(rr.unit_of(pc[1], "a_0002")["gear"]["xp"]) == 15, "욕심쟁이 xp 상한 15 유지")
 	# 수령자 = 욕심쟁이 → 정상
 	var pg: Array = _greedy_run(3)
-	var rg: Dictionary = rr.claim_loot(pg[1], "a_0002", "absorb")
+	var rg: Dictionary = rr.claim_loot(pg[1], "a_0002", "replace")
 	var gu: Dictionary = rr.unit_of(pg[1], "a_0002")
-	check(rg["ok"] and not bool(rg["snatched"]) and int(gu["gear"]["xp"]) == 3 + 1 + 0 and int(gu["gear"]["options"]["staff"]) == 1, "수령자가 욕심쟁이면 정상 흡수")
+	check(rg["ok"] and not bool(rg["snatched"]) and str(gu["gear"]["weapon_id"]) == "staff" and int(gu["gear"]["xp"]) == 0 and int(gu["gear"]["options"]["staff"]) == 1, "수령자가 욕심쟁이면 정상 교체(활 → 지팡이, xp 3 → 0, staff1)")
 	var pg2: Array = _greedy_run(3)
 	var rg2: Dictionary = rr.claim_loot(pg2[1], "a_0002", "replace")
 	check(not bool(rg2["snatched"]) and rr.unit_of(pg2[1], "a_0002")["gear"]["weapon_id"] == "staff", "수령자가 욕심쟁이면 정상 교체")
@@ -621,8 +627,8 @@ func _t_greedy() -> void:
 	pn[1]["reward_step"] = "LOOT"
 	pn[1]["pending_loot"] = rr.make_drop(2, "staff")
 	check(not rr.has_greedy(pn[1]), "욕심쟁이 없는 로스터")
-	var rn: Dictionary = rr.claim_loot(pn[1], "a_0001", "absorb")
-	check(rn["ok"] and not bool(rn["snatched"]) and str(rn["text"]) == "" and int(rr.unit_of(pn[1], "a_0001")["gear"]["xp"]) == 2, "욕심쟁이 없으면 정상 흡수(xp 1→2)")
+	var rn: Dictionary = rr.claim_loot(pn[1], "a_0001", "replace")
+	check(rn["ok"] and not bool(rn["snatched"]) and str(rn["text"]) == "" and str(rr.unit_of(pn[1], "a_0001")["gear"]["weapon_id"]) == "staff" and int(rr.unit_of(pn[1], "a_0001")["gear"]["options"]["staff"]) == 1, "욕심쟁이 없으면 정상 교체(검 → 지팡이, staff1)")
 	check(str(d["ui_text"]["greedy_snatch_hint"]).find("낼름 뺏을 수") >= 0, "안내 문구는 데이터(ui_text.greedy_snatch_hint)")
 
 
@@ -632,7 +638,7 @@ func _reward_run(roster: Array, slots: Dictionary, e: int = 2, seed_in: int = 5,
 	var pr: Array = run_at(roster, slots, e, e - 1, seed_in, ranks)
 	rr.begin_battle(pr[1])
 	rr.finish_battle(pr[0], pr[1], "WIN")
-	rr.claim_loot(pr[1], str(roster[0]["entity_id"]), "absorb")
+	rr.claim_loot(pr[1], str(roster[0]["entity_id"]), "replace")
 	return pr
 
 
@@ -658,7 +664,7 @@ func _t_recruit_train() -> void:
 	var cand: Dictionary = run2["pending_candidates"][1].duplicate(true)
 	var rc: Dictionary = rr.recruit(run2, "cand_2")
 	var nu: Dictionary = rr.unit_of(run2, "a_0002")
-	check(rc["ok"] and run2["roster"].size() == 2 and not nu.is_empty() and nu["race_id"] == cand["race_id"] and nu["class_id"] == cand["class_id"] and nu["personality_id"] == cand["personality_id"] and int(nu["k"]) == 0, "영입: 새 a_0002 부여 · n 1→2 · 후보 튜플 그대로 · k0")
+	check(rc["ok"] and run2["roster"].size() == 2 and not nu.is_empty() and nu["talent_id"] == cand["talent_id"] and nu["class_id"] == cand["class_id"] and nu["class_id"] == rr.rules.role_id_for_weapon(cand["gear"]["weapon_id"]) and nu["personality_id"] == cand["personality_id"] and int(nu["k"]) == 0 and str(nu["accessory_id"]) == "" and nu["mastery"] == {"sword": 0, "bow": 0, "staff": 0, "shield": 0}, "영입: 새 a_0002 부여 · n 1→2 · 소질·성향·무기→기본 역할 그대로 · k0 · 숙련 0")
 	check(int(rr.unit_of(run2, "a_0001")["k"]) == 2 and nu["gear"]["weapon_id"] == cand["gear"]["weapon_id"] and int(nu["gear"]["xp"]) == 0, "기존 유닛 기량 불변 · 영입자 장비 xp0")
 	check(rr.slot_of(run2, "a_0002") == "" and not rr.all_placed(run2) and rr.unplaced_ids(run2) == ["a_0002"], "영입자는 미배치로 시작")
 	check(str(run2["phase"]) == "PREPARE" and int(run2["e"]) == 3 and rr.validate_run(run2).is_empty(), "영입 후 PREPARE e=3 · 신입 미배치 허용 검증 통과")
@@ -675,7 +681,7 @@ func _t_recruit_train() -> void:
 	# 3번째 영입까지: ID 단조 증가
 	run2["phase"] = "BATTLE"
 	rr.finish_battle(pr2[0], run2, "WIN")
-	rr.claim_loot(run2, "a_0001", "absorb")
+	rr.claim_loot(run2, "a_0001", "replace")
 	var rc3: Dictionary = rr.recruit(run2, str(run2["pending_candidates"][0]["entity_id"]))
 	check(rc3["ok"] and rr.unit_of(run2, "a_0003").size() > 0 and run2["roster"].size() == 3, "다음 영입은 a_0003")
 	# 영입 상한
@@ -705,7 +711,7 @@ func _t_recruit_candidates() -> void:
 	rr.begin_battle(full[1])
 	rr.finish_battle(full[0], full[1], "WIN")
 	var cnt: int = int(full[1]["rng_counts"]["recruit"])
-	rr.claim_loot(full[1], "a_0001", "absorb")
+	rr.claim_loot(full[1], "a_0001", "replace")
 	check(full[1]["pending_candidates"].is_empty() and int(full[1]["rng_counts"]["recruit"]) == cnt and not rr.can_recruit(full[1]), "정원(4): 후보 미생성 · recruit 난수 미소비")
 	# 단련을 택해도 후보 난수는 소비
 	var tr: Array = _reward_run([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 2, 21)
@@ -719,7 +725,7 @@ func _t_recruit_candidates() -> void:
 	var again: Dictionary = Dictionary(JSON.parse_string(jr(fx[1])))
 	var again_i: Dictionary = V.ints_only(again)
 	check(jr(again_i["pending_candidates"]) == snap and int(again_i["rng_counts"]["recruit"]) == int(fx[1]["rng_counts"]["recruit"]), "저장된 후보 고정(복원해도 동일, 재추첨 없음)")
-	var dbl: Dictionary = rr.claim_loot(fx[1], "a_0001", "absorb")
+	var dbl: Dictionary = rr.claim_loot(fx[1], "a_0001", "replace")
 	check(not dbl["ok"] and jr(fx[1]["pending_candidates"]) == snap, "다시 열기/중복 확정으로 후보가 바뀌지 않음")
 	# 같은 seed·같은 선택 → 같은 후보, 다른 seed → 다름
 	var fy: Array = _reward_run([unit("a_0001", "human", "W", "coward")], {"F2": "a_0001"}, 2, 33)
@@ -778,7 +784,7 @@ func drive(seed_in: int, ranks: Dictionary = {}, force_win: bool = false, shard0
 		var f: Dictionary = rr.finish_battle(p, run, outcome, runner.events)
 		phases.append(str(run["phase"]))
 		if f["next"] == "REWARD":
-			rr.claim_loot(run, str(run["roster"][0]["entity_id"]), "absorb")
+			rr.claim_loot(run, str(run["roster"][0]["entity_id"]), "replace")
 			if rr.can_recruit(run):
 				rr.recruit(run, str(run["pending_candidates"][0]["entity_id"]))
 			else:
@@ -817,7 +823,7 @@ func _t_full_loop() -> void:
 	var rn: Dictionary = pr[1]
 	rr.begin_battle(rn)
 	rr.finish_battle(p, rn, "WIN")
-	rr.claim_loot(rn, "a_0001", "absorb")
+	rr.claim_loot(rn, "a_0001", "replace")
 	rr.train(rn, "a_0001")
 	rr.auto_place(rn)
 	rr.begin_battle(rn)
@@ -890,12 +896,12 @@ func _t_save_load() -> void:
 	var rw: Array = run_at([unit("a_0001", "human", "W", "empath", "sword", 1)], {"F2": "a_0001"}, 2, 1, 909, {"unlock_recruit4": 1})
 	rr.begin_battle(rw[1])
 	rr.finish_battle(rw[0], rw[1], "WIN")
-	rr.claim_loot(rw[1], "a_0001", "absorb")
+	rr.claim_loot(rw[1], "a_0001", "replace")
 	check(rr.save_state(rw[0], rw[1], P_PATH, R_PATH)["ok"], "전리품 확정 직후 저장")
 	var lw: Dictionary = rr.load_state(P_PATH, R_PATH)
 	check(lw["ok"] and jr(lw["run"]["pending_candidates"]) == jr(rw[1]["pending_candidates"]) and jr(lw["run"]["rng_states"]) == jr(rw[1]["rng_states"]) and jr(lw["run"]["rng_counts"]) == jr(rw[1]["rng_counts"]), "불러온 pending_candidates·rng_states·rng_counts 동일")
 	check(str(lw["run"]["reward_step"]) == "RECRUIT_OR_TRAIN" and lw["run"]["pending_loot"] == null and lw["run"]["pending_candidates"].size() == 5, "reward_step 유지 · 전리품 없음 · 후보 5(인싸+해금)")
-	var dup: Dictionary = rr.claim_loot(lw["run"], "a_0001", "absorb")
+	var dup: Dictionary = rr.claim_loot(lw["run"], "a_0001", "replace")
 	check(not dup["ok"] and has_code(dup["errors"], "REWARD_ALREADY_CLAIMED") and jr(lw["run"]["rng_counts"]) == jr(rw[1]["rng_counts"]), "복원 후 전리품 중복 수령·재추첨 없음")
 	var cid: String = str(rw[1]["pending_candidates"][2]["entity_id"])
 	rr.recruit(rw[1], cid)
@@ -904,7 +910,7 @@ func _t_save_load() -> void:
 	var rw2: Array = run_at([unit("a_0001", "human", "W", "empath", "sword", 1)], {"F2": "a_0001"}, 2, 1, 909, {"unlock_recruit4": 1})
 	rr.begin_battle(rw2[1])
 	rr.finish_battle(rw2[0], rw2[1], "WIN")
-	rr.claim_loot(rw2[1], "a_0001", "absorb")
+	rr.claim_loot(rw2[1], "a_0001", "replace")
 	rr.save_state(rw2[0], rw2[1], P_PATH, R_PATH)
 	var lw2: Dictionary = rr.load_state(P_PATH, R_PATH)
 	rr.train(rw2[1], "a_0001")
@@ -1157,17 +1163,20 @@ func _t_ui() -> void:
 	check(b.screen == "REWARD" and str(b.run["reward_step"]) == "LOOT" and b.run["pending_loot"] != null, "UI: `보상 받기` → 전리품(REWARD/LOOT)")
 	check(str(rr.load_state(P_PATH, R_PATH)["run"]["phase"]) == "REWARD", "UI: 보상 진입 시 저장")
 	# 7) 전리품 화면
-	check(b.loot_buttons.size() == 1 and b.find_button("교체") != null and b.find_button("흡수") != null, "UI: 보유자별 `교체`/`흡수` 버튼")
+	check(b.loot_buttons.size() == 1 and b.find_button("교체") != null and b.find_button("흡수") == null and b.loot_buttons[eid]["absorb"] == null, "UI(PR8): 보유자별 `교체` 버튼만 · 흡수 버튼 없음")
 	check(texts_have(b, "전리품") and texts_have(b, "옵션 +1") and texts_have(b, "스킬 "), "UI: drop 카드(무기·등급·경험·옵션 +1) · 스킬 변경 미리보기")
 	check(b.reroll_button == null and b.greedy_hint == null, "UI: 재추첨 미해금 · 욕심쟁이 없음 → 해당 버튼·안내 없음")
 	scan(b, "전리품")
 	buttons_in_bounds(b, "전리품")
-	var rare: String = b.loot_texts[eid]["absorb"]
-	check(rare.find("흡수 →") >= 0 and rare.find("등급 1") >= 0 and rare.find("경험 1") >= 0, "UI: 흡수 미리보기 = 등급 0→1, 경험 1 (%s)" % rare.replace("\n", " / "))
+	var rare: String = b.loot_texts[eid]["replace"]
+	var drop_w: String = str(b.run["pending_loot"]["weapon_id"])
+	check(rare.find("교체 →") >= 0 and rare.find("등급 0") >= 0 and rare.find("옵션 1") >= 0, "UI(PR8): 교체 미리보기 = 새 무기 등급 0 · 옵션 1 (%s)" % rare.replace("\n", " / "))
 	var cnt_before: int = int(b.run["rng_counts"]["recruit"])
-	b.loot_buttons[eid]["absorb"].pressed.emit()
-	check(b.screen == "REWARD" and str(b.run["reward_step"]) == "RECRUIT_OR_TRAIN" and b.run["pending_loot"] == null and int(b.run["rng_counts"]["recruit"]) > cnt_before, "UI: 흡수 확정 → 영입/단련 단계(후보 추첨됨)")
-	check(int(rr.unit_of(b.run, eid)["gear"]["xp"]) == 1, "UI: 흡수 결과 xp 1")
+	b.loot_buttons[eid]["replace"].pressed.emit()
+	await process_frame
+	check(b.screen == "REWARD" and str(b.run["reward_step"]) == "RECRUIT_OR_TRAIN" and b.run["pending_loot"] == null and int(b.run["rng_counts"]["recruit"]) > cnt_before, "UI: 교체 확정 → 영입/단련 단계(후보 추첨됨)")
+	var u_after: Dictionary = rr.unit_of(b.run, eid)
+	check(str(u_after["gear"]["weapon_id"]) == drop_w and int(u_after["gear"]["xp"]) == 0 and int(u_after["gear"]["options"][drop_w]) == 1 and str(u_after["class_id"]) == rr.rules.role_id_for_weapon(drop_w), "UI: 교체 결과 — 새 무기(옵션 +1) · 역할도 새 무기 기본 역할로(%s)" % str(u_after["class_id"]))
 	# 8) 영입 vs 단련
 	var radd: int = rr.roster_recruit_add(b.run)
 	check(b.recruit_buttons.size() == 3 + radd and b.train_buttons.size() == 1 and b.find_button("영입") != null and b.find_button("단련 +1") != null, "UI: 영입 후보 3 · 단련 대상 1 · `영입`/`단련 +1`")
@@ -1229,13 +1238,14 @@ func _t_ui() -> void:
 	b.show_reward()
 	check(b.reroll_button != null and b.find_button("전리품 다시 뽑기") != null, "UI: unlock_loot_reroll 남아 있으면 `전리품 다시 뽑기` 버튼")
 	check(b.greedy_hint != null and texts_have(b, "욕심쟁이가 낼름 뺏을 수 있어요"), "UI: 욕심쟁이가 있으면 안내 문구")
-	check(b.loot_buttons.size() == 2, "UI: 보유자 2명 모두 교체/흡수 줄")
+	check(b.loot_buttons.size() == 2 and b.loot_buttons["a_0001"]["replace"] != null and b.loot_buttons["a_0002"]["replace"] != null and b.loot_buttons["a_0001"]["absorb"] == null and b.loot_buttons["a_0002"]["absorb"] == null, "UI(PR8): 보유자 2명 모두 교체 줄 · 흡수 버튼 없음")
 	scan(b, "전리품(욕심쟁이)")
 	var drop_before: String = jr(b.run["pending_loot"])
 	b.reroll_button.pressed.emit()
 	check(jr(b.run["pending_loot"]) != drop_before and b.reroll_button == null and int(b.run["loot_reroll_remaining"]) == 0, "UI: 다시 뽑기 → 다른 전리품 · 버튼 사라짐")
 	var greedy_xp0: int = int(rr.unit_of(b.run, "a_0002")["gear"]["xp"])
-	b.loot_buttons["a_0001"]["absorb"].pressed.emit()
+	b.loot_buttons["a_0001"]["replace"].pressed.emit()
+	await process_frame
 	check(b.snatch_label != null and b.snatch_label.text.find("욕심쟁이가 낼름 뺏음!") >= 0 and int(rr.unit_of(b.run, "a_0002")["gear"]["xp"]) == greedy_xp0 + 1, "UI: 욕심쟁이가 가로채면 `욕심쟁이가 낼름 뺏음!` 표시 · 욕심쟁이 xp +1")
 	check(b.empath_pill != null and b.empath_pill.text == "인싸 +1칸" and b.recruit_buttons.size() == 4, "UI: 인싸 +1칸 표시 · 영입 후보 4명")
 	scan(b, "영입(인싸)")
@@ -1252,7 +1262,7 @@ func _t_ui() -> void:
 	b.run["pending_loot"] = rr.make_drop(2, "shield")
 	b.show_reward()
 	check(texts_have(b, "손실 있음") and texts_have(b, "줄 불리 해제") and texts_have(b, "스킬 지팡이") == false or texts_have(b, "스킬 "), "UI: 교체 손실 경고 `손실 있음` · 방패 교체 `줄 불리 해제`")
-	check(b.loot_texts["a_0001"]["replace"].find("손실 있음") >= 0 and b.loot_texts["a_0001"]["replace"].find("줄 불리 해제") >= 0 and b.loot_texts["a_0001"]["absorb"].find("손실 있음") < 0, "UI: 손실 경고는 교체 쪽에만")
+	check(b.loot_texts["a_0001"]["replace"].find("손실 있음") >= 0 and b.loot_texts["a_0001"]["replace"].find("줄 불리 해제") >= 0 and b.loot_buttons["a_0001"]["absorb"] == null and b.loot_texts["a_0001"]["absorb"] == "", "UI: 손실 경고는 교체 쪽에만 · 흡수 칸은 비활성(빈 값)")
 	b.loot_buttons["a_0001"]["replace"].pressed.emit()
 	check(str(rr.unit_of(b.run, "a_0001")["gear"]["weapon_id"]) == "shield", "UI: 교체 확정")
 	# 파티 정원
@@ -1264,7 +1274,8 @@ func _t_ui() -> void:
 	rr.finish_battle(b.profile, b.run, "WIN")
 	b.last_claim = {}
 	b.show_reward()
-	b.loot_buttons["a_0003"]["absorb"].pressed.emit()
+	b.loot_buttons["a_0003"]["replace"].pressed.emit()
+	await process_frame
 	check(b.party_full_label != null and b.recruit_buttons.is_empty() and b.train_buttons.size() == 4 and texts_have(b, "파티가 가득 찼어요"), "UI: 정원(4) → 영입 불가 안내 · 단련만 가능")
 	scan(b, "정원")
 	# 12) 정산: 패배 · 탈출 · 승리

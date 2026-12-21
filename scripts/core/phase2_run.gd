@@ -301,18 +301,18 @@ func starter_choice_unlocked(snapshot: Dictionary) -> bool:
 
 # ───────────────────────── 후보 풀 · 균등 추첨 §6.2 ─────────────────────────
 
-## 고정 순서 race × class × personality(활성만) × weapon(최내부) 튜플. 활성 6성향이면 4×4×6×4 = 384.
+## PR8-a: 고정 순서 소질 × 성향(활성만) × 무기. 활성 6성향이면 4×6×4 = 96.
+## (종족·고정 직업 축은 제거 — 직업은 무기에서 파생하는 기본 역할이다.)
 func build_pool() -> Array:
 	var pers: Array = []
 	for p in data["personalities"]:
 		if bool(p.get("enabled", true)):
 			pers.append(str(p["id"]))
 	var out: Array = []
-	for r in data["races"]:
-		for c in data["classes"]:
-			for p in pers:
-				for w in weapon_ids:
-					out.append({"race_id": str(r["id"]), "class_id": str(c["id"]), "personality_id": p, "weapon_id": w})
+	for t in rules.pr8.get("talents", []):
+		for p in pers:
+			for w in weapon_ids:
+				out.append({"talent_id": str(t["id"]), "personality_id": p, "weapon_id": w})
 	return out
 
 
@@ -327,10 +327,20 @@ func empty_options() -> Dictionary:
 	return o
 
 
+## PR8-a 무직 용병 = 소질 1 + 성향 1 + 기본 무기 1. 직업(class_id)은 무기에서 파생한 기본 역할, 장신구칸·무기별 숙련 기록을 함께 둔다.
 func make_unit(entity_id: String, tuple: Dictionary, weapon_id: String = "") -> Dictionary:
-	return {"entity_id": entity_id, "race_id": str(tuple["race_id"]), "class_id": str(tuple["class_id"]),
-		"personality_id": str(tuple["personality_id"]), "k": 0,
-		"gear": {"weapon_id": weapon_id if weapon_id != "" else str(tuple["weapon_id"]), "xp": 0, "options": empty_options()}}
+	var w: String = weapon_id if weapon_id != "" else str(tuple.get("weapon_id", ""))
+	var mastery: Dictionary = {}
+	for wid in weapon_ids:
+		mastery[wid] = 0
+	return {"entity_id": entity_id, "talent_id": str(tuple.get("talent_id", "")), "personality_id": str(tuple.get("personality_id", "")),
+		"class_id": rules.role_id_for_weapon(w), "k": 0,
+		"gear": {"weapon_id": w, "xp": 0, "options": empty_options()}, "accessory_id": "", "mastery": mastery}
+
+
+## 무기 변경(교체·맞바꾸기) 뒤 파생 역할(class_id)을 무기의 기본 역할로 맞춘다.
+func _sync_role(u: Dictionary) -> void:
+	u["class_id"] = rules.role_id_for_weapon(str(u["gear"]["weapon_id"]))
 
 
 ## 풀 복원 후 count 개를 균등 추첨(중복 없음). rng 상태가 소비된다.
@@ -564,9 +574,56 @@ func party_defs(run: Dictionary) -> Array:
 		if eid == null:
 			continue
 		var u: Dictionary = unit_of(run, str(eid))
-		out.append({"entity_id": str(eid), "race_id": u["race_id"], "class_id": u["class_id"], "personality_id": u["personality_id"],
-			"k": int(u["k"]), "slot": sid, "gear": u["gear"].duplicate(true)})
+		var d: Dictionary = {"entity_id": str(eid), "class_id": u["class_id"], "personality_id": u["personality_id"],
+			"k": int(u["k"]), "slot": sid, "gear": u["gear"].duplicate(true)}
+		if u.has("talent_id"):
+			d["talent_id"] = str(u["talent_id"])
+			d["accessory_id"] = str(u.get("accessory_id", ""))
+		else:
+			d["race_id"] = str(u.get("race_id", ""))
+		out.append(d)
 	return out
+
+
+## PR8-a: 무기별 숙련 기록. 승리 시 출전(배치된) 캐릭터의 장착 무기 숙련 +1 — 무기별 독립, 교체해도 초기화되지 않는다.
+## 패배·시간초과·탈출 때는 호출하지 않는다(증가 없음).
+func grant_mastery(run: Dictionary) -> Array:
+	var out: Array = []
+	var add: int = int(rules.pr8.get("mastery_per_win", 1))
+	for sid in slot_ids:
+		var eid = run["slots"].get(sid, null)
+		if eid == null:
+			continue
+		var u: Dictionary = unit_of(run, str(eid))
+		if u.is_empty() or not u.has("mastery"):
+			continue
+		var w: String = str(u["gear"]["weapon_id"])
+		u["mastery"][w] = int(u["mastery"].get(w, 0)) + add
+		out.append({"entity_id": str(eid), "weapon_id": w, "mastery": int(u["mastery"][w])})
+	return out
+
+
+## PR8-a: 전투 준비 중 파티 내 캐릭터 간 무기 맞바꾸기(즉시 처리).
+## 장비(무기·경험·옵션)만 맞바꾸고 장신구·소질·성향·숙련 기록은 캐릭터에게 유지한다. 직업은 새 무기에서 파생한다.
+func swap_weapons(run: Dictionary, entity_a: String, entity_b: String) -> Dictionary:
+	if str(run["phase"]) != "PREPARE":
+		return _fail("RUN_BAD_STATE", "run.phase", str(run["run_id"]), str(ui_text.get("pr8_swap_state", "준비 중에만 무기를 바꿀 수 있어요")))
+	var ua: Dictionary = unit_of(run, entity_a)
+	var ub: Dictionary = unit_of(run, entity_b)
+	if ua.is_empty() or ub.is_empty():
+		return _fail("DATA_MISSING_REF", "entity_id", entity_a + "/" + entity_b, "그런 대원이 없음")
+	if entity_a == entity_b:
+		return _fail("DATA_RANGE", "entity_id", entity_a, str(ui_text.get("pr8_swap_same", "같은 대원끼리는 바꿀 수 없어요")))
+	var ga: Dictionary = ua["gear"]
+	ua["gear"] = ub["gear"]
+	ub["gear"] = ga
+	_sync_role(ua)
+	_sync_role(ub)
+	return {"ok": true, "errors": [],
+		"a": {"entity_id": entity_a, "weapon_id": str(ua["gear"]["weapon_id"]), "class_id": str(ua["class_id"]),
+			"label": str(rules.role_of_id(str(ua["class_id"])).get("label", ""))},
+		"b": {"entity_id": entity_b, "weapon_id": str(ub["gear"]["weapon_id"]), "class_id": str(ub["class_id"]),
+			"label": str(rules.role_of_id(str(ub["class_id"])).get("label", ""))}}
 
 
 ## 전투 시작: 전원 배치 확인 → phase BATTLE, combat_seed 기록, 준비된 러너 반환.
@@ -616,8 +673,10 @@ func finish_battle(profile: Dictionary, run: Dictionary, outcome: String, events
 	if not ["WIN", "LOSS", "TIMEOUT", "ESCAPE"].has(outcome):
 		return _fail("DATA_BAD_ENUM", "outcome", outcome, "알 수 없는 전투 결과")
 	run["outcome"] = outcome
+	var mastery_gained: Array = []
 	if outcome == "WIN":
 		run["cleared_count"] = int(run["cleared_count"]) + 1
+		mastery_gained = grant_mastery(run)
 		if int(run["e"]) < final_battle_no(run):
 			var r: Dictionary = roll_loot(run)
 			if not r["ok"]:
@@ -626,10 +685,11 @@ func finish_battle(profile: Dictionary, run: Dictionary, outcome: String, events
 			run["reward_step"] = "LOOT"
 			run["rerolls_used"] = 0
 			run["coins"] = coins_of(run) + int(tavern["win_coins"])   # E1~E3 승리 보상: 여관 동전 지급(이월 가능)
-			return {"ok": true, "errors": [], "outcome": outcome, "next": "REWARD", "coins_gained": int(tavern["win_coins"])}
+			return {"ok": true, "errors": [], "outcome": outcome, "next": "REWARD", "coins_gained": int(tavern["win_coins"]), "mastery_gained": mastery_gained}
 	var st: Dictionary = settle(profile, run, outcome, escape_bonus_from(events) if outcome == "ESCAPE" else 0)
 	st["outcome"] = outcome
 	st["next"] = "SETTLE"
+	st["mastery_gained"] = mastery_gained
 	return st
 
 
@@ -755,14 +815,18 @@ func gear_summary(class_id: String, gear: Dictionary) -> Dictionary:
 
 
 ## 교체/흡수 결과 미리보기(손실 경고 데이터). 반환 {mode, before, after, loss, losses, skill_changed, no_change, row_warn_before, row_warn_after}
+## PR8-a: 흡수는 비활성화({disabled:true}), 교체 후 스킬은 새 무기에서 파생한 역할 기준.
 func loot_preview(run: Dictionary, entity_id: String, mode: String) -> Dictionary:
 	var u: Dictionary = unit_of(run, entity_id)
 	var drop = run["pending_loot"]
 	if u.is_empty() or drop == null:
 		return {}
-	var new_gear: Dictionary = apply_replace(u["gear"], drop) if mode == MODE_REPLACE else apply_absorb(u["gear"], drop)
+	if mode == MODE_ABSORB:
+		return {"mode": mode, "disabled": true}
+	var new_gear: Dictionary = apply_replace(u["gear"], drop)
 	var b: Dictionary = gear_summary(str(u["class_id"]), u["gear"])
-	var a: Dictionary = gear_summary(str(u["class_id"]), new_gear)
+	var after_cls: String = rules.role_id_for_weapon(str(new_gear["weapon_id"])) if u.has("talent_id") else str(u["class_id"])
+	var a: Dictionary = gear_summary(after_cls, new_gear)
 	var losses: Array = []
 	if int(a["g"]) < int(b["g"]):
 		losses.append("grade")
@@ -787,6 +851,8 @@ func _row_warn(run: Dictionary, entity_id: String, gear: Dictionary) -> bool:
 	for r in ros:
 		if str(r["entity_id"]) == entity_id:
 			r["gear"] = gear.duplicate(true)
+			if r.has("talent_id"):
+				r["class_id"] = rules.role_id_for_weapon(str(gear["weapon_id"]))
 	var p: Dictionary = pv.build_preview(ros, placed_slots(run), meta_args(run), "")
 	if not p["ok"]:
 		return false
@@ -810,8 +876,10 @@ func claim_loot(run: Dictionary, recipient_id: String, mode: String) -> Dictiona
 		return _fail("REWARD_ALREADY_CLAIMED", "pending_loot", str(run["run_id"]), "이미 받았거나 받을 전리품이 없음")
 	if mode == MODE_SELL:
 		return sell_loot(run)   # 판매는 욕심쟁이 훅을 거치지 않는다(동전으로만 받음)
-	if mode != MODE_REPLACE and mode != MODE_ABSORB:
-		return _fail("DATA_BAD_ENUM", "mode", mode, "교체/흡수/판매 중 하나여야 함")
+	if mode == MODE_ABSORB:
+		return _fail("PR8_DISABLED", "mode", recipient_id, str(ui_text.get("pr8_absorb_off", "흡수는 이번 버전에서 쉬어요")))
+	if mode != MODE_REPLACE:
+		return _fail("DATA_BAD_ENUM", "mode", mode, "교체/판매 중 하나여야 함(흡수는 PR8에서 쉬어요)")
 	var u: Dictionary = unit_of(run, recipient_id)
 	if u.is_empty():
 		return _fail("DATA_MISSING_REF", "recipient", recipient_id, "현재 보유자만 받을 수 있음")
@@ -826,7 +894,9 @@ func claim_loot(run: Dictionary, recipient_id: String, mode: String) -> Dictiona
 		res["after"] = g["gear"].duplicate(true)
 	else:
 		res["before"] = u["gear"].duplicate(true)
-		u["gear"] = apply_replace(u["gear"], drop) if mode == MODE_REPLACE else apply_absorb(u["gear"], drop)
+		u["gear"] = apply_replace(u["gear"], drop)
+		if u.has("talent_id"):
+			_sync_role(u)
 		res["after"] = u["gear"].duplicate(true)
 	run["pending_loot"] = null
 	run["reward_step"] = "RECRUIT_OR_TRAIN"
@@ -929,44 +999,16 @@ func forge_remaining(run: Dictionary) -> int:
 
 
 ## 강화 가능 여부(대상 무관): {ok, code, cost, xp_gain, remaining, reason}.
+## PR8-a: 기존 장비 강화는 비활성화(데이터·함수는 안전 정리용으로 남기고 진입을 막는다). 어느 단계든 PR8_DISABLED.
 func can_forge(run: Dictionary) -> Dictionary:
 	var cost: int = forge_cost(run)
-	var out: Dictionary = {"ok": false, "code": "", "cost": cost, "xp_gain": int(tavern["forge_xp_gain"]), "remaining": forge_remaining(run), "reason": ""}
-	if str(run.get("phase", "")) != "REWARD" or str(run.get("reward_step", "")) != "RECRUIT_OR_TRAIN":
-		out["code"] = "REWARD_ALREADY_CLAIMED"
-	elif forge_used(run) >= int(tavern["forge_limit"]):
-		out["code"] = "DATA_RANGE"
-		out["reason"] = str(ui_text.get("tavern_forge_max", ""))
-	elif coins_of(run) < cost:
-		out["code"] = "COIN_INSUFFICIENT"
-		out["reason"] = str(ui_text.get("tavern_need_coins", "")).replace("{n}", str(cost))
-	else:
-		out["ok"] = true
-	return out
+	return {"ok": false, "code": "PR8_DISABLED", "cost": cost, "xp_gain": int(tavern["forge_xp_gain"]), "remaining": forge_remaining(run),
+		"reason": str(ui_text.get("pr8_forge_off", "장비 강화는 이번 버전에서 쉬어요"))}
 
 
-## 장비 강화 1회: coins -= forge_cost, gear.xp = min(xp_cap, xp + forge_xp_gain)(등급은 grade_of 가 자동 반영), forge_used += 1.
-## 실패하면 아무것도 바꾸지 않는다.
+## 장비 강화 1회(PR8-a 비활성화). 실패하면 아무것도 바꾸지 않는다.
 func forge_gear(run: Dictionary, entity_id: String) -> Dictionary:
-	var c: Dictionary = can_forge(run)
-	if c["code"] == "REWARD_ALREADY_CLAIMED":
-		return _fail("REWARD_ALREADY_CLAIMED", "reward_step", str(run["run_id"]), "여관에서 강화할 수 있는 단계가 아님")
-	var u: Dictionary = unit_of(run, entity_id)
-	if u.is_empty():
-		return _fail("DATA_MISSING_REF", "entity_id", entity_id, "보유자가 아님")
-	var cap: int = int(data["equipment_progression"]["xp_cap"])
-	var xp_before: int = int(u["gear"]["xp"])
-	if xp_before >= cap:
-		return _fail("DATA_RANGE", "gear.xp", entity_id, str(ui_text.get("tavern_forge_xp_max", "장비 경험이 최대")))
-	if not c["ok"]:
-		return _fail(str(c["code"]), "forge", str(run["run_id"]), str(c["reason"]))
-	var xp_after: int = mini(cap, xp_before + int(tavern["forge_xp_gain"]))
-	run["coins"] = coins_of(run) - int(c["cost"])
-	u["gear"]["xp"] = xp_after
-	run["forge_used"] = forge_used(run) + 1
-	return {"ok": true, "errors": [], "entity_id": entity_id, "xp_before": xp_before, "xp_after": xp_after,
-		"grade_before": rules.grade_of(xp_before), "grade_after": rules.grade_of(xp_after),
-		"cost": int(c["cost"]), "coins": coins_of(run), "remaining": forge_remaining(run)}
+	return _fail("PR8_DISABLED", "forge", entity_id, str(ui_text.get("pr8_forge_off", "장비 강화는 이번 버전에서 쉬어요")))
 
 
 # ───────────────────────── 잭팟 판정 (PR4a) ─────────────────────────
@@ -1158,11 +1200,40 @@ func _validate_unit(u, path: String, errs: Array) -> void:
 	var id: String = str(u.get("entity_id", ""))
 	if id == "":
 		errs.append(_err("DATA_RANGE", path + ".entity_id", "", "entity_id 필요"))
-	if not rules.classes.has(str(u.get("class_id", ""))):
-		errs.append(_err("DATA_BAD_ENUM", path + ".class_id", id, "알 수 없는 직업"))
-	syn.check_ids(str(u.get("race_id", "")), str(u.get("personality_id", "")), path, id, errs)
-	if str(u.get("race_id", "")) == "" or str(u.get("personality_id", "")) == "":
-		errs.append(_err("DATA_RANGE", path, id, "종족·성향이 필요"))
+	var is_pr8: bool = u.has("talent_id")
+	if is_pr8:
+		# PR8-a 무직 용병: 소질·성향·무기(파생 역할)·장신구칸·무기별 숙련. 종족 없음.
+		var tid: String = str(u.get("talent_id", ""))
+		if not rules.talents.has(tid):
+			errs.append(_err("DATA_BAD_ENUM", path + ".talent_id", id, "알 수 없는 소질"))
+		if str(u.get("race_id", "")) != "":
+			errs.append(_err("DATA_BAD_ENUM", path + ".race_id", id, "PR8 단위에는 종족이 없음"))
+		syn.check_ids("", str(u.get("personality_id", "")), path, id, errs)
+		if str(u.get("personality_id", "")) == "":
+			errs.append(_err("DATA_RANGE", path + ".personality_id", id, "성향이 필요"))
+		var g0 = u.get("gear", null)
+		var w0: String = str(g0.get("weapon_id", "")) if typeof(g0) == TYPE_DICTIONARY else ""
+		if not rules.weapons.has(w0) or str(u.get("class_id", "")) != rules.role_id_for_weapon(w0):
+			errs.append(_err("DATA_BAD_ENUM", path + ".class_id", id, "PR8 역할이 무기의 기본 역할과 다름"))
+		var acc = u.get("accessory_id", "")
+		if typeof(acc) != TYPE_STRING:
+			errs.append(_err("DATA_RANGE", path + ".accessory_id", id, "accessory_id 는 문자열"))
+		elif acc != "":
+			errs.append(_err("DATA_BAD_ENUM", path + ".accessory_id", id, "PR8-a 에는 장신구 콘텐츠가 없음"))
+		var mst = u.get("mastery", null)
+		if typeof(mst) != TYPE_DICTIONARY:
+			errs.append(_err("DATA_RANGE", path + ".mastery", id, "무기별 숙련 객체 필요"))
+		else:
+			for w in weapon_ids:
+				var mv = mst.get(w, null)
+				if typeof(mv) != TYPE_INT or int(mv) < 0:
+					errs.append(_err("DATA_RANGE", path + ".mastery." + w, id, "숙련은 0 이상 정수"))
+	else:
+		if not rules.classes.has(str(u.get("class_id", ""))):
+			errs.append(_err("DATA_BAD_ENUM", path + ".class_id", id, "알 수 없는 직업"))
+		syn.check_ids(str(u.get("race_id", "")), str(u.get("personality_id", "")), path, id, errs)
+		if str(u.get("race_id", "")) == "" or str(u.get("personality_id", "")) == "":
+			errs.append(_err("DATA_RANGE", path, id, "종족·성향이 필요"))
 	var k = u.get("k", null)
 	if typeof(k) != TYPE_INT or int(k) < 0 or int(k) > int(data["training"]["max_k"]):
 		errs.append(_err("DATA_RANGE", path + ".k", id, "기량 k 는 0..max_k 정수"))

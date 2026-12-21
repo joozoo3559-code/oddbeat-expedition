@@ -62,6 +62,10 @@ var active_badges: Array = []
 var edge_info: Array = []
 var blocked_edges: Dictionary = {}   # "slotA|slotB" -> true (연쇄 차단 간선)
 var _status_sig: Dictionary = {}     # unit id -> 마지막으로 알린 상태 서명
+# ── PR8-a: 공통 전투 이벤트 버스·소질·마력 표식 ──
+var hook_log: Array = []         # 버스 발행 기록 [{hook, tick, action_order, actor_id, target_id, payload}] (발생 순서)
+var _bus: Dictionary = {}        # hook -> Array of listener {owner_id, talent_id}
+var _pr8: bool = false           # 소질(talent_id)을 가진 아군이 한 명이라도 있으면 PR8 규칙(버스·상한)을 켠다
 
 
 func _init(d: Dictionary) -> void:
@@ -130,6 +134,32 @@ static func select_targets(attacker_row: int, mode: String, units: Array) -> Arr
 		if best == null or diff < best_diff or (diff == best_diff and int(u["index"]) < int(best["index"])):
 			best = u
 			best_diff = diff
+	return [] if best == null else [best]
+
+
+## PR8-a 기본 공격 대상 선택: 우선 줄(F/B)이 없으면 생존한 다른 줄, 동일 우선순위에서는 슬롯 index 순.
+## (구 select_targets 의 |행 차| 최소 규칙은 legacy 단위 전용으로 그대로 둔다.)
+static func select_targets_pr8(_attacker_row: int, mode: String, units: Array) -> Array:
+	var front: Array = []
+	var back: Array = []
+	for u in units:
+		if int(u["hp"]) <= 0:
+			continue
+		if u["row_kind"] == "F":
+			front.append(u)
+		else:
+			back.append(u)
+	var pool: Array
+	if mode == "BACK":
+		pool = back if not back.is_empty() else front
+	else:
+		pool = front if not front.is_empty() else back
+	if mode == "FRONT_ALL":
+		return pool
+	var best = null
+	for u in pool:
+		if best == null or int(u["index"]) < int(best["index"]):
+			best = u
 	return [] if best == null else [best]
 
 
@@ -248,7 +278,30 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1, met
 				ov = 0
 			opts[ok_] = ov
 		gear = {"weapon_id": wid, "xp": xp, "options": opts}
-		built.append({"id": id, "race_id": race_id, "class_id": cls, "personality_id": pers_id, "slot_id": slot_id, "k": k, "gear": gear})
+		# PR8-a: 소질 단위(talent_id 있음) — 종족 없음 · 역할 id 가 무기에서 파생된 값과 같아야 함 · 장신구 칸은 구조만
+		var talent_id: String = ""
+		if def.has("talent_id"):
+			if typeof(def["talent_id"]) != TYPE_STRING:
+				_err(errs, "DATA_BAD_ENUM", p + ".talent_id", id, "talent_id 는 문자열이어야 함")
+			else:
+				talent_id = str(def["talent_id"])
+		var acc_id: String = ""
+		if def.has("accessory_id"):
+			if typeof(def["accessory_id"]) != TYPE_STRING:
+				_err(errs, "DATA_BAD_ENUM", p + ".accessory_id", id, "accessory_id 는 문자열이어야 함")
+			else:
+				acc_id = str(def["accessory_id"])
+		if talent_id != "":
+			if not rules.talents.has(talent_id):
+				_err(errs, "DATA_BAD_ENUM", p + ".talent_id", id, "알 수 없는 소질 '%s'" % talent_id)
+			if race_id != "":
+				_err(errs, "DATA_BAD_ENUM", p + ".race_id", id, "PR8 단위에는 종족이 없음")
+			if not rules.is_role_id(cls) or rules.role_id_for_weapon(wid) != cls:
+				_err(errs, "DATA_BAD_ENUM", p + ".class_id", id, "PR8 역할 '%s' 은 무기 '%s' 의 기본 역할이 아님" % [cls, wid])
+			if acc_id != "" and not _has_accessory(acc_id):
+				_err(errs, "DATA_BAD_ENUM", p + ".accessory_id", id, "알 수 없는 장신구 '%s'" % acc_id)
+		built.append({"id": id, "race_id": race_id, "class_id": cls, "personality_id": pers_id, "slot_id": slot_id, "k": k, "gear": gear,
+			"talent_id": talent_id, "accessory_id": acc_id})
 	if not errs.is_empty():
 		return {"ok": false, "errors": errs}
 
@@ -261,6 +314,9 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1, met
 	next_root_id = 0
 	pending_specials = []
 	pending_envs = []
+	hook_log = []
+	_bus = {}
+	_pr8 = false
 	party_n = n
 	seed_value = seed_in
 	encounter = encounters[encounter_id]
@@ -278,6 +334,8 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1, met
 	for b in built:
 		if b["personality_id"] != "":
 			has_personality = true
+		if b["talent_id"] != "":
+			_pr8 = true
 	for snap in start_snapshot["units"]:
 		allies.append(_build_ally(snap))
 	allies.sort_custom(func(x, y): return int(x["index"]) < int(y["index"]))
@@ -296,10 +354,20 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1, met
 	for u in enemies:
 		_emit("unit_init", {"actor_id": u["id"], "hp_after": u["hp"], "payload": {"team": "enemy", "slot": u["slot_id"],
 			"enemy_id": u["enemy_id"], "max_hp": u["max_hp"], "basic_ticks": u["basic_ticks"]}})
+	if _pr8:
+		_register_bus_listeners()
+		_apply_start_shields()
 	if has_personality or not active_badges.is_empty():
 		_emit_synergy_start()
 	_ready_to_run = true
 	return {"ok": true, "errors": []}
+
+
+func _has_accessory(acc_id: String) -> bool:
+	for a in data.get("pr8", {}).get("accessories", []):
+		if typeof(a) == TYPE_DICTIONARY and str(a.get("id", "")) == acc_id:
+			return true
+	return false
 
 
 ## 조합 스냅샷(Synergy.compute_party)의 유닛 스탯에 전투 런타임 필드를 얹는다. 스탯은 미리보기와 같은 값이다.
@@ -314,17 +382,25 @@ func _build_ally(snap: Dictionary) -> Dictionary:
 	u["next_skill"] = int(snap["skill_ticks"])
 	u["next_react"] = 0
 	u["rage_until"] = 0
+	# PR8-a 런타임 상태
+	u["hit_streak"] = 0        # 기본 공격 적중 횟수(소질 2회 적중 판정용)
+	u["tough_used"] = false    # 강인한 체형 1회 보호막 사용 여부
 	return u
 
 
 ## PR2 에서 늘어난 unit_init 페이로드(성향 파티일 때만). 중립 파티는 PR1 과 동일.
 func _init_extra(u: Dictionary) -> Dictionary:
 	if u["race_id"] == "" and u["personality_id"] == "":
-		return {}
-	return {"race_id": u["race_id"], "personality_id": u["personality_id"], "collision_atk": u["collision_atk"],
+		if str(u.get("talent_id", "")) == "":
+			return {}
+	var out: Dictionary = {"race_id": u["race_id"], "personality_id": u["personality_id"], "collision_atk": u["collision_atk"],
 		"collision_period": u["collision_period"], "crowd_factor": u["crowd_factor"], "isolated": u["isolated"],
 		"frenzy": u["frenzy"], "display_attack": u["display_attack"], "alive_neighbors": u["alive_neighbors"],
 		"recruit_candidate_add": u["recruit_candidate_add"]}
+	if str(u.get("talent_id", "")) != "":
+		out["talent_id"] = u["talent_id"]
+		out["accessory_id"] = str(u.get("accessory_id", ""))
+	return out
 
 
 func _build_enemy(en: Dictionary) -> Dictionary:
@@ -338,7 +414,7 @@ func _build_enemy(en: Dictionary) -> Dictionary:
 		"enemy_id": en["enemy_id"], "max_hp": hp, "hp": hp, "shield": 0, "shield_expires_at": 0,
 		"incoming_pct": 100, "basic_damage": int(proto["basic_damage"]), "basic_ticks": int(proto["basic_ticks"]),
 		"basic_target": proto["basic_target"], "next_basic": int(proto["basic_ticks"]),
-		"special": sp, "special_next": int(sp["start_tick"]),
+		"special": sp, "special_next": int(sp["start_tick"]), "mana_mark": false, "talent_id": "", "accessory_id": "",
 	}
 
 
@@ -636,25 +712,49 @@ func _enemy_actions() -> void:
 			_cast_enemy_basic(en)
 
 
-## 피해 1타를 적용하고 로그를 남긴다. 대상이 쓰러지면 true.
-func _apply_hit(actor, target: Dictionary, dmg: int, raw: int, skill_id, cause: String) -> bool:
+## 피해 1타를 적용하고 로그를 남긴다. 반환 {down, damage, shield_loss, hp_loss, hp_after, shield_broken}.
+## PR8-a(_pr8)이면 피해 결과 순서대로 공통 이벤트 버스를 발행한다:
+##   on_damage_taken(HP 피해) → on_shield_broken(보호막 0) → on_kill(사망) → on_attack_hit(기본·스킬 적중)
+##   → (추가 피해cause="bonus_damage" 이면) on_bonus_damage. bonus_damage 는 기본 공격 판정이 아니므로 on_attack_hit 을 내지 않는다.
+func _apply_hit(actor, target: Dictionary, dmg: int, raw: int, skill_id, cause: String, extra: Dictionary = {}) -> Dictionary:
+	var shield_before: int = int(target.get("shield", 0))
 	var r: Dictionary = rules.apply_damage(target, dmg)
-	_emit("damage", {"actor_id": null if actor == null else actor["id"], "target_id": target["id"], "skill_id": skill_id,
+	var actor_id = null if actor == null else actor["id"]
+	var payload: Dictionary = {}
+	if extra.has("payload") and typeof(extra["payload"]) == TYPE_DICTIONARY:
+		payload = extra["payload"].duplicate(true)
+	_emit("damage", {"actor_id": actor_id, "target_id": target["id"], "skill_id": skill_id,
 		"raw": raw, "damage": r["damage"], "shield_loss": r["shield_loss"], "hp_loss": r["hp_loss"], "hp_after": r["hp_after"],
-		"outcome": cause})
+		"outcome": cause, "payload": payload})
 	var down: bool = int(target["hp"]) <= 0
 	if down:
-		_emit("ko", {"actor_id": null if actor == null else actor["id"], "target_id": target["id"], "hp_after": 0, "outcome": cause})
+		_emit("ko", {"actor_id": actor_id, "target_id": target["id"], "hp_after": 0, "outcome": cause})
 	if has_personality and target["team"] == "ally":
 		_after_ally_hit(target, int(r["hp_loss"]), down)
-	return down
+	var shield_broken: bool = shield_before > 0 and int(target["shield"]) == 0
+	if _pr8:
+		if int(r["hp_loss"]) > 0:
+			_bus_emit("on_damage_taken", target["id"], actor_id, {"hp_loss": int(r["hp_loss"]), "damage": int(r["damage"]),
+				"shield_loss": int(r["shield_loss"]), "cause": cause, "skill_id": skill_id})
+		if shield_broken:
+			_bus_emit("on_shield_broken", target["id"], actor_id, {"shield_before": shield_before, "cause": cause})
+		if down:
+			_bus_emit("on_kill", actor_id, target["id"], {"cause": cause})
+		if cause == "basic" or cause == "skill" or cause == "enemy_basic" or cause == "enemy_special":
+			_bus_emit("on_attack_hit", actor_id, target["id"], {"is_basic": cause == "basic", "damage": int(r["damage"]),
+				"hp_loss": int(r["hp_loss"]), "shield_loss": int(r["shield_loss"]), "down": down, "cause": cause})
+		elif cause == "bonus_damage":
+			_bus_emit("on_bonus_damage", actor_id, target["id"], {"amount": int(r["damage"]), "hp_loss": int(r["hp_loss"]),
+				"shield_loss": int(r["shield_loss"]), "down": down, "source": str(extra.get("source", ""))})
+	return {"down": down, "damage": int(r["damage"]), "shield_loss": int(r["shield_loss"]), "hp_loss": int(r["hp_loss"]),
+		"hp_after": int(r["hp_after"]), "shield_broken": shield_broken}
 
 
 func _cast_skill(u: Dictionary) -> void:
 	var sk: Dictionary = rules.skills[u["skill_id"]]
 	_begin_action()
 	u["next_skill"] = tick + int(u["skill_ticks"])
-	var targets: Array = select_targets(int(u["row"]), sk["target"], enemies)
+	var targets: Array = select_targets_pr8(int(u["row"]), sk["target"], enemies) if _is_pr8_unit(u) else select_targets(int(u["row"]), sk["target"], enemies)
 	var tids: Array = []
 	for t in targets:
 		tids.append(t["id"])
@@ -678,6 +778,8 @@ func _cast_skill(u: Dictionary) -> void:
 			ht["hp"] = int(ht["hp"]) + healed
 			_emit("heal", {"actor_id": u["id"], "target_id": ht["id"], "skill_id": sk["id"], "raw": int(sk["heal_coeff"]),
 				"hp_after": ht["hp"], "outcome": "heal", "payload": {"amount": amount, "healed": healed}})
+			if _pr8 and healed > 0:
+				_bus_emit("on_heal", u["id"], ht["id"], {"amount": amount, "healed": healed, "cause": "skill"})
 			_refresh_all()
 	# ③ 자신 보호막
 	if int(sk["shield_amount"]) > 0:
@@ -689,17 +791,24 @@ func _cast_skill(u: Dictionary) -> void:
 		_emit_root(sk["output_tag"], u, null if targets.is_empty() else targets[0], sk["id"])
 
 
-func _grant_shield(u: Dictionary, amount: int, duration: int, skill_id) -> void:
-	var replaced: bool = rules.grant_shield(u, amount, duration, tick)
+## 보호막 부여. PR8 단위(소질 보유)는 최대 HP 20% 상한(rules.shield_cap)이 붙고, 실제 증가분이 있을 때만 on_shield_gained 발동.
+func _grant_shield(u: Dictionary, amount: int, duration: int, skill_id, cause: String = "skill") -> Dictionary:
+	var cap: int = rules.shield_cap(int(u["max_hp"])) if _is_pr8_unit(u) else 0
+	var before: int = int(u.get("shield", 0))
+	var replaced: bool = rules.grant_shield(u, amount, duration, tick, cap)
+	var gained: int = maxi(int(u["shield"]) - before, 0)
 	_emit("shield" if replaced else "shield_kept", {"actor_id": u["id"], "target_id": u["id"], "skill_id": skill_id,
 		"raw": amount, "hp_after": u["hp"], "outcome": "replaced" if replaced else "kept",
-		"payload": {"remaining": u["shield"], "expires_at": u["shield_expires_at"]}})
+		"payload": {"remaining": u["shield"], "expires_at": u["shield_expires_at"], "gained": gained, "cap": cap}})
+	if _pr8 and gained > 0:
+		_bus_emit("on_shield_gained", u["id"], u["id"], {"amount": gained, "before": before, "after": int(u["shield"]), "cause": cause})
+	return {"replaced": replaced, "gained": gained, "shield": int(u["shield"])}
 
 
 func _cast_basic(u: Dictionary) -> void:
 	_begin_action()
 	u["next_basic"] = tick + int(u["basic_ticks"])
-	var targets: Array = select_targets(int(u["row"]), u["basic_target"], enemies)
+	var targets: Array = select_targets_pr8(int(u["row"]), u["basic_target"], enemies) if _is_pr8_unit(u) else select_targets(int(u["row"]), u["basic_target"], enemies)
 	var tids: Array = []
 	for t in targets:
 		tids.append(t["id"])
@@ -710,6 +819,15 @@ func _cast_basic(u: Dictionary) -> void:
 			continue
 		var dmg: int = rules.hit_damage(int(u["a0"]), 100, int(u["atk_pct"]), int(u["skill_extra"]), false,
 			int(u["crowd_factor"]), int(u["row_out"]), int(t["incoming_pct"]))
+		if _pr8 and bool(t.get("mana_mark", false)):
+			# 마력 표식: 이번 기본 공격 피해 25% 증가 후 소멸(중첩 불가).
+			var mark_pct: int = int(rules.pr8.get("mark_bonus_pct", 25))
+			var boosted: int = CoreRules.fdiv(dmg * (100 + mark_pct), 100)
+			t["mana_mark"] = false
+			t["mana_mark_by"] = ""
+			_emit("mark_consumed", {"actor_id": u["id"], "target_id": t["id"], "raw": mark_pct,
+				"payload": {"bonus_pct": mark_pct, "base_damage": dmg, "damage": boosted}})
+			dmg = boosted
 		_apply_hit(u, t, dmg, 100, null, "basic")
 	_check_end()
 
@@ -904,11 +1022,16 @@ func _apply_reaction(reactor: Dictionary, origin: Dictionary, enemy_unit, rid: i
 			"fixed_damage":
 				_apply_hit(reactor, target, rules.fixed_damage(amount, int(target["incoming_pct"])), amount, null, "reaction")
 			"grant_shield":
-				var replaced: bool = rules.grant_shield(target, amount, int(ef["duration_ticks"]), tick)
+				var cap_r: int = rules.shield_cap(int(target["max_hp"])) if _is_pr8_unit(target) else 0
+				var before_r: int = int(target.get("shield", 0))
+				var replaced: bool = rules.grant_shield(target, amount, int(ef["duration_ticks"]), tick, cap_r)
+				var gained_r: int = maxi(int(target["shield"]) - before_r, 0)
 				_emit("shield" if replaced else "shield_kept", {"actor_id": reactor["id"], "target_id": target["id"], "raw": amount,
 					"hp_after": target["hp"], "reaction_tag": out_tag, "root_id": rid, "depth": depth,
 					"outcome": "replaced" if replaced else "kept", "payload": {"remaining": target["shield"],
-						"expires_at": target["shield_expires_at"], "cause": "reaction"}})
+						"expires_at": target["shield_expires_at"], "cause": "reaction", "gained": gained_r, "cap": cap_r}})
+				if _pr8 and gained_r > 0:
+					_bus_emit("on_shield_gained", target["id"], reactor["id"], {"amount": gained_r, "before": before_r, "after": int(target["shield"]), "cause": "reaction"})
 			"attack_buff":
 				if amount >= int(target.get("react_atk", 0)):
 					target["react_atk"] = amount
@@ -918,3 +1041,148 @@ func _apply_reaction(reactor: Dictionary, origin: Dictionary, enemy_unit, rid: i
 					"root_id": rid, "depth": depth, "outcome": "react_atk", "payload": {"expires_at": target["react_atk_expires_at"]}})
 	_check_end()
 	return out_tag
+
+
+# ───────────────────────── PR8-a: 공통 이벤트 버스 · 소질 효과 ─────────────────────────
+## 훅 이름(순서): on_attack_hit · on_damage_taken · on_heal · on_shield_gained · on_shield_broken ·
+##   on_mark_applied · on_kill · on_bonus_damage. 발생한 그 자리에서 바로 처리하고 hook_log 에 순서를 남긴다.
+## 청취자(listener)는 아군 슬롯 순서로 등록된다. PR8-a 에서는 소질 4종만 듣고, PR8-b 의 연쇄 장신구가 같은 자리에 붙는다.
+
+func _is_pr8_unit(u: Dictionary) -> bool:
+	if u == null or typeof(u) != TYPE_DICTIONARY:
+		return false
+	return str(u.get("talent_id", "")) != ""
+
+
+func _bus_register(hook: String, listener: Dictionary) -> void:
+	if not _bus.has(hook):
+		_bus[hook] = []
+	_bus[hook].append(listener)
+
+
+## 훅 발행: 기록 → 등록 순서대로 즉시 처리(처리 중 다른 훅이 발생하면 그 자리에서 다시 발행 = 깊이 우선, 발생 순서).
+func _bus_emit(hook: String, actor_id, target_id, payload: Dictionary = {}) -> void:
+	hook_log.append({"hook": hook, "tick": tick, "action_order": action_order, "actor_id": actor_id,
+		"target_id": target_id, "payload": payload.duplicate(true)})
+	if not _bus.has(hook):
+		return
+	for l in _bus[hook].duplicate():
+		var owner: Dictionary = get_unit(str(l["owner_id"]))
+		if owner.is_empty():
+			continue
+		_handle_talent_hook(l, owner, hook, actor_id, target_id, payload)
+
+
+func _register_bus_listeners() -> void:
+	for u in allies:
+		var tid: String = str(u.get("talent_id", ""))
+		if tid == "":
+			continue
+		var eff: Dictionary = rules.talent_of(tid).get("effect", {})
+		var hook: String = ""
+		match str(eff.get("type", "")):
+			"bonus_damage", "apply_mark", "self_heal":
+				hook = "on_attack_hit"
+			"first_hp_shield":
+				hook = "on_damage_taken"
+		if hook != "":
+			_bus_register(hook, {"owner_id": u["id"], "talent_id": tid})
+
+
+## 탄커(방패) 기본 효과: 전투 시작 시 최대 HP 의 start_shield_pct% 보호막(상한도 같은 20% 금액).
+func _apply_start_shields() -> void:
+	for u in allies:
+		if not _is_pr8_unit(u):
+			continue
+		var role: Dictionary = rules.role_of_id(str(u["class_id"]))
+		var pct: int = int(role.get("start_shield_pct", 0))
+		if pct <= 0:
+			continue
+		var amount: int = CoreRules.fdiv(int(u["max_hp"]) * pct, 100)
+		var ticks: int = int(role.get("start_shield_ticks", int(data["constants"]["shield_duration"])))
+		_grant_shield(u, amount, ticks, null, "role_start")
+
+
+func _handle_talent_hook(l: Dictionary, owner: Dictionary, hook: String, actor_id, target_id, payload: Dictionary) -> void:
+	var tid: String = str(l["talent_id"])
+	var eff: Dictionary = rules.talent_of(tid).get("effect", {})
+	var etype: String = str(eff.get("type", ""))
+	match etype:
+		"bonus_damage", "apply_mark", "self_heal":
+			# 기본 공격 적중만 센다(스킬·추가 피해·연쇄·환경 제외). 죽은 소유자는 발동하지 않는다.
+			if hook != "on_attack_hit" or actor_id == null or str(actor_id) != str(owner["id"]):
+				return
+			if not bool(payload.get("is_basic", false)) or int(owner["hp"]) <= 0:
+				return
+			var every: int = maxi(int(eff.get("every", 2)), 1)
+			owner["hit_streak"] = int(owner.get("hit_streak", 0)) + 1
+			if int(owner["hit_streak"]) % every != 0:
+				return
+			match etype:
+				"bonus_damage":
+					_talent_bonus_damage(owner, tid, eff, target_id, int(payload.get("damage", 0)))
+				"apply_mark":
+					_talent_apply_mark(owner, tid, target_id)
+				"self_heal":
+					_talent_self_heal(owner, tid, eff)
+		"first_hp_shield":
+			# 전투 중 최초 HP 피해(보호막에 막힌 것은 제외) 1회. on_damage_taken: actor_id=맞은 유닛, target_id=공격자
+			if hook != "on_damage_taken" or actor_id == null or str(actor_id) != str(owner["id"]):
+				return
+			if bool(owner.get("tough_used", false)) or int(payload.get("hp_loss", 0)) <= 0 or int(owner["hp"]) <= 0:
+				return
+			owner["tough_used"] = true
+			_talent_tough_body(owner, tid, eff)
+
+
+## 전투 감각: 같은 대상에게 기본 공격 피해량의 pct% 추가 피해. 추가 피해는 기본 공격 판정이 아니다(on_bonus_damage).
+func _talent_bonus_damage(owner: Dictionary, tid: String, eff: Dictionary, target_id, base_damage: int) -> void:
+	var t: Dictionary = get_unit(str(target_id))
+	if t.is_empty() or int(t["hp"]) <= 0:
+		return
+	var amount: int = CoreRules.fdiv(base_damage * int(eff.get("pct", 50)), 100)
+	if amount <= 0:
+		return
+	_emit("talent_trigger", {"actor_id": owner["id"], "target_id": t["id"], "raw": amount,
+		"payload": {"talent_id": tid, "effect": "bonus_damage", "base_damage": base_damage, "amount": amount}})
+	_apply_hit(owner, t, amount, amount, null, "bonus_damage", {"source": "talent:" + tid})
+	_check_end()
+
+
+## 마력 감응: 대상에게 마력 표식 신규 부여(중첩 불가 — 이미 표식이 있으면 새 부여가 아니므로 훅도 내지 않는다).
+func _talent_apply_mark(owner: Dictionary, tid: String, target_id) -> void:
+	var t: Dictionary = get_unit(str(target_id))
+	if t.is_empty() or int(t["hp"]) <= 0:
+		return
+	if bool(t.get("mana_mark", false)):
+		return
+	t["mana_mark"] = true
+	t["mana_mark_by"] = owner["id"]
+	_emit("talent_trigger", {"actor_id": owner["id"], "target_id": t["id"], "payload": {"talent_id": tid, "effect": "apply_mark"}})
+	_emit("mark_applied", {"actor_id": owner["id"], "target_id": t["id"], "payload": {"talent_id": tid, "source": "talent:" + tid}})
+	if _pr8:
+		_bus_emit("on_mark_applied", owner["id"], t["id"], {"source": "talent:" + tid})
+
+
+## 생명 감응: 자신의 최대 HP 의 pct% 회복(실제 회복 0 이면 이벤트·훅 없음).
+func _talent_self_heal(owner: Dictionary, tid: String, eff: Dictionary) -> void:
+	var amount: int = CoreRules.fdiv(int(owner["max_hp"]) * int(eff.get("pct", 15)), 100)
+	var healed: int = mini(amount, int(owner["max_hp"]) - int(owner["hp"]))
+	if healed <= 0:
+		return
+	owner["hp"] = int(owner["hp"]) + healed
+	_emit("talent_trigger", {"actor_id": owner["id"], "target_id": owner["id"], "raw": amount,
+		"payload": {"talent_id": tid, "effect": "self_heal", "amount": amount, "healed": healed}})
+	_emit("heal", {"actor_id": owner["id"], "target_id": owner["id"], "raw": amount, "hp_after": owner["hp"], "outcome": "talent",
+		"payload": {"amount": amount, "healed": healed, "talent_id": tid}})
+	if _pr8:
+		_bus_emit("on_heal", owner["id"], owner["id"], {"amount": amount, "healed": healed, "cause": "talent"})
+	_refresh_all()
+
+
+## 강인한 체질: 최초 HP 피해 시 최대 HP 의 pct% 보호막(보호막 상한 20% 적용 — 실제 증가분만 on_shield_gained).
+func _talent_tough_body(owner: Dictionary, tid: String, eff: Dictionary) -> void:
+	var amount: int = CoreRules.fdiv(int(owner["max_hp"]) * int(eff.get("pct", 20)), 100)
+	_emit("talent_trigger", {"actor_id": owner["id"], "target_id": owner["id"], "raw": amount,
+		"payload": {"talent_id": tid, "effect": "first_hp_shield", "shield": amount}})
+	_grant_shield(owner, amount, int(data["constants"]["shield_duration"]), null, "talent")
