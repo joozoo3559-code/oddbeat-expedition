@@ -1,0 +1,67 @@
+[gd_resource type="SpriteFrames" load_steps=10 format=3]
+
+[ext_resource type="Texture2D" path="sprite-sheet.png" id="1_sheet"]
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0000"]
+atlas = ExtResource("1_sheet")
+region = Rect2(0, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0001"]
+atlas = ExtResource("1_sheet")
+region = Rect2(64, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0002"]
+atlas = ExtResource("1_sheet")
+region = Rect2(128, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0003"]
+atlas = ExtResource("1_sheet")
+region = Rect2(192, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0004"]
+atlas = ExtResource("1_sheet")
+region = Rect2(256, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0005"]
+atlas = ExtResource("1_sheet")
+region = Rect2(320, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0006"]
+atlas = ExtResource("1_sheet")
+region = Rect2(384, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0007"]
+atlas = ExtResource("1_sheet")
+region = Rect2(448, 0, 64, 64)
+
+[resource]
+animations = [{
+"frames": [{
+"duration": 0.08,
+"texture": SubResource("AtlasTexture_0000")
+}, {
+"duration": 0.08,
+"texture": SubResource("AtlasTexture_0001")
+}, {
+"duration": 0.08,
+"texture": SubResource("AtlasTexture_0002")
+}, {
+"duration": 0.08,
+"texture": SubResource("AtlasTexture_0003")
+}, {
+"duration": 0.08,
+"texture": SubResource("AtlasTexture_0004")
+}, {
+"duration": 0.08,
+"texture": SubResource("AtlasTexture_0005")
+}, {
+"duration": 0.08,
+"texture": SubResource("AtlasTexture_0006")
+}, {
+"duration": 0.08,
+"texture": SubResource("AtlasTexture_0007")
+}],
+"loop": false,
+"name": &"default",
+"speed": 1.0
+}]

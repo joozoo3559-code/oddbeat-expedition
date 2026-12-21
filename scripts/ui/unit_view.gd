@@ -132,6 +132,9 @@ var _shadow: Polygon2D = null
 var _sprite_zoom: float = 1.0        # PR8-a 겹침 완화: 붐비는 열 스프라이트 축소 배율(발바닥 고정)
 var _label_align: String = "left"     # PR8-a 겹침 완화: 붐비는 열 가운데 줄은 이름·HP 바를 오른쪽 정렬
 var _clean_look: bool = false        # PR8-b: 평소 전투/준비 화면 대청소 — 스프라이트·그림자·얇은 HP 바만 표시
+var _outline: TextureRect = null     # PR9-a: 적 붉은 외곽선(같은 스프라이트를 붉게 살짝 크게 뒤에 깔기 — 셰이더 없음)
+var _charged_mark: Polygon2D = null  # PR9-a: 1R 지팡이 마력 충전 표시(머리 위 보라 다이아몬드)
+var _charged: bool = false
 
 
 ## 아군(class_id, personality_id) / 적(enemy_id) → 스프라이트 경로. 없으면 "".
@@ -284,6 +287,8 @@ func refresh(unit: Dictionary) -> void:
 	var hp: int = int(unit.get("hp", 0))
 	var max_hp: int = int(unit.get("max_hp", 1))
 	var shield: int = int(unit.get("shield", 0))
+	if hp <= 0 and _charged:
+		_apply_charged(false)
 	_hp_bar.max_value = maxf(1.0, float(max_hp))
 	_hp_bar.value = float(hp)
 	_hp_label.text = "%d / %d" % [hp, max_hp]
@@ -437,6 +442,7 @@ func _set_sprite(path: String) -> void:
 	_body.visible = tex == null
 	_sprite.flip_h = _flip_h  # 마주보기: 아군은 오른쪽, 적은 왼쪽(원본 방향별 보정)
 	_apply_sprite_state()
+	_apply_outline()
 
 
 ## 스프라이트 색 상태를 한 곳에서 정리: 평상시 흰색(원래 색), KO면 흐리게.
@@ -727,6 +733,7 @@ func _ensure_shadow() -> void:
 func _apply_p2_tile_style() -> void:
 	if not _p2_look or _bg_style == null or _platform_style == null:
 		return
+	_apply_outline()
 	var team_edge: Color = ENEMY_EDGE if is_enemy else ALLY_EDGE
 	var team_fill: Color = ENEMY_FILL if is_enemy else ALLY_FILL
 	if _tile_mode == TILE_MODE_BATTLE:
@@ -839,26 +846,114 @@ func _apply_punch_scale(s: float, home: Vector2) -> void:
 	_pin_shadow_to_ground(home)
 
 
-## 피격 모션: 붉은 플래시 + 작은 좌우 흔들림(화면 전체 흔들림 아님). 그림자는 제자리.
-func play_hit() -> void:
+## 피격 모션: 1프레임 화이트 실루엣 번쩍임 + 붉은 틴트 + 맞은 방향으로 약한 넉백. 그림자는 제자리.
+## 셰이더 없이 self_modulate 를 1 보다 크게(포화) 줘서 한 프레임만 흰 실루엣으로 태운 뒤 붉은 틴트로 돌아온다.
+## knock_dir·knock_px 를 주면 그 방향으로 knock_px 만큼 밀렸다가 돌아온다(기본은 예전과 같은 좌우 5px 흔들림).
+func play_hit(knock_dir: Vector2 = Vector2.ZERO, knock_px: float = 0.0) -> void:
 	_reset_motion()
 	_home = position
 	var home: Vector2 = _home
 	_hit_overlay.color = Color(1.0, 0.18, 0.18, P2_HIT_OVERLAY_ALPHA if _p2_look else 0.5)
 	_hit_overlay.visible = true
-	_sprite.self_modulate = Color(1.0, 0.45, 0.45, 1.0)
 	_motion_tween = create_tween()
-	_motion_tween.tween_method(_apply_pose.bind(home), Vector3.ZERO, Vector3(5, 0, 0), 0.04)
-	_motion_tween.tween_method(_apply_pose.bind(home), Vector3(5, 0, 0), Vector3(-5, 0, 0), 0.06)
-	_motion_tween.tween_method(_apply_pose.bind(home), Vector3(-5, 0, 0), Vector3.ZERO, 0.05)
-	_motion_tween.parallel().tween_property(_hit_overlay, "color:a", 0.0, 0.18)
-	_motion_tween.parallel().tween_property(_sprite, "self_modulate", Color(1, 1, 1, 1), 0.18)
+	if knock_px <= 0.0 or knock_dir.length() <= 0.01:
+		# 예전 기본 흔들림(좌우 5px) — 기존 테스트·1막 클래식 경로 그대로
+		_sprite.self_modulate = Color(1.0, 0.45, 0.45, 1.0)
+		_motion_tween.tween_method(_apply_pose.bind(home), Vector3.ZERO, Vector3(5, 0, 0), 0.04)
+		_motion_tween.tween_method(_apply_pose.bind(home), Vector3(5, 0, 0), Vector3(-5, 0, 0), 0.06)
+		_motion_tween.tween_method(_apply_pose.bind(home), Vector3(-5, 0, 0), Vector3.ZERO, 0.05)
+		_motion_tween.parallel().tween_property(_hit_overlay, "color:a", 0.0, 0.18)
+		_motion_tween.parallel().tween_property(_sprite, "self_modulate", Color(1, 1, 1, 1), 0.18)
+	else:
+		# PR9-a: 1프레임 화이트 실루엣 → 붉은 틴트 → 원래대로 + 피격 방향 약한 넉백
+		_sprite.self_modulate = Color(9.0, 9.0, 9.0, 1.0)
+		var k: Vector2 = knock_dir.normalized() * knock_px
+		var back: Vector2 = -k * 0.45
+		_motion_tween.tween_interval(0.045)   # 약 1틱(50ms) 동안 흰 실루엣 유지
+		_motion_tween.tween_property(_sprite, "self_modulate", Color(1.0, 0.45, 0.45, 1.0), 0.02)
+		_motion_tween.parallel().tween_method(_apply_pose.bind(home), Vector3.ZERO, Vector3(k.x, k.y, 0), 0.04)
+		_motion_tween.tween_method(_apply_pose.bind(home), Vector3(k.x, k.y, 0), Vector3(back.x, back.y, 0), 0.06)
+		_motion_tween.tween_method(_apply_pose.bind(home), Vector3(back.x, back.y, 0), Vector3.ZERO, 0.05)
+		_motion_tween.parallel().tween_property(_hit_overlay, "color:a", 0.0, 0.18)
+		_motion_tween.parallel().tween_property(_sprite, "self_modulate", Color(1, 1, 1, 1), 0.16)
 	_motion_tween.tween_callback(func():
 		position = home
 		_hit_overlay.visible = false
 		_apply_sprite_state()
 		_reset_shadow_to_home()
 	)
+
+
+## PR9-a: 적 붉은 외곽선 — 같은 스프라이트를 붉게 물들여 몇 px 크게 뒤에 깔아 실루엣 둘레를 붉게 만든다(셰이더·과한 광원 없음).
+func _ensure_outline() -> void:
+	if _outline != null:
+		return
+	_outline = TextureRect.new()
+	_outline.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_outline.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_outline.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_outline.visible = false
+	add_child(_outline)
+	if _sprite != null:
+		move_child(_outline, _sprite.get_index())
+
+
+func _apply_outline() -> void:
+	if not _built:
+		return
+	_ensure_outline()
+	if _outline == null:
+		return
+	var on: bool = _p2_look and is_enemy and _sprite != null and _sprite.texture != null and _sprite.visible
+	_outline.visible = on
+	if not on:
+		return
+	_outline.texture = _sprite.texture
+	_outline.flip_h = _sprite.flip_h
+	var pad: float = 6.0
+	_outline.position = _sprite.position - Vector2(pad, pad)
+	_outline.size = _sprite.size + Vector2(pad * 2.0, pad * 2.0)
+	_outline.self_modulate = Color(1.0, 0.22, 0.18, 0.92)
+	_outline.modulate = Color(1, 1, 1, 0.38 if _ko else 1.0)
+
+
+func outline_visible() -> bool:
+	return _outline != null and _outline.visible
+
+
+func outline_rect() -> Rect2:
+	if _outline == null or not _outline.visible:
+		return Rect2()
+	return Rect2(_outline.position, _outline.size)
+
+
+## PR9-a: 1R 지팡이 마력 충전 표시(머리 위 보라 다이아몬드). 2R 폭발 때 해제.
+func set_charged(on: bool) -> void:
+	_ensure_built()
+	_apply_charged(on)
+
+
+func _apply_charged(on: bool) -> void:
+	_charged = on
+	if _charged_mark == null:
+		if not on:
+			return
+		_charged_mark = Polygon2D.new()
+		_charged_mark.name = "ChargedMark"
+		_charged_mark.position = Vector2(TILE_W * 0.5 + 44.0, 24.0)
+		_charged_mark.polygon = PackedVector2Array([Vector2(0, -13), Vector2(10, 0), Vector2(0, 13), Vector2(-10, 0)])
+		_charged_mark.color = Color("#c9a8ff")
+		add_child(_charged_mark)
+	_charged_mark.visible = on
+
+
+func is_charged() -> bool:
+	return _charged
+
+
+func charged_mark_visible() -> bool:
+	return _charged and _charged_mark != null and _charged_mark.visible
 
 
 ## 성격 연쇄 발동 모션: 짧은 점프 + 반짝임(Polygon2D 별). 그림자는 바닥에 남는다.
@@ -879,6 +974,14 @@ func play_reaction_jump(color: Color = Color(1, 0.9, 0.5, 1)) -> void:
 		_reset_shadow_to_home()
 		_spark.visible = false
 	)
+
+
+## PR9-a: 전투 중 자리 맞바꾸기 — 진행 중인 모션을 끊고 홈 좌표를 새 자리로 옮긴다.
+func set_home(p: Vector2) -> void:
+	_reset_motion()
+	_home = p
+	position = p
+	_reset_shadow_to_home()
 
 
 func _reset_motion() -> void:

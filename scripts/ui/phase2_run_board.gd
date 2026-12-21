@@ -90,6 +90,7 @@ const AFTERIMAGE_TINT := Color(0.72, 0.88, 1.0, 1.0)
 const HEAVY_ZOOM_SCALE := 1.05        # 강타 순간 전장 레이어 미세 줌인(정확히 1.0 으로 복원)
 const HEAVY_ZOOM_SEC := 0.18
 const HEAVY_SHAKE_PX := 6.0           # 강타 화면 흔들림 진폭(px) · 시간 · 최소 간격(실시간)
+const STRONG_SHAKE_PX := 9.0          # PR9-a: 치명타·지팡이 충전 폭발은 더 강하게(0.18초·최소 간격 그대로)
 const HEAVY_SHAKE_SEC := 0.18
 const HEAVY_FX_GAP_SEC := 0.3
 const HEAVY_HP_PCT := 20              # 대상 최대 HP 의 이 % 이상 한 방이면 강타(순수 연출 판정 · 규칙 아님)
@@ -115,6 +116,24 @@ const PANEL_FILL := Color(0.055, 0.075, 0.14, 0.94)
 const PANEL_BORDER := Color("#a9783a")      # 청동(카드 기본 테두리)
 const SOUND_X_BATTLE := 1018.0
 const SOUND_X_OTHER := 870.0
+## PR9-a: PVFX Foundry CC0 이펙트(assets/pvfx/CREDITS.md) — 히트 프레임 = 이펙트 프레임 동기로 같은 _consume 안에서 재생
+const PVFX_DIR := "res://assets/pvfx/"
+const PVFX_ASSET := {
+	"hit-spark": "hit-spark/hit-spark.tres", "crit-hit": "crit-hit/crit-hit.tres",
+	"counter-hit-burst": "counter-hit-burst/counter-hit-burst.tres", "magic-circle": "magic-circle/magic-circle.tres",
+	"arcane-burst": "arcane-burst/arcane-burst.tres", "healing-circle": "healing-circle/healing-circle.tres",
+	"aegis-ward": "aegis-ward/aegis-ward.tres"}
+const PVFX_SCALE := {"hit-spark": 1.7, "crit-hit": 1.9, "counter-hit-burst": 1.9, "magic-circle": 2.2,
+	"arcane-burst": 2.6, "healing-circle": 2.2, "aegis-ward": 2.2}
+const PR9_POPUP_LANES := 4            # PR9-a: 같은 타일에 동시에 뜨는 팝업 최대 줄 수 · 줄 간격
+const PR9_POPUP_LANE_DY := 30.0
+const PR9_POPUP_BASE_DY := -40.0
+const PR9_POPUP_RISE := 14.0
+const PR9_CARD_OFFSET := Vector2(640, 82)   # 전투 중 클릭 정보 카드(준비 화면 고정 카드와 같은 자리)
+const PR9_SWAP_POS := Vector2(360, 228)
+const PR9_SWAP_SIZE := Vector2(560, 236)
+const SWAP_TOGGLE_X := 692.0
+const SWAP_TOGGLE_W := 170.0
 ## ── PR5 배경 · 타이틀 (연출 매핑 — 규칙 아님. 현재 지역은 코어 `region_id_for(run)` 에서 읽는다)
 const BG_TITLE := "res://assets/bg/title_bg.png"
 const BG_DEFAULT := "res://assets/bg/frost_pass_bg.png"        # 런 밖 화면(로비·시작 후보·정산) 기본
@@ -262,6 +281,25 @@ var _particles_live: int = 0
 var _battle_fx_root: Control = null      # PR6: _field · _line_layer · _fx_layer 를 함께 줌/흔들기 위한 전장 래퍼(상단·하단 바·버튼은 밖)
 var _zoom_tween: Tween = null
 var _shake_tween: Tween = null
+# ── PR9-a: 전투 클릭 정보(예상 대상 화살표·카드) · 1R 자리 교체 1회 · PVFX · 팝업 줄 관리 ──
+var inspect_id: String = ""              # 전투 중 클릭한 유닛(빈 문자열=없음)
+var inspect_arrow: Node2D = null         # 예상 대상 화살표 노드(테스트 훅)
+var inspect_target_ids: Array = []
+var swap_prompt_open: bool = false       # 1R 종료 자리 교체 선택 패널 열림
+var swap_pick_first: String = ""         # 자리 교체 첫 번째로 고른 대원
+var swap_panel: Panel = null
+var swap_title_label: Label = null
+var swap_hint_label: Label = null
+var swap_keep_button: Button = null
+var swap_pick_buttons: Dictionary = {}
+var swap_toggle_button: Button = null    # 상단(전투) · 하단(준비/검증) ON/OFF 토글
+var _swap_prep_toggle: Button = null
+var _melee_pending_ids: Array = []       # 동시 교환처럼 같은 틱에 여러 시전 모션이 있을 때 베기 선을 시전자별로 맞춘다
+var _popup_slots: Dictionary = {}        # 타일 key -> [Label × PR9_POPUP_LANES]
+var _popup_rr: Dictionary = {}           # 타일 key -> 다음에 재사용할 줄
+var _pvfx_cache: Dictionary = {}          # 에셋 이름 -> SpriteFrames
+var pvfx_played: Array = []              # 테스트 훅: 재생한 PVFX 이름 기록
+var white_flash_count: int = 0           # 테스트 훅: 1프레임 화이트 실루엣이 발동한 횟수
 var heavy_hit_count: int = 0             # 강타 연출이 실제로 시작된 횟수(테스트 훅)
 var _heavy_cd: float = 0.0
 var cell_frames: Dictionary = {}         # 슬롯 id -> 칸 테두리 Panel(전투 중 숨김)
@@ -560,6 +598,10 @@ func _build_frame() -> void:
 		_speed_buttons[sp] = sb
 		x += 48.0
 	_sound_button = _button(bar, T("run_sound_on"), Vector2(x + 4, 6), Vector2(90, 36), 14, _on_sound)
+	# PR9-a: 1라운드 종료 뒤 1회 자리 맞바꾸기 옵션 ON/OFF — 전투 상단 바 + 준비·검증 모드에서 보인다
+	swap_toggle_button = _compact_button(bar, T("pr9_swap_toggle_on"), Vector2(SWAP_TOGGLE_X, 6), Vector2(SWAP_TOGGLE_W, 36), 12, toggle_swap_once)
+	swap_toggle_button.name = "SwapToggleButton"
+	swap_toggle_button.visible = false
 	title_button = _button(bar, T("run_btn_to_title"), Vector2(250, 6), Vector2(100, 36), 14, show_title_pressed)
 	classic_button = _button(bar, T("run_btn_classic"), Vector2(1010, 6), Vector2(120, 36), 14, func(): classic_requested.emit())
 	preview_button = _button(bar, T("run_btn_preview"), Vector2(1140, 6), Vector2(120, 36), 14, func(): preview_requested.emit())
@@ -614,6 +656,22 @@ func _clear_content() -> void:
 	draft_tip_label = null
 	guide_label = null
 	guide_text = ""
+	inspect_id = ""
+	inspect_arrow = null
+	inspect_target_ids = []
+	swap_prompt_open = false
+	swap_pick_first = ""
+	swap_panel = null
+	swap_title_label = null
+	swap_hint_label = null
+	swap_keep_button = null
+	swap_pick_buttons.clear()
+	_swap_prep_toggle = null
+	_melee_pending_ids.clear()
+	_popup_slots.clear()
+	_popup_rr.clear()
+	pvfx_played.clear()
+	_clear_pvfx_cache()
 	swap_button = null
 	swap_source_id = ""
 	start_game_button = null
@@ -663,6 +721,11 @@ func _topbar(mode: String) -> void:
 	# 소리 토글은 모든 화면에서 보인다. 전투에선 배속 버튼(x 870~1010) 오른쪽, 그 밖에선 배속 자리(x 870)에 놓는다
 	# (LOBBY 의 `1막 클래식`(x 1010~)·`2막 미리보기` 와 겹치지 않음).
 	var on_title: bool = mode == "TITLE"
+	# PR9-a: 전투·준비 상단 바에는 `1R 자리교체 ON/OFF` 버튼 자리(692~862)를 비우고 진행·조각 글자를 왼쪽으로 당긴다
+	var roomy: bool = in_battle or mode == "PREP"
+	_progress_lbl.size = Vector2(300 if roomy else 340, 30)
+	_shard_lbl.position = Vector2(548 if roomy else 640, 10)
+	_shard_lbl.size = Vector2(136 if roomy else 220, 24)
 	_title_lbl.visible = not on_title
 	_progress_lbl.visible = not on_title
 	_shard_lbl.visible = not on_title
@@ -675,6 +738,7 @@ func _topbar(mode: String) -> void:
 	preview_button.visible = mode == "LOBBY"
 	party_cap_label.visible = mode == "PREP"
 	verify_exit_button.visible = run != null and bool(run.get("verify", false)) and mode != "TITLE"
+	_update_swap_toggle_button(roomy)
 	_progress_lbl.text = ""
 	if run != null and (mode == "PREP" or mode == "BATTLE" or mode == "RESULT" or mode == "REWARD" or mode == "BOSS_CHOICE"):
 		if bool(run.get("verify", false)):
@@ -2079,13 +2143,25 @@ func start_battle() -> void:
 	message = ""
 	_clear_views()
 	_clear_overlays()
+	inspect_id = ""
+	inspect_arrow = null
+	inspect_target_ids = []
+	swap_prompt_open = false
+	swap_pick_first = ""
+	_melee_pending_ids.clear()
+	_popup_slots.clear()
+	_popup_rr.clear()
+	pvfx_played.clear()
+	white_flash_count = 0
 	for u in runner.allies:
 		var v: UnitView = _make_ally_view(str(u["id"]), str(u["slot_id"]))
 		v.refresh(u)
 		_apply_bubble(u)
+		_wire_battle_click(v, str(u["id"]))
 	for u in runner.enemies:
 		var ev: UnitView = _make_enemy_view(str(u["id"]), str(u["slot_id"]), str(u["enemy_id"]), _label_of("enemies", str(u["enemy_id"])))
 		ev.refresh(u)
+		_wire_battle_click(ev, str(u["id"]))
 	_apply_y_sort()
 	preview = pv.build_preview(run["roster"], rr.placed_slots(run), rr.meta_args(run), rr.encounter_id_for(run))
 	_slot_of_entity.clear()
@@ -2139,7 +2215,10 @@ func start_battle() -> void:
 		party_cap_label.visible = false   # 최대 인원은 준비 화면 전용
 	_banner.text = T("pr8_run_battling")
 	_popup_seq = 0
+	_update_swap_toggle_button(true)
 	_sfx("click")
+	if runner.has_method("set_swap_enabled"):
+		runner.set_swap_enabled(rr.swap_once_of(run))
 
 
 ## PR8-b 대청소: 전투 중에는 상태 문구 pill 을 띄우지 않는다(엔진 상태는 preview/core 그대로).
@@ -2154,6 +2233,8 @@ func _apply_bubble(u: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if screen != "BATTLE" or runner == null:
 		return
+	if swap_prompt_open or runner.awaiting_swap:
+		return   # PR9-a: 1R 자리 교체 선택을 기다리는 동안 전투 재생을 멈춘다
 	if _hitstop_cd > 0.0:
 		_hitstop_cd -= delta
 	if _heavy_cd > 0.0:
@@ -2170,9 +2251,12 @@ func _process(delta: float) -> void:
 
 
 ## 테스트·재생 공용: n 틱 진행하고 그 틱의 이벤트를 화면에 반영한다(배속과 무관한 정수 틱).
+## PR9-a: 1R 종료로 자리 교체를 기다리면(awaiting_swap) 멈추고 선택 패널을 띄운다. 선택 후이어야 다시 진행된다.
 func advance_ticks(n: int) -> void:
 	for _i in range(n):
 		if runner == null or runner.finished:
+			break
+		if runner.awaiting_swap or swap_prompt_open:
 			break
 		runner.step_tick()
 		_consume(runner.events.slice(played_events))
@@ -2186,62 +2270,139 @@ func advance_ticks(n: int) -> void:
 		for u in runner.enemies:
 			if views.has(u["id"]):
 				views[u["id"]].refresh(u)
+	if runner != null and screen == "BATTLE":
+		if runner.awaiting_swap and not swap_prompt_open:
+			_show_swap_prompt()
+		elif swap_prompt_open and not runner.awaiting_swap:
+			_close_swap_prompt()
+		if inspect_id != "":
+			_update_inspect()
 
 
 func _consume(evs: Array) -> void:
+	var batch_motion: Dictionary = {}
 	for e in evs:
 		var t: String = str(e["event_type"])
 		seen_types[t] = int(seen_types.get(t, 0)) + 1
 		var actor = e["actor_id"]
 		var target = e["target_id"]
 		match t:
+			"round_phase":
+				pass
+			"round_start":
+				var rnd: int = int(e["payload"].get("round", 1))
+				_banner.text = T("pr9_banner_r1") if rnd == 1 else T("pr9_banner_r2")
+			"shield_protect":
+				# PR9-a: 방패 후열 보호 활성 — 보호받는 후열마다 짧은 방패막 이펙트, 방패에게 `후열 보호` 한 줄
+				if bool(e["payload"].get("active", false)):
+					for pid in e["payload"].get("protected_ids", []):
+						if views.has(str(pid)):
+							_fx_pvfx("aegis-ward", _tile_center(str(pid)) + Vector2(0, 12), 0.7, 0.32)
+					if actor != null and views.has(str(actor)):
+						_float_at(T("pr9_protect_float"), str(actor), Color("#8fe3ff"), 16)
+			"mana_charge":
+				if actor != null and views.has(str(actor)):
+					var mc: Vector2 = _tile_center(str(actor))
+					_fx_pvfx("magic-circle", mc + Vector2(0, 30), 0.95, 0.5)
+					views[str(actor)].set_charged(true)
+					views[str(actor)].play_punch()
+					_float_at(T("pr9_charge_float"), str(actor), Color("#c9a8ff"), 20)
+					_sfx("magic")
+			"swap_decision":
+				if str(e["payload"].get("outcome", "")) == "swap" and actor != null and views.has(str(actor)):
+					_float_at(T("pr9_swap_done_float"), str(actor), GOLD, 20)
 			"skill_cast", "basic_cast", "enemy_basic_cast":
 				if actor != null and target != null and views.has(actor) and views.has(target):
 					var heal_only: bool = t == "skill_cast" and int(e["raw_coeff_or_fixed"]) <= 0 and int(e["payload"].get("heal_coeff", 0)) > 0
-					_play_cast_motion(str(actor), str(target), heal_only)
+					if not batch_motion.has(str(actor)):
+						batch_motion[str(actor)] = true
+						_play_cast_motion(str(actor), str(target), heal_only)
 					if t != "enemy_basic_cast":
 						_sfx(_skill_sfx(str(actor)))
+					if bool(e["payload"].get("burst", false)):
+						views[str(actor)].set_charged(false)
 			"enemy_special_cast":
 				# PR6: 적 특수도 같은 돌진/투사체 연출(첫 대상 방향). 판정은 읽지 않고 payload.target_ids 만 본다.
 				var tids: Array = e["payload"].get("target_ids", [])
 				if actor != null and not tids.is_empty() and views.has(actor) and views.has(str(tids[0])):
-					_play_cast_motion(str(actor), str(tids[0]), false)
+					if not batch_motion.has(str(actor)):
+						batch_motion[str(actor)] = true
+						_play_cast_motion(str(actor), str(tids[0]), false)
 			"damage":
 				if target != null and views.has(target):
-					views[target].play_hit()
-					if _melee_pending and actor != null and views.has(actor):
-						_fx_slash(str(actor), str(target))
+					var tid_s: String = str(target)
+					var tv: UnitView = views[tid_s]
+					var dmg_v: int = int(e["damage"])
+					var outcome: String = str(e.get("outcome", ""))
+					var burst: bool = bool(e["payload"].get("burst", false))
+					var dir := Vector2.ZERO
+					if actor != null and views.has(str(actor)):
+						dir = _tile_center(tid_s) - _tile_center(str(actor))
+					var heavy: bool = _is_heavy_hit(e, tid_s) or burst
+					var kb: float = 0.0
+					if heavy:
+						kb = 14.0 if burst else 9.0
+					elif dmg_v > 0:
+						kb = 5.0
+					# PR9-a: 1프레임 화이트 실루엣 + 약한 넉백(피격 방향) + 붉은 틴트
+					if kb > 0.0:
+						tv.play_hit(dir, kb)
+					else:
+						tv.play_hit(dir if dir.length() > 0.01 else Vector2.RIGHT, 1.0)
+					white_flash_count += 1
+					if _melee_pending and actor != null and views.has(str(actor)):
+						var a_id: String = str(actor)
+						if _melee_pending_ids.is_empty() or _melee_pending_ids.has(a_id):
+							_fx_slash(a_id, tid_s)
+							_request_hitstop()
+							_melee_pending_ids.erase(a_id)
+							if _melee_pending_ids.is_empty():
+								_melee_pending = false
+					if heavy:
 						_request_hitstop()
-					_melee_pending = false
-					if _is_heavy_hit(e, str(target)):
-						_request_hitstop()
-						_fx_heavy(str(actor) if actor != null and views.has(actor) else "", str(target))
-					var txt := "-%d" % int(e["damage"]) if int(e["damage"]) > 0 else "막음"
-					_float(txt, _tile_center(str(target)) + Vector2(0, -40), Color("#ff8a7a") if not views[target].is_enemy else Color("#ffffff"), 20)
+						var pr9_on: bool = runner != null and bool(runner.get("_pr9"))
+						_fx_heavy(str(actor) if actor != null and views.has(str(actor)) else "", tid_s, pr9_on and (burst or outcome == "skill" or outcome == "counter"))
+					# PVFX Foundry CC0 히트 이펙트 — 히트 프레임과 같은 순간(프레임 동기)
+					if burst:
+						_fx_pvfx("arcane-burst", _tile_center(tid_s) + Vector2(0, -4), 1.0)
+					elif outcome == "counter":
+						_fx_pvfx("counter-hit-burst", _tile_center(tid_s) + Vector2(0, -4), 1.0)
+					elif heavy:
+						_fx_pvfx("crit-hit", _tile_center(tid_s) + Vector2(0, -6), 1.0)
+					elif dmg_v > 0 or outcome == "basic" or outcome == "enemy_basic":
+						_fx_pvfx("hit-spark", _tile_center(tid_s) + Vector2(0, -6), 0.9)
+					var txt := "-%d" % dmg_v if dmg_v > 0 else "막음"
+					_float_at(txt, tid_s, Color("#ff8a7a") if not tv.is_enemy else Color("#ffffff"), 20)
+					if burst:
+						_float_at(T("pr9_burst_float"), tid_s, Color("#ffb0ff"), 22)
 			"heal":
 				if target != null and views.has(target):
 					# 실제 회복량은 payload.healed(없으면 amount). 0 이면 팝업만 생략.
 					var healed: int = int(e["payload"].get("healed", e["payload"].get("amount", 0)))
 					_fx_heal(str(target), healed)
+					if healed > 0:
+						_fx_pvfx("healing-circle", _tile_center(str(target)) + Vector2(0, 24), 0.8, 0.45)
 					_sfx("heal_cast")
 			"shield", "shield_kept":
 				if target != null and views.has(target):
 					# PR8-a: 보호막 합산 상한 20% — 실제 증가분이 있을 때만 띄운다.
 					var gained_s: int = int(e["payload"].get("gained", int(e["raw_coeff_or_fixed"])))
 					if gained_s > 0:
-						_float("막 +%d" % gained_s, _tile_center(str(target)) + Vector2(0, -60), Color("#7fd0ff"), 18)
+						_float_at("막 +%d" % gained_s, str(target), Color("#7fd0ff"), 18)
+						_fx_pvfx("aegis-ward", _tile_center(str(target)) + Vector2(0, 8), 0.85, 0.4)
 						_sfx("shield")
 			"talent_trigger":
 				if actor != null and views.has(str(actor)):
-					_float(str(ui["pr8_talent_trigger"]), _tile_center(str(actor)) + Vector2(0, -84), GOLD, 20)
+					if str(e["payload"].get("effect", "")) == "counter":
+						_float_at(T("pr9_counter_float"), str(actor), Color("#ffb066"), 20)
+					else:
+						_float_at(str(ui["pr8_talent_trigger"]), str(actor), GOLD, 20)
 			"accessory_trigger":
 				# PR8-b 연쇄 장신구 발동 — 짧은 한글 1줄 팝업만 잠깐 띄운다
 				var pk: String = str(e["payload"].get("popup_key", ""))
 				var ptxt: String = str(ui.get(pk, ""))
 				if ptxt != "" and actor != null and views.has(str(actor)):
-					var lane: int = _popup_seq % 3
-					_popup_seq += 1
-					_float(ptxt, _tile_center(str(actor)) + Vector2(0, -116 - 30 * lane), Color("#ffe08a"), 20)
+					_float_at(ptxt, str(actor), Color("#ffe08a"), 20)
 					views[str(actor)].play_punch()
 					var ae: String = str(e["payload"].get("effect", ""))
 					if ae == "mark_bonus_damage" or ae == "break_bonus_damage" or ae == "taken_bonus_damage":
@@ -2250,33 +2411,34 @@ func _consume(evs: Array) -> void:
 					_sfx("chain" if ae != "heal_shield" and ae != "shield_mark" and ae != "kill_heal" else "shield")
 			"mark_applied":
 				if target != null and views.has(str(target)):
-					_float(str(ui["pr8_mark_applied"]), _tile_center(str(target)) + Vector2(0, -50), Color("#c9a8ff"), 18)
+					_float_at(str(ui["pr8_mark_applied"]), str(target), Color("#c9a8ff"), 18)
 			"mark_consumed":
 				if target != null and views.has(str(target)):
-					_float(str(ui["pr8_mark_consumed"]), _tile_center(str(target)) + Vector2(0, -80), GOLD, 20)
+					_float_at(str(ui["pr8_mark_consumed"]), str(target), GOLD, 20)
 			"reaction":
 				if actor != null and target != null and views.has(actor) and views.has(target):
 					_chain_light(str(actor), str(target))
 					views[actor].play_reaction_jump()
 					views[actor].play_punch()
 					_sfx("chain")
-					_float("연쇄!", _tile_center(str(actor)) + Vector2(0, -70), Color("#ffe08a"), 18)
+					_float_at("연쇄!", str(actor), Color("#ffe08a"), 18)
 			"status":
 				if actor != null and e["outcome"] == "on":
-					_float(str(e["payload"].get("text", "")), _tile_center(str(actor)) + Vector2(0, -80), Color("#ffe08a"), 18)
+					_float_at(str(e["payload"].get("text", "")), str(actor), Color("#ffe08a"), 18)
 			"rage":
 				if actor != null:
-					_float(str(ui["impulsive_rage"]), _tile_center(str(actor)) + Vector2(0, -80), RED, 24)
+					_float_at(str(ui["impulsive_rage"]), str(actor), RED, 24)
 			"cautious_guard":
 				if actor != null:
-					_float(str(ui["cautious_guard"]), _tile_center(str(actor)) + Vector2(0, -80), Color("#7fd0ff"), 20)
+					_float_at(str(ui["cautious_guard"]), str(actor), Color("#7fd0ff"), 20)
 					_sfx("shield")
 			"tactical_escape":
 				if actor != null:
-					_float(str(ui["tactical_escape"]), _tile_center(str(actor)) + Vector2(0, -80), GOLD, 24)
+					_float_at(str(ui["tactical_escape"]), str(actor), GOLD, 24)
 			"ko":
 				if target != null and views.has(target):
 					views[target].refresh({"hp": 0, "max_hp": 1, "shield": 0})
+					views[target].set_charged(false)
 			"result":
 				_finish_battle(str(e["outcome"]))
 
@@ -2286,13 +2448,17 @@ func _play_cast_motion(actor_id: String, target_id: String, heal_only: bool) -> 
 	var av: UnitView = views[actor_id]
 	var style: String = _attack_style(actor_id)
 	var adir: Vector2 = UnitView.attack_direction(av.is_enemy, _tile_center(actor_id), _tile_center(target_id))
+	if heal_only:
+		return
 	if style == "melee":
 		var dash: float = _melee_dash(actor_id, target_id)
 		av.play_attack(adir, dash)
 		_lift_view(av)
 		_fx_afterimages(actor_id, adir, dash)
 		_melee_pending = true
-	elif not heal_only:
+		if not _melee_pending_ids.has(actor_id):
+			_melee_pending_ids.append(actor_id)
+	else:
 		av.play_attack(adir, RANGED_RECOIL, RANGED_TILT_DEG)   # 원거리: 짧은 반동 + 투사체
 		_fire_projectile(actor_id, target_id, style)
 
@@ -2357,6 +2523,8 @@ func _skill_sfx(actor_id: String) -> String:
 
 
 func _finish_battle(res: String) -> void:
+	_close_swap_prompt()
+	_clear_inspect_ui()
 	screen = "RESULT"
 	outcome = res
 	result_text = str(ui["result_" + res])
@@ -2519,6 +2687,9 @@ func _clear_fx() -> void:
 	_particles_live = 0
 	hitstop_left = 0.0
 	_melee_pending = false
+	_melee_pending_ids.clear()
+	_popup_slots.clear()
+	_popup_rr.clear()
 
 
 func _request_hitstop() -> void:
@@ -2559,7 +2730,8 @@ func _fx_afterimages(actor_id: String, dir: Vector2, dash: float) -> void:
 
 
 ## 강타 연출: 전장 레이어 미세 줌인(정확히 1.0 복원) + 짧은 감쇠 흔들림(정확히 0 복원). 최소 간격 HEAVY_FX_GAP_SEC(실시간, _process 로 감소).
-func _fx_heavy(actor_id: String, target_id: String) -> void:
+## PR9-a strong=true(치명타·지팡이 충전 폭발): 흔들림 진폭만 STRONG_SHAKE_PX 로 더 강하게(줌·시간·간격은 그대로).
+func _fx_heavy(actor_id: String, target_id: String, strong: bool = false) -> void:
 	if _battle_fx_root == null or not views.has(target_id) or _heavy_cd > 0.0:
 		return
 	_heavy_cd = HEAVY_FX_GAP_SEC
@@ -2574,8 +2746,9 @@ func _fx_heavy(actor_id: String, target_id: String) -> void:
 	_zoom_tween.tween_property(root, "scale", Vector2(HEAVY_ZOOM_SCALE, HEAVY_ZOOM_SCALE), half).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	_zoom_tween.tween_property(root, "scale", Vector2.ONE, half).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
 	_zoom_tween.tween_callback(func(): root.scale = Vector2.ONE)
+	var amp: float = STRONG_SHAKE_PX if strong else HEAVY_SHAKE_PX
 	var axis: Vector2 = (tc - ac).normalized() if tc.distance_to(ac) > 1.0 else Vector2.RIGHT
-	var steps: Array = [axis * HEAVY_SHAKE_PX, -axis * HEAVY_SHAKE_PX * 0.7, axis * HEAVY_SHAKE_PX * 0.4, -axis * HEAVY_SHAKE_PX * 0.15, Vector2.ZERO]
+	var steps: Array = [axis * amp, -axis * amp * 0.7, axis * amp * 0.4, -axis * amp * 0.15, Vector2.ZERO]
 	var step_sec: float = HEAVY_SHAKE_SEC / float(steps.size())
 	_shake_tween = root.create_tween()
 	for off in steps:
@@ -2756,14 +2929,7 @@ func _fx_heal(target_id: String, healed: int) -> void:
 		)
 	_fx_trim()
 	if healed > 0:
-		var l := _label(_fx_layer, "+%d" % healed, 26, Color("#9dffc8"), c + Vector2(-60, -52), 120)
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.add_theme_color_override("font_outline_color", Color(0.02, 0.2, 0.12, 0.95))
-		l.add_theme_constant_override("outline_size", 6)
-		var tl: Tween = l.create_tween()
-		tl.tween_property(l, "position:y", l.position.y - 34.0, 0.8)
-		tl.parallel().tween_property(l, "modulate:a", 0.0, 0.8).set_delay(0.35)
-		tl.tween_callback(l.queue_free)
+		_float_at("+%d" % healed, target_id, Color("#9dffc8"), 26)
 
 
 ## 시너지/연쇄 빛: 굵은 반투명 초록 + 가는 밝은 금/초록 선이 actor→target 으로 0.12초 흘러 가고 0.3초 안에 사라진다.
@@ -2816,6 +2982,147 @@ func _on_sound() -> void:
 		return
 	_audio.toggle_muted()
 	_sound_button.text = T("run_sound_off") if _audio.is_muted() else T("run_sound_on")
+
+
+# ───────────────────────── PR9-a: 1R 자리 교체 ON/OFF · 팝업 줄 관리 · PVFX ─────────────────────────
+
+func _clear_pvfx_cache() -> void:
+	_pvfx_cache.clear()
+
+
+## 상단 바의 `1R 자리교체 ON/OFF` 버튼 표시·문구 갱신. 전투·준비·검증 모드에서만 보인다.
+func _update_swap_toggle_button(show_in_bar: bool = false) -> void:
+	if swap_toggle_button == null or not is_instance_valid(swap_toggle_button):
+		return
+	var on: bool = true if run == null else rr.swap_once_of(run)
+	swap_toggle_button.visible = show_in_bar and run != null
+	swap_toggle_button.text = T("pr9_swap_toggle_on") if on else T("pr9_swap_toggle_off")
+	swap_toggle_button.button_pressed = on
+
+
+## 1라운드 종료 뒤 1회 자리 맞바꾸기 옵션 ON/OFF(준비·검증 모드·전투 상단 공용).
+func toggle_swap_once() -> bool:
+	if run == null:
+		return false
+	var v: bool = not rr.swap_once_of(run)
+	rr.set_swap_once(run, v)
+	if runner != null and runner.has_method("set_swap_enabled"):
+		runner.set_swap_enabled(v)
+		if not v and swap_prompt_open:
+			choose_swap_keep()
+	_update_swap_toggle_button(screen == "BATTLE" or screen == "PREP")
+	_save()
+	_sfx("click")
+	return true
+
+
+## 같은 타일에 뜨는 떠오르는 팝업을 4줄 레인으로 나눠 겹침을 막는다. 빈 줄이 없으면 가장 오래된 줄을 재사용.
+func _popup_lane(key: String) -> int:
+	var arr: Array = _popup_slots.get(key, [])
+	if arr.size() < PR9_POPUP_LANES:
+		arr = []
+		for _i in range(PR9_POPUP_LANES):
+			arr.append(null)
+		_popup_slots[key] = arr
+	for i in range(PR9_POPUP_LANES):
+		var l = arr[i]
+		if l == null or not is_instance_valid(l) or (l is Node and (l as Node).is_queued_for_deletion()):
+			arr[i] = null
+			return i
+	var rr_i: int = int(_popup_rr.get(key, 0)) % PR9_POPUP_LANES
+	var old = arr[rr_i]
+	if old != null and is_instance_valid(old):
+		_free_node(old)
+	arr[rr_i] = null
+	_popup_rr[key] = (rr_i + 1) % PR9_POPUP_LANES
+	return rr_i
+
+
+## 타일 기준 떠오르는 1줄 팝업(레인 배정). 반환한 Label 은 0.8초 뒤 자동 해제된다.
+func _float_at(text: String, key: String, color: Color, size: int) -> Label:
+	if _fx_layer == null or text == "":
+		return null
+	_fx_trim()
+	var lane: int = _popup_lane(key)
+	var c: Vector2 = _tile_center(key)
+	var pos: Vector2 = c + Vector2(0, PR9_POPUP_BASE_DY + PR9_POPUP_LANE_DY * float(lane))
+	var l := _label(_fx_layer, text, size, color, pos - Vector2(140, 0), FX_FLOAT_W)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.08, 0.95))
+	l.add_theme_constant_override("outline_size", 4)
+	l.set_meta("popup_key", key)
+	l.set_meta("popup_lane", lane)
+	var arr: Array = _popup_slots.get(key, [null, null, null, null])
+	while arr.size() < PR9_POPUP_LANES:
+		arr.append(null)
+	arr[lane] = l
+	_popup_slots[key] = arr
+	var tw := l.create_tween()
+	tw.tween_property(l, "position:y", pos.y - PR9_POPUP_RISE, 0.8)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.8)
+	tw.tween_callback(l.queue_free)
+	return l
+
+
+## 같은 타일에 동시에 살아 있는 팝업 라벨 수(겹침 검사용).
+func _live_popups(key: String) -> Array:
+	var out: Array = []
+	var arr: Array = _popup_slots.get(key, [])
+	for l in arr:
+		if l != null and is_instance_valid(l) and not (l as Node).is_queued_for_deletion():
+			out.append(l)
+	return out
+
+
+## PVFX Foundry CC0 SpriteFrames 로드(실패하면 null — 연출만 생략).
+func _pvfx_frames(name: String) -> SpriteFrames:
+	if _pvfx_cache.has(name):
+		return _pvfx_cache[name]
+	var rel: String = str(PVFX_ASSET.get(name, ""))
+	var fr: SpriteFrames = null
+	if rel != "":
+		var path: String = PVFX_DIR + rel
+		if ResourceLoader.exists(path):
+			fr = load(path) as SpriteFrames
+	_pvfx_cache[name] = fr
+	return fr
+
+
+## PVFX 이펙트를 대상 타일 중앙에 재생(히트 프레임과 같은 _consume 에서 바로 → 프레임 동기).
+## loop_hold > 0 이거나 루프 에셋이면 그 시간만 보여 주고 페이드 후 해제. 아닌 에셋은 전체 프레임 길이만큼 보여 준다.
+func _fx_pvfx(name: String, center: Vector2, scale_mul: float = 1.0, loop_hold: float = 0.0) -> AnimatedSprite2D:
+	if _fx_layer == null or not _fx_ok():
+		return null
+	var fr: SpriteFrames = _pvfx_frames(name)
+	if fr == null:
+		return null
+	var sp := AnimatedSprite2D.new()
+	sp.sprite_frames = fr
+	sp.animation = "default"
+	sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sp.centered = true
+	sp.position = center
+	var sc: float = float(PVFX_SCALE.get(name, 1.8)) * scale_mul
+	sp.scale = Vector2(sc, sc)
+	sp.set_meta("pvfx", name)
+	sp.z_index = 1
+	_fx_layer.add_child(sp)
+	sp.play("default")
+	pvfx_played.append(name)
+	var n: int = fr.get_frame_count("default")
+	var dur: float = 0.0
+	for i in range(n):
+		dur += fr.get_frame_duration("default", i)
+	var tw: Tween = sp.create_tween()
+	if loop_hold > 0.0 or fr.get_animation_loop("default"):
+		var hold: float = loop_hold if loop_hold > 0.0 else 0.45
+		tw.tween_interval(hold)
+		tw.tween_property(sp, "modulate:a", 0.0, 0.22)
+		tw.tween_callback(sp.queue_free)
+	else:
+		tw.tween_interval(maxf(dur, 0.12))
+		tw.tween_callback(sp.queue_free)
+	return sp
 
 
 # ───────────────────────── 보상 ─────────────────────────
@@ -3326,3 +3633,293 @@ func back_to_lobby() -> void:
 	_sfx("click")
 	message = ""
 	show_title()
+
+
+# ───────────────────────── PR9-a: 전투 클릭 정보 카드 · 예상 대상 화살표 ─────────────────────────
+
+## 전투 중 유닛 타일 클릭 연결(대원·적 모두). 타일 위 아무 곳이나 누르면 그 유닛을 선택한다.
+func _wire_battle_click(v: UnitView, uid: String) -> void:
+	v.mouse_filter = Control.MOUSE_FILTER_STOP
+	if not v.gui_input.is_connected(_on_battle_unit_input):
+		v.gui_input.connect(_on_battle_unit_input.bind(uid))
+
+
+func _on_battle_unit_input(event: InputEvent, uid: String) -> void:
+	if screen != "BATTLE":
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		inspect_unit(uid)
+
+
+## 캐릭터 클릭(다시 누르면 해제): 선택한 유닛의 예상 공격 대상 화살표 + 정보 카드(공격 타이밍·우선순위·보호)를 띄운다.
+func inspect_unit(uid: String) -> void:
+	if screen != "BATTLE" or runner == null or swap_prompt_open:
+		return
+	if not views.has(uid):
+		return
+	inspect_id = "" if inspect_id == uid else uid
+	_sfx("click")
+	_update_inspect()
+
+
+func _clear_inspect_ui() -> void:
+	if inspect_arrow != null and is_instance_valid(inspect_arrow):
+		_free_node(inspect_arrow)
+	inspect_arrow = null
+	inspect_target_ids = []
+	for k in views.keys():
+		if views[k] != null and is_instance_valid(views[k]):
+			(views[k] as UnitView).set_selected(false, "")
+	if screen == "BATTLE":
+		if card_panel != null and is_instance_valid(card_panel):
+			card_panel.visible = false
+		if card_title != null and is_instance_valid(card_title):
+			card_title.visible = false
+		if _info != null and is_instance_valid(_info):
+			_info.visible = false
+			_info.text = ""
+
+
+func _update_inspect() -> void:
+	if runner == null or screen != "BATTLE":
+		return
+	if inspect_id == "":
+		_clear_inspect_ui()
+		return
+	var u: Dictionary = runner.get_unit(inspect_id)
+	if u.is_empty() or int(u["hp"]) <= 0 or not views.has(inspect_id):
+		_clear_inspect_ui()
+		inspect_id = ""
+		return
+	for k in views.keys():
+		if views[k] != null and is_instance_valid(views[k]):
+			(views[k] as UnitView).set_selected(str(k) == inspect_id, "")
+	var info: Dictionary = runner.pr9_info(inspect_id) if runner.has_method("pr9_info") else {}
+	if info.is_empty():
+		return
+	if card_panel != null and is_instance_valid(card_panel):
+		card_panel.visible = true
+	if card_title != null and is_instance_valid(card_title):
+		card_title.visible = true
+		card_title.text = _inspect_title(inspect_id, u, info)
+	if _info != null and is_instance_valid(_info):
+		_info.visible = true
+		_info.position = PR9_CARD_OFFSET + Vector2(14, 28)
+		_info.size = Vector2(CARD_SIZE.x - 28, 150)
+		_info.text = _inspect_text(info)
+	_draw_inspect_arrow(info)
+
+
+func _inspect_title(uid: String, u: Dictionary, info: Dictionary) -> String:
+	if str(info.get("team", "")) == "ally":
+		var sid: String = str(info.get("slot", u.get("slot_id", "")))
+		var ru: Dictionary = _r_of(uid)
+		var nm: String = _unit_name(ru) if not ru.is_empty() else ""
+		if nm != "":
+			return T("pr8_card_title_name", {"s": _slot_display(sid), "n": nm, "r": _class_display(ru), "t": _talent_label(ru)})
+		return T("pr8_card_title", {"s": _slot_display(sid), "r": _class_display(ru), "t": _talent_label(ru)})
+	return _label_of("enemies", str(info.get("enemy_id", "")))
+
+
+func _inspect_text(info: Dictionary) -> String:
+	var lines: Array = []
+	if str(info.get("team", "")) == "ally":
+		var tk: String = str(info.get("timing_key", ""))
+		lines.append(T("pr9_card_timing", {"t": T(tk)}))
+		lines.append(T("pr9_card_priority", {"p": T("pr9_priority_back") if str(info.get("priority", "")) == "BACK" else T("pr9_priority_front")}))
+		var total_pct: int = int(info.get("shield_protect_pct", 0))
+		var prot: String = ""
+		if str(info.get("weapon_id", "")) == "shield":
+			if bool(info.get("is_shield_front", false)):
+				prot = T("pr9_protect_shield", {"p": total_pct})
+			else:
+				prot = T("pr9_protect_shield_back")
+		elif int(info.get("protect_pct", 0)) > 0:
+			prot = T("pr9_protect_target", {"p": int(info.get("protect_pct", 0))})
+		else:
+			prot = T("pr9_protect_none")
+		lines.append(T("pr9_card_protect", {"p": prot}))
+		if bool(info.get("charged", false)):
+			lines.append(T("pr9_card_charge"))
+		return "\n".join(lines)
+	var ranged: bool = ENEMY_RANGED.has(str(info.get("enemy_id", "")))
+	lines.append(T("pr9_card_timing", {"t": T("pr9_timing_enemy_ranged") if ranged else T("pr9_timing_enemy")}))
+	lines.append(T("pr9_card_priority", {"p": T("pr9_priority_back") if str(info.get("priority", "")) == "BACK" else T("pr9_priority_front")}))
+	lines.append(T("pr9_card_protect", {"p": T("pr9_protect_none")}))
+	return "\n".join(lines)
+
+
+## 선택한 유닛 → 최초 예상 공격 대상 첫 번째에게 금색 화살표(Line2D + 촉). _line_layer 는 전투 중에는 비어 있다.
+func _draw_inspect_arrow(info: Dictionary) -> void:
+	if inspect_arrow != null and is_instance_valid(inspect_arrow):
+		_free_node(inspect_arrow)
+	inspect_arrow = null
+	var tids: Array = info.get("target_ids", [])
+	inspect_target_ids = tids.duplicate()
+	if _line_layer == null or tids.is_empty() or not views.has(inspect_id) or not views.has(str(tids[0])):
+		return
+	var from_id: String = inspect_id
+	var to_id: String = str(tids[0])
+	var a: Vector2 = _tile_center(from_id) + Vector2(0, -6)
+	var b: Vector2 = _tile_center(to_id) + Vector2(0, -6)
+	var dir: Vector2 = b - a
+	if dir.length() < 1.0:
+		return
+	dir = dir.normalized()
+	var start_p: Vector2 = a + dir * 62.0
+	var end_p: Vector2 = b - dir * 74.0
+	if start_p.distance_to(end_p) < 24.0:
+		start_p = a + dir * 36.0
+		end_p = b - dir * 48.0
+	var holder := Node2D.new()
+	holder.name = "InspectArrow"
+	holder.set_meta("from_id", from_id)
+	holder.set_meta("to_id", to_id)
+	holder.set_meta("target_ids", tids)
+	holder.set_meta("kind", "inspect_arrow")
+	var under := Line2D.new()
+	under.points = PackedVector2Array([start_p, end_p])
+	under.width = 10.0
+	under.default_color = Color(0.05, 0.04, 0.02, 0.85)
+	holder.add_child(under)
+	var line := Line2D.new()
+	line.points = PackedVector2Array([start_p, end_p])
+	line.width = 5.0
+	line.default_color = GOLD
+	holder.add_child(line)
+	var head := Polygon2D.new()
+	head.polygon = PackedVector2Array([Vector2(20, 0), Vector2(-10, -13), Vector2(-10, 13)])
+	head.color = GOLD
+	head.position = end_p
+	head.rotation = dir.angle()
+	holder.add_child(head)
+	var dot := Polygon2D.new()
+	dot.polygon = _circle_points(7.0, 10)
+	dot.color = GOLD
+	dot.position = start_p
+	holder.add_child(dot)
+	_line_layer.add_child(holder)
+	inspect_arrow = holder
+
+
+# ───────────────────────── PR9-a: 1라운드 종료 후 1회 자리 맞바꾸기 선택 ─────────────────────────
+
+func _show_swap_prompt() -> void:
+	if swap_prompt_open or runner == null or screen != "BATTLE":
+		return
+	swap_prompt_open = true
+	swap_pick_first = ""
+	if swap_panel == null or not is_instance_valid(swap_panel):
+		swap_panel = _panel(_content, PR9_SWAP_POS, PR9_SWAP_SIZE, Color(0.055, 0.075, 0.14, 0.97), TH_GOLD_EDGE, 3)
+		swap_panel.z_index = 70
+		swap_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+		swap_title_label = _label(swap_panel, T("pr9_swap_title"), 22, TH_GOLD_BRIGHT, Vector2(16, 10), PR9_SWAP_SIZE.x - 32.0, 32)
+		swap_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		swap_hint_label = _label(swap_panel, T("pr9_swap_hint"), 13, INK, Vector2(16, 44), PR9_SWAP_SIZE.x - 32.0, 22)
+		swap_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		swap_keep_button = _compact_button(swap_panel, T("pr9_swap_keep_btn"), Vector2((PR9_SWAP_SIZE.x - 200.0) * 0.5, PR9_SWAP_SIZE.y - 48.0), Vector2(200, 40), 16, _on_swap_keep_pressed)
+		swap_keep_button.name = "SwapKeepButton"
+		# 기본 강조: 금테 + 밝은 금 글자(기본 선택지)
+		swap_keep_button.add_theme_stylebox_override("normal", _box(Color(0.24, 0.18, 0.06, 1.0), TH_GOLD_EDGE, 3, 9, true))
+		swap_keep_button.add_theme_stylebox_override("hover", _box(Color(0.32, 0.24, 0.08, 1.0), TH_GOLD_BRIGHT, 3, 9, true))
+		swap_keep_button.add_theme_color_override("font_color", TH_GOLD_BRIGHT)
+	swap_panel.visible = true
+	swap_hint_label.text = T("pr9_swap_hint")
+	_refresh_swap_prompt_buttons()
+	if swap_keep_button != null:
+		swap_keep_button.grab_focus()   # 기본 강조 — Enter 로 바로 [그대로 진행]
+	_sfx("click")
+
+
+func _refresh_swap_prompt_buttons() -> void:
+	for c in swap_pick_buttons.values():
+		_free_node(c)
+	swap_pick_buttons.clear()
+	if runner == null or swap_panel == null:
+		return
+	var alive: Array = runner.alive_allies()
+	for i in range(alive.size()):
+		var u: Dictionary = alive[i]
+		var uid: String = str(u["id"])
+		var sid: String = str(u["slot_id"])
+		var ru: Dictionary = _r_of(uid)
+		var nm: String = _unit_name(ru) if not ru.is_empty() else ""
+		var txt: String = T("pr8_roster_chip_name", {"s": _slot_display(sid), "n": nm}) if nm != "" else T("pr8_roster_chip", {"s": _slot_display(sid), "t": _talent_label(ru)})
+		var col: int = i % 2
+		var row: int = int(i / 2)
+		var b := _compact_button(swap_panel, txt, Vector2(16.0 + float(col) * 266.0, 72.0 + float(row) * 36.0), Vector2(258, 32), 12, _on_swap_pick.bind(uid))
+		b.name = "SwapPick_" + uid
+		b.toggle_mode = true
+		b.button_pressed = swap_pick_first == uid
+		b.z_index = 71
+		swap_pick_buttons[uid] = b
+
+
+func _on_swap_pick(uid: String) -> void:
+	if not swap_prompt_open or runner == null:
+		return
+	_sfx("click")
+	if swap_pick_first == "":
+		swap_pick_first = uid
+		if swap_hint_label != null:
+			swap_hint_label.text = T("pr9_swap_pick_hint")
+		_refresh_swap_prompt_buttons()
+		return
+	if swap_pick_first == uid:
+		swap_pick_first = ""
+		if swap_hint_label != null:
+			swap_hint_label.text = T("pr9_swap_hint")
+		_refresh_swap_prompt_buttons()
+		return
+	var a_id: String = swap_pick_first
+	var r: Dictionary = runner.choose_swap_positions(a_id, uid)
+	if not bool(r.get("ok", false)):
+		swap_pick_first = ""
+		if swap_hint_label != null:
+			swap_hint_label.text = T("pr9_swap_hint")
+		_refresh_swap_prompt_buttons()
+		return
+	_apply_swap_views(a_id, uid)
+	_close_swap_prompt()
+	_float_at(T("pr9_swap_done_float"), uid, GOLD, 20)
+	_sfx("shield")
+
+
+## 엔진에서 자리가 바뀐 두 아군 타일을 새 슬롯 자리로 옮기고 Y-Sort·충돌 완화·클릭 카드를 갱신한다.
+func _apply_swap_views(a_id: String, b_id: String) -> void:
+	for id in [a_id, b_id]:
+		if not views.has(id) or runner == null:
+			continue
+		var u: Dictionary = runner.get_unit(id)
+		var v: UnitView = views[id]
+		var sid: String = str(u["slot_id"])
+		var np: Vector2 = _ally_view_pos(sid)
+		v.set_home(np)
+		v.set_meta("home_pos", np)
+		v.set_meta("ground_y", np.y)
+		_apply_crowd_look(v, sid)
+		_slot_of_entity[id] = sid
+	_apply_y_sort()
+
+
+func _on_swap_keep_pressed() -> void:
+	choose_swap_keep()
+
+
+## [그대로 진행](기본). 엔진의 자리 교체 대기를 닫고 전투를 이어 간다.
+func choose_swap_keep() -> void:
+	if runner == null or not swap_prompt_open:
+		return
+	runner.choose_swap_keep()
+	_close_swap_prompt()
+	_sfx("click")
+
+
+func _close_swap_prompt() -> void:
+	swap_prompt_open = false
+	swap_pick_first = ""
+	for c in swap_pick_buttons.values():
+		_free_node(c)
+	swap_pick_buttons.clear()
+	if swap_panel != null and is_instance_valid(swap_panel):
+		swap_panel.visible = false

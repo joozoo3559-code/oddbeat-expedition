@@ -74,7 +74,18 @@ const UI_TEXT_KEYS: Array = ["sociopath_crowded", "sociopath_isolated", "sociopa
 	"pr8_draft_title", "pr8_guide_accessory", "pr8_guide_swap",
 	"pr8_pers_tip_sociopath", "pr8_pers_tip_empath", "pr8_pers_tip_coward", "pr8_pers_tip_greedy", "pr8_pers_tip_impulsive", "pr8_pers_tip_cautious",
 	"pr8_roster_chip_name", "pr8_card_title_name",
-	"pr8_cand_pers_line", "pr8_cand_talent_line", "pr8_cand_weapon_line"]
+	"pr8_cand_pers_line", "pr8_cand_talent_line", "pr8_cand_weapon_line",
+	## PR9-a: 2라운드 교대 결전 · 1R 자리 교체 1회 · 클릭 정보 카드(공격 타이밍·우선순위·보호)
+	"pr9_banner_r1", "pr9_banner_r2", "pr9_protect_float", "pr9_charge_float", "pr9_burst_float", "pr9_counter_float",
+	"pr9_swap_title", "pr9_swap_hint", "pr9_swap_pick_hint", "pr9_swap_keep_btn", "pr9_swap_done_float",
+	"pr9_swap_toggle_on", "pr9_swap_toggle_off", "pr9_timing_sword", "pr9_timing_shield", "pr9_timing_bow",
+	"pr9_timing_staff", "pr9_timing_enemy", "pr9_timing_enemy_ranged", "pr9_priority_front", "pr9_priority_back",
+	"pr9_protect_shield", "pr9_protect_shield_back", "pr9_protect_target", "pr9_protect_none",
+	"pr9_card_timing", "pr9_card_priority", "pr9_card_protect", "pr9_card_charge"]
+## PR9-a: 2라운드 교대 결전 — 페이즈 순서(고정) · 소질 연결 4종
+const PR9_PHASES: Array = ["protect", "bow_preempt", "melee_exchange", "staff_charge", "round1_end",
+	"staff_burst", "resolve", "bow_follow", "melee_reattack", "judge"]
+const PR9_TALENT_LINKS: Array = ["combat_sense", "mana_affinity", "tough_body", "life_affinity"]
 ## PR8-a: 공통 전투 이벤트 버스 훅 8종(순서 고정)
 const PR8_HOOKS: Array = ["on_attack_hit", "on_damage_taken", "on_heal", "on_shield_gained",
 	"on_shield_broken", "on_mark_applied", "on_kill", "on_bonus_damage"]
@@ -631,6 +642,54 @@ static func _validate_pr8(d: Dictionary, errs: Array) -> void:
 
 
 # ───────────────────────── 필드 도우미 ─────────────────────────
+
+## PR9-a: 2라운드 교대 결전 데이터 계약 — 라운드 주기(틱)·페이즈 오프셋(증가·주기 안)·방패 후열 보호 %(중첩 없음)·
+## 지팡이 충전 폭발 배율(200% 이상 = 일반 공격 2회 상당)·소질 연결 4종·자리 교체 기본값·적 교환 페이즈.
+static func _validate_pr9(d: Dictionary, errs: Array) -> void:
+	if not d.has("pr9"):
+		errs.append(_e("DATA_RANGE", "pr9", "", "PR9 규칙 객체 누락"))
+		return
+	var p9: Dictionary = _obj(d, "pr9", "", "", errs)
+	var rt: int = _int(p9, "round_ticks", "pr9", "", errs, 40, 400)
+	var order = p9.get("phase_order", null)
+	if typeof(order) != TYPE_ARRAY or order.size() != PR9_PHASES.size():
+		errs.append(_e("DATA_COUNT", "pr9.phase_order", "", "페이즈 순서는 정확히 %d개" % PR9_PHASES.size()))
+	else:
+		for i in range(PR9_PHASES.size()):
+			if typeof(order[i]) != TYPE_STRING or str(order[i]) != str(PR9_PHASES[i]):
+				errs.append(_e("DATA_BAD_ENUM", "pr9.phase_order[%d]" % i, "", "페이즈 순서는 %s" % str(PR9_PHASES[i])))
+	var ph: Dictionary = _obj(p9, "phases", "", "", errs)
+	var prev: int = 0
+	for key in PR9_PHASES:
+		var v: int = _int(ph, key, "pr9.phases", "", errs, 1, BIG)
+		if v <= prev:
+			errs.append(_e("DATA_RANGE", "pr9.phases.%s" % key, "", "페이즈 오프셋은 엄격히 증가해야 함(%d <= %d)" % [v, prev]))
+		if rt > 0 and v >= rt:
+			errs.append(_e("DATA_RANGE", "pr9.phases.%s" % key, "", "페이즈 오프셋은 라운드 주기 %d 안이어야 함" % rt))
+		prev = v
+	_int(p9, "shield_protect_pct", "pr9", "", errs, 1, 90)
+	_int(p9, "staff_charge_mult_pct", "pr9", "", errs, 200, 400)
+	_bool(p9, "swap_once_default", "pr9", "", errs)
+	var tl: Dictionary = _obj(p9, "talent_links", "", "", errs)
+	for tid in PR9_TALENT_LINKS:
+		_obj(tl, tid, "pr9.talent_links", tid, errs)
+	if tl.has("combat_sense") and typeof(tl["combat_sense"]) == TYPE_DICTIONARY:
+		_int(tl["combat_sense"], "followup_bonus_add_pct", "pr9.talent_links.combat_sense", "", errs, 0, 200)
+	if tl.has("mana_affinity") and typeof(tl["mana_affinity"]) == TYPE_DICTIONARY:
+		_bool(tl["mana_affinity"], "r1_mark", "pr9.talent_links.mana_affinity", "", errs)
+		_bool(tl["mana_affinity"], "burst_consumes_mark", "pr9.talent_links.mana_affinity", "", errs)
+	if tl.has("tough_body") and typeof(tl["tough_body"]) == TYPE_DICTIONARY:
+		_int(tl["tough_body"], "counter_pct", "pr9.talent_links.tough_body", "", errs, 0, 200)
+	if tl.has("life_affinity") and typeof(tl["life_affinity"]) == TYPE_DICTIONARY:
+		_bool(tl["life_affinity"], "between_attacks", "pr9.talent_links.life_affinity", "", errs)
+	var ep = p9.get("enemy_exchange_phases", null)
+	if typeof(ep) != TYPE_ARRAY or ep.is_empty():
+		errs.append(_e("DATA_COUNT", "pr9.enemy_exchange_phases", "", "적 교환 페이즈는 1개 이상"))
+	else:
+		for x in ep:
+			if typeof(x) != TYPE_STRING or not (str(x) in ["melee_exchange", "melee_reattack"]):
+				errs.append(_e("DATA_BAD_ENUM", "pr9.enemy_exchange_phases", "", "교환 페이즈는 melee_exchange/melee_reattack 만"))
+
 
 static func _int(rec: Dictionary, key: String, path: String, id: String, errs: Array, lo: int = -BIG, hi: int = BIG) -> int:
 	var p: String = "%s.%s" % [path, key]
@@ -1313,6 +1372,7 @@ static func validate(d: Dictionary) -> Dictionary:
 	_validate_tavern(d, errs)
 	_validate_weapon_row_bonus(d, errs)
 	_validate_pr8(d, errs)
+	_validate_pr9(d, errs)
 
 	# rng
 	var rng: Dictionary = _obj(d, "rng", "", "", errs)

@@ -1,0 +1,151 @@
+[gd_resource type="SpriteFrames" load_steps=22 format=3]
+
+[ext_resource type="Texture2D" path="sprite-sheet.png" id="1_sheet"]
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0000"]
+atlas = ExtResource("1_sheet")
+region = Rect2(0, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0001"]
+atlas = ExtResource("1_sheet")
+region = Rect2(64, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0002"]
+atlas = ExtResource("1_sheet")
+region = Rect2(128, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0003"]
+atlas = ExtResource("1_sheet")
+region = Rect2(192, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0004"]
+atlas = ExtResource("1_sheet")
+region = Rect2(256, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0005"]
+atlas = ExtResource("1_sheet")
+region = Rect2(320, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0006"]
+atlas = ExtResource("1_sheet")
+region = Rect2(384, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0007"]
+atlas = ExtResource("1_sheet")
+region = Rect2(448, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0008"]
+atlas = ExtResource("1_sheet")
+region = Rect2(0, 64, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0009"]
+atlas = ExtResource("1_sheet")
+region = Rect2(64, 64, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0010"]
+atlas = ExtResource("1_sheet")
+region = Rect2(128, 64, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0011"]
+atlas = ExtResource("1_sheet")
+region = Rect2(192, 64, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0012"]
+atlas = ExtResource("1_sheet")
+region = Rect2(256, 64, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0013"]
+atlas = ExtResource("1_sheet")
+region = Rect2(320, 64, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0014"]
+atlas = ExtResource("1_sheet")
+region = Rect2(384, 64, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0015"]
+atlas = ExtResource("1_sheet")
+region = Rect2(448, 64, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0016"]
+atlas = ExtResource("1_sheet")
+region = Rect2(0, 128, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0017"]
+atlas = ExtResource("1_sheet")
+region = Rect2(64, 128, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0018"]
+atlas = ExtResource("1_sheet")
+region = Rect2(128, 128, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_0019"]
+atlas = ExtResource("1_sheet")
+region = Rect2(192, 128, 64, 64)
+
+[resource]
+animations = [{
+"frames": [{
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0000")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0001")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0002")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0003")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0004")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0005")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0006")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0007")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0008")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0009")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0010")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0011")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0012")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0013")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0014")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0015")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0016")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0017")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0018")
+}, {
+"duration": 0.075,
+"texture": SubResource("AtlasTexture_0019")
+}],
+"loop": true,
+"name": &"default",
+"speed": 1.0
+}]
