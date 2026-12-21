@@ -562,10 +562,10 @@ func _t_bus_and_shields() -> void:
 		seq5.append("%s:%s" % [h["hook"], str(h["actor_id"]) if h["actor_id"] != null else "-"])
 	check(seq5[0] == "on_damage_taken:e_1_1" and seq5[1] == "on_attack_hit:a1", "기본 공격 1회: on_damage_taken(대상) → on_attack_hit(공격자) (%s)" % str(seq5))
 	check(seq5[2] == "on_damage_taken:a1" and seq5[3] == "on_attack_hit:e_1_1", "적 기본 공격: on_damage_taken(a1) → on_attack_hit(적)")
-	# 2회째 기본 적중(60틱)에서 추가 피해
+	# 2회째 기본 적중(PR9: 52틱 2R 재공격)에서 추가 피해
 	var seq60: Array = []
 	for h in h5:
-		if int(h["tick"]) == 60 and str(h["action_order"]) == str(h5[4]["action_order"]):
+		if int(h["tick"]) == 52 and str(h["action_order"]) == str(h5[4]["action_order"]):
 			seq60.append("%s:%s" % [h["hook"], str(h["actor_id"]) if h["actor_id"] != null else "-"])
 	check(seq60.size() == 4 and seq60[0].begins_with("on_damage_taken:e_1_1") and seq60[1] == "on_attack_hit:a1" and seq60[2].begins_with("on_damage_taken:e_1_1") and seq60[3] == "on_bonus_damage:a1", "2회째 적중: 기본 피해 → on_attack_hit → 추가 피해 on_damage_taken → on_bonus_damage (%s)" % str(seq60))
 	# bonus_damage 는 기본 공격 미판정: on_attack_hit 을 내지 않고, 적의 마력 표식도 소모하지 않는다
@@ -605,9 +605,9 @@ func _t_talents() -> void:
 	var trigs: Array = evs(r, "talent_trigger")
 	check(trigs.size() >= 3 and str(trigs[0]["payload"]["talent_id"]) == "combat_sense" and str(trigs[0]["payload"]["effect"]) == "bonus_damage", "전투 감각: talent_trigger(소질 발동) 기록")
 	var b0: Dictionary = bonus_events[0]
-	check(str(b0["actor_id"]) == "a1" and str(b0["target_id"]) == "e_1_1" and int(b0["tick"]) == 60, "전투 감각: 2회째 적중한 60틱에 같은 대상(e_1_1)에게 추가 피해")
+	check(str(b0["actor_id"]) == "a1" and str(b0["target_id"]) == "e_1_1" and int(b0["tick"]) == 52, "전투 감각(PR9): 2회째 적중한 52틱(2R 재공격)에 같은 대상(e_1_1)에게 추가 피해")
 	var trig0: Dictionary = trigs[0]
-	check(int(trig0["raw_coeff_or_fixed"]) == int(b0["damage"]) and int(b0["damage"]) == CoreRules.fdiv(int(trig0["payload"]["base_damage"]) * 50, 100) and int(trig0["payload"]["base_damage"]) > 0, "전투 감각: 추가 피해 = 기본 공격 피해량의 50%% (%d = floor(%d×50/100))" % [int(b0["damage"]), int(trig0["payload"]["base_damage"])])
+	check(int(trig0["raw_coeff_or_fixed"]) == int(b0["damage"]) and int(b0["damage"]) == CoreRules.fdiv(int(trig0["payload"]["base_damage"]) * 75, 100) and int(trig0["payload"]["base_damage"]) > 0 and int(trig0["payload"].get("pct", 0)) == 75, "전투 감각(PR9): 2R 후속·재공격 추가타 = 기본 피해 50%%+후속 25%%=75%% (%d = floor(%d×75/100))" % [int(b0["damage"]), int(trig0["payload"]["base_damage"])])
 	# 기본 공격 횟수에 포함되지 않음: 기본 적중 수와 무관하게 발동은 기본 적중 2회마다 1번
 	var r_a = mk([unit_msg(unit("a1", "combat_sense", "", "sword"), "F1")], "frost_01", 7)
 	r_a.run_to_end()
@@ -644,7 +644,7 @@ func _t_talents() -> void:
 			applied.append(e)
 		elif e["event_type"] == "mark_consumed":
 			consumed.append(e)
-	check(applied.size() >= 1 and int(applied[0]["tick"]) == 56, "마력 감응: 2회째 기본 적중(56틱)에 마력 표식 신규 부여 (t=%d)" % (int(applied[0]["tick"]) if applied.size() > 0 else -1))
+	check(applied.size() >= 1 and int(applied[0]["tick"]) == 22 and str(applied[0]["payload"].get("source", "")).find("mana_affinity") >= 0, "마력 감응(PR9): 1R 지팡이 충전(22틱)의 선제 마력 표식 신규 부여 (t=%d)" % (int(applied[0]["tick"]) if applied.size() > 0 else -1))
 	check(consumed.size() >= 1, "마력 감응: 다음 기본 공격에서 마력 표식 소모(mark_consumed)")
 	var ce: Dictionary = consumed[0]
 	check(ce.has("payload") and int(ce["payload"]["damage"]) == CoreRules.fdiv(int(ce["payload"]["base_damage"]) * 125, 100) and int(ce["payload"]["base_damage"]) > 0, "마력 표식: 다음 기본 공격 피해 +25%% (base %d → %d)" % [int(ce["payload"].get("base_damage", 0)), int(ce["payload"].get("damage", 0))])
@@ -704,7 +704,10 @@ func _t_talents() -> void:
 	rt2._apply_hit(rt2.get_unit("e_1_1"), ut2, 4, 4, null, "enemy_basic")
 	check(int(ut2["hp"]) == hp0 and int(ut2["shield"]) == 6 and evs(rt2, "talent_trigger").is_empty(), "강인한 체질: 보호막이 흡수한 피해(HP 피해 0)는 발동 조건이 아님")
 	rt2._apply_hit(rt2.get_unit("e_1_1"), ut2, 10, 10, null, "enemy_basic")   # 보호막 6 소진 + hp -4
-	check(evs(rt2, "talent_trigger").size() == 1 and int(ut2["shield"]) == 20, "강인한 체질: 보호막이 깨지며 HP 피해 → 최대 HP 20% 보호막 20 생성 (남은 보호막 0에서)")
+	var tt2h: Array = evs(rt2, "talent_trigger").filter(func(e): return str(e["payload"]["effect"]) == "first_hp_shield")
+	var tt2c: Array = evs(rt2, "talent_trigger").filter(func(e): return str(e["payload"]["effect"]) == "counter")
+	check(tt2h.size() == 1 and int(ut2["shield"]) == 20, "강인한 체질: 보호막이 깨지며 HP 피해 → 최대 HP 20% 보호막 20 생성 (남은 보호막 0에서)")
+	check(tt2c.size() == 1 and evs(rt2, "damage").filter(func(e): return str(e["outcome"]) == "counter").size() == 1, "강인한 체질(PR9): 보호막을 두르고 그 공격자에게 보호막 반격(추가타, 피해 %) %d)" % int(tt2c[0]["raw_coeff_or_fixed"]))
 	check(hooks(rt2, "on_shield_gained").size() == 2 and int(hooks(rt2, "on_shield_gained")[1]["payload"]["amount"]) == 20, "강인한 체질 보호막: on_shield_gained 실제 증가분 20")
 	# 이미 보호막이 남은 상태에서 발동되면 상한(20)까지만 실제 증가한다
 	var rt3 = mk([unit_msg(unit("a1", "tough_body", "", "sword"), "F1")], "frost_01", 7)
@@ -727,7 +730,7 @@ func _t_talents() -> void:
 		for e in rl.events:
 			if e["event_type"] == "heal" and e["outcome"] == "talent":
 				healed_ev.append(e)
-	check(healed_ev.size() >= 1 and int(healed_ev[0]["tick"]) == 44, "생명 감응: 2회째 기본 적중(44틱)에 자기 회복")
+	check(healed_ev.size() >= 1 and int(healed_ev[0]["tick"]) == 46, "생명 감응(PR9): 2회째 기본 적중(46틱 2R 후속 사격)에 자기 회복")
 	var he0: Dictionary = healed_ev[0]
 	check(int(he0["payload"]["amount"]) == CoreRules.fdiv(90 * 15, 100) and int(he0["payload"]["healed"]) == 13, "생명 감응: 최대 HP 15%% = floor(90×15/100)=13 회복")
 	check(int(he0["raw_coeff_or_fixed"]) == 13 and str(he0["actor_id"]) == "a1" and str(he0["target_id"]) == "a1", "생명 감응: 자신이 회복 대상 (raw=%d %s→%s)" % [int(he0["raw_coeff_or_fixed"]), str(he0["actor_id"]), str(he0["target_id"])])
@@ -736,9 +739,11 @@ func _t_talents() -> void:
 	var rl2 = mk([unit_msg(unit("a1", "life_affinity", "", "bow"), "F1")], "frost_01", 7)
 	guard = 0
 	var full_heal_ev: int = 0
-	while not rl2.finished and rl2.tick < 50:   # 적 첫 공격(55틱) 전: 만피 구간
+	while not rl2.finished and rl2.tick < 50:   # PR9: 적 첫 공격이 15틱에 오므로 만피를 유지한 채 2회째 적중(46틱)까지
 		rl2.step_tick()
 		guard += 1
+		var u2: Dictionary = rl2.get_unit("a1")
+		u2["hp"] = int(u2["max_hp"])
 	for e in rl2.events:
 		if e["event_type"] == "heal" and e["outcome"] == "talent":
 			full_heal_ev += 1
@@ -809,7 +814,7 @@ func _t_determinism() -> void:
 	r2.run_to_end()
 	var be: Array = r2.events.filter(func(e): return e["event_type"] == "damage" and e["outcome"] == "bonus_damage")
 	var bt: Array = r2.events.filter(func(e): return e["event_type"] == "talent_trigger")
-	check(be.size() >= 1 and int(be[0]["damage"]) == CoreRules.fdiv(int(bt[0]["payload"]["base_damage"]) * 80, 100), "데이터 주도: 전투 감각 pct 80으로 바꾸면 추가 피해도 80%로 계산")
+	check(be.size() >= 1 and int(bt[0]["payload"].get("pct", 0)) == 105 and int(be[0]["damage"]) == CoreRules.fdiv(int(bt[0]["payload"]["base_damage"]) * 105, 100), "데이터 주도: 전투 감각 pct 80(+PR9 2R 후속 25)으로 바꾸면 추가 피해도 105%로 계산")
 
 
 # ───────────────────────── 11. UI: 드래프트 · 준비(소질·역할·2슬롯) ─────────────────────────
@@ -1004,6 +1009,8 @@ func _t_ui_battle_ember() -> void:
 	check(b._attack_style("a_0001") == "melee" and b._attack_style("a_0003") == "melee" and b._attack_style("a_0002") == "staff" and b._attack_style("a_0004") == "bow", "역할별 공격 연출: 전사·탱커 근접 돌진 · 마법사 구슬 · 궁수 화살")
 	var steps: int = 0
 	while b.screen == "BATTLE" and steps < 3000:
+		if b.swap_prompt_open:
+			b.choose_swap_keep()   # PR9: 1R 종료 1회 자리 교체는 기본 [그대로 진행]
 		b.advance_ticks(10)
 		steps += 10
 	check(b.screen == "RESULT", "잿불 숲 전투: advance_ticks 로 끝까지 재생 (%d틱 · %s)" % [steps, b.outcome])

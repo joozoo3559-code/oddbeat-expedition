@@ -75,6 +75,13 @@ func _initialize() -> void:
 
 # ───────────────────────── 도우미 ─────────────────────────
 
+## PR9: 1R 종료 자리 교체 대기(awaiting_swap)면 기본 [그대로 진행]으로 닫고 틱을 진행한다.
+func step_auto(r) -> bool:
+	if r.awaiting_swap:
+		r.choose_swap_keep()
+	return r.step_tick()
+
+
 func _cleanup() -> void:
 	for p in [P_PATH, R_PATH]:
 		for suffix in ["", ".tmp"]:
@@ -283,12 +290,12 @@ func _t_accessories() -> void:
 	var a1: Dictionary = r.get_unit("a1")
 	var a2: Dictionary = r.get_unit("a2")
 	a1["hp"] = 40
-	r.step_tick()   # 첫 틱에 이벤트 없음(사전 처리)
-	# a1 2번째 기본 공격(틱 44)에서 자기 회복 → a2 부적 발동
-	for _i in range(50):
+	step_auto(r)   # 첫 틱에 이벤트 없음(사전 처리)
+	# a1 2번째 기본 공격(PR9: 46틱 2R 후속 사격)에서 자기 회복 → a2 부적 발동
+	for _i in range(60):
 		if r.tick >= 46 or r.finished:
 			break
-		r.step_tick()
+		step_auto(r)
 	var at := acc_triggers(r, "life_amulet")
 	var want_sh: int = CoreRules.fdiv(int(a1["max_hp"]) * 15, 100)
 	check(at.size() == 1 and str(at[0]["actor_id"]) == "a2" and str(at[0]["target_id"]) == "a1", "생명의 부적: 아군(a1) HP 회복에 장착자(a2) 발동 → 회복된 아군(a1) 대상")
@@ -335,10 +342,10 @@ func _t_accessories() -> void:
 	var r3 = mk([unit("a1", "combat_sense", "", "sword", "F1"), unit("a2", "life_affinity", "", "bow", "F2", "life_amulet")], "frost_01", 7)
 	var c2: Dictionary = r3.get_unit("a2")
 	c2["hp"] = 30
-	for _i in range(50):
+	for _i in range(60):
 		if r3.tick >= 46 or r3.finished:
 			break
-		r3.step_tick()
+		step_auto(r3)
 	var at3 := acc_triggers(r3, "life_amulet")
 	check(at3.size() == 1 and str(at3[0]["actor_id"]) == "a2" and str(at3[0]["target_id"]) == "a2" and int(c2["shield"]) > 0, "생명의 부적: 아군 범위 = 자신 포함 — 스스로 회복하면 자기에게 보호막")
 
@@ -748,8 +755,10 @@ func _t_classes() -> void:
 		if rm2.tick >= 21 or rm2.finished:
 			break
 		rm2.step_tick()
-	# 궁수 기본 간격 20틱(B1 row period -2 · 활 -2): 1적중 20 — 소질(2회마다) 차례가 아닌 1적중째에 표식이 없어야 한다
-	check(int(rm2.get_unit("a1").get("hit_streak", 0)) >= 1 and not bool(em2["mana_mark"]) and evs(rm2, "mark_applied").is_empty(), "마검사: 활 장착 중엔 전직 효과 비활성(1적중째 표식 없음)")
+	# PR9: 마력 감응은 1R 선제 행동에서도 선제 표식(talent:mana_affinity:r1)을 남기지만,
+	# 마검사(class:spellblade) 표식은 활 장착 중이므로 붙지 않아야 한다.
+	var bl_mk: Array = evs(rm2, "mark_applied").filter(func(e): return str(e["payload"].get("source", "")).begins_with("class:"))
+	check(int(rm2.get_unit("a1").get("hit_streak", 0)) >= 1 and bl_mk.is_empty(), "마검사: 활 장착 중엔 전직 효과 비활성(class:spellblade 표식 없음 — 소질 선제 표식만 가능)")
 
 	# (d) 수호술사: 자신의 보호막 파괴 시 공격자에게 마력 표식
 	var rg = mk([unit("a1", "mana_affinity", "", "shield", "F1", "", ["guardian_mage"])], "frost_02", 7)
@@ -788,7 +797,7 @@ func _t_classes() -> void:
 	for _i in range(70):
 		if rp.tick >= 61 or rp.finished:
 			break
-		rp.step_tick()
+		step_auto(rp)
 	var ph: Array = []
 	for e in evs(rp, "heal"):
 		if str(e["outcome"]) == "talent":
@@ -802,10 +811,10 @@ func _t_classes() -> void:
 	var q2: Dictionary = rp2.get_unit("a2")
 	q2["hp"] = 10
 	q1["hp"] = 40
-	for _i in range(50):
+	for _i in range(60):
 		if rp2.tick >= 46 or rp2.finished:
 			break
-		rp2.step_tick()
+		step_auto(rp2)
 	var qh: Array = []
 	for e in evs(rp2, "heal"):
 		if str(e["outcome"]) == "talent":
@@ -1244,6 +1253,8 @@ func _t_ui_verify_mode() -> void:
 	check(b.badge_labels.is_empty() and not b._badge_box.visible and b._info.text == "" and not b._info.visible and not b._threat.visible, "검투 화면(대청소): 배지·카드·위협 텍스트 숨김")
 	var ticks: int = 0
 	while b.screen == "BATTLE" and ticks < 2400:
+		if b.swap_prompt_open:
+			b.choose_swap_keep()   # PR9: 1R 종료 1회 자리 교체는 기본 [그대로 진행]
 		b.advance_ticks(10)
 		ticks += 10
 		await process_frame
@@ -1315,6 +1326,8 @@ func _t_ui_battle_popup() -> void:
 	var guard: int = 0
 	while guard < 60:
 		guard += 1
+		if b.swap_prompt_open:
+			b.choose_swap_keep()   # PR9: 1R 종료 자리 교체는 기본 [그대로 진행]
 		b.advance_ticks(1)
 		if int(b.seen_types.get("accessory_trigger", 0)) >= 3 or b.screen != "BATTLE":
 			seen = true

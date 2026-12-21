@@ -770,7 +770,36 @@
     "pr8_pers_tip_cautious": "경고 사건에 반응해 자신에게 보호막 10을 둘러요.",
     "pr8_roster_chip_name": "{s} · {n}",
     "pr8_card_title_name": "{s} · {n} · {r} · {t}",
-    "pr8_boss_confirm_btn": "보상 확정"
+    "pr8_boss_confirm_btn": "보상 확정",
+    "pr9_banner_r1": "1라운드 — 선제 공격과 방어",
+    "pr9_banner_r2": "2라운드 — 폭발과 결전",
+    "pr9_protect_float": "후열 보호",
+    "pr9_charge_float": "마력 충전!",
+    "pr9_burst_float": "충전 폭발!",
+    "pr9_counter_float": "보호막 반격!",
+    "pr9_swap_title": "1라운드 종료 — 자리를 바꿀까요?",
+    "pr9_swap_hint": "아군 2명을 차례로 눌러 자리를 맞바꿔요 (전투당 1회)",
+    "pr9_swap_pick_hint": "자리를 바꿀 두 번째 동료를 눌러요",
+    "pr9_swap_keep_btn": "그대로 진행",
+    "pr9_swap_done_float": "자리 교체!",
+    "pr9_swap_toggle_on": "1R 자리교체 ON",
+    "pr9_swap_toggle_off": "1R 자리교체 OFF",
+    "pr9_timing_sword": "1R 근접 공격 → 2R 재공격",
+    "pr9_timing_shield": "1R 후열 보호 + 근접 공격 → 2R 재공격",
+    "pr9_timing_bow": "1R 선제 사격(후열) → 2R 후속 사격",
+    "pr9_timing_staff": "1R 마력 충전 → 2R 충전 폭발",
+    "pr9_timing_enemy": "R1·R2 근접 교환 때 기본 공격",
+    "pr9_timing_enemy_ranged": "R1·R2 근접 교환 때 원거리 공격",
+    "pr9_priority_front": "전열 우선 (적 전열 → 전열이 없으면 후열)",
+    "pr9_priority_back": "후열 우선 (적 후열 → 후열이 없으면 전열)",
+    "pr9_protect_shield": "전열에 서면 아군 후열이 받는 피해 -{p}% (중첩 없음)",
+    "pr9_protect_shield_back": "후열에 서면 보호 효과 없음 · 전열로 옮기면 후열 보호 발동",
+    "pr9_protect_target": "후열 보호 받는 중 — 받는 피해 -{p}%",
+    "pr9_protect_none": "없음",
+    "pr9_card_timing": "공격 타이밍 : {t}",
+    "pr9_card_priority": "대상 우선순위 : {p}",
+    "pr9_card_protect": "보호 효과 : {p}",
+    "pr9_card_charge": "상태 : 마력 충전됨 — 2라운드 폭발 대기"
   },
   "tags": [
     {
@@ -2814,6 +2843,55 @@
       "아스",
       "빈",
       "린"
+    ]
+  },
+  "pr9": {
+    "round_ticks": 60,
+    "phase_order": [
+      "protect",
+      "bow_preempt",
+      "melee_exchange",
+      "staff_charge",
+      "round1_end",
+      "staff_burst",
+      "resolve",
+      "bow_follow",
+      "melee_reattack",
+      "judge"
+    ],
+    "phases": {
+      "protect": 2,
+      "bow_preempt": 8,
+      "melee_exchange": 15,
+      "staff_charge": 22,
+      "round1_end": 29,
+      "staff_burst": 33,
+      "resolve": 39,
+      "bow_follow": 46,
+      "melee_reattack": 52,
+      "judge": 58
+    },
+    "shield_protect_pct": 20,
+    "staff_charge_mult_pct": 300,
+    "swap_once_default": true,
+    "talent_links": {
+      "combat_sense": {
+        "followup_bonus_add_pct": 25
+      },
+      "mana_affinity": {
+        "r1_mark": true,
+        "burst_consumes_mark": true
+      },
+      "tough_body": {
+        "counter_pct": 50
+      },
+      "life_affinity": {
+        "between_attacks": true
+      }
+    },
+    "enemy_exchange_phases": [
+      "melee_exchange",
+      "melee_reattack"
     ]
   }
 }

@@ -288,6 +288,16 @@ func meta_args(run: Dictionary) -> Dictionary:
 	return {"meta_hp": int(s.get("meta_hp", 0)), "meta_atk": int(s.get("meta_atk", 0))}
 
 
+## PR9-a: 1라운드 종료 뒤 1회 자리 맞바꾸기 옵션(기본 ON).
+func swap_once_of(run: Dictionary) -> bool:
+	return bool(run.get("swap_once", bool(rules.pr9.get("swap_once_default", true)))) if typeof(run) == TYPE_DICTIONARY else bool(rules.pr9.get("swap_once_default", true))
+
+
+## PR9-a: 옵션 켜기/끄기(준비·검증 모드·전투 상단 토글). 진행 중 전투가 있으면 러너에도 즉시 반영한다.
+func set_swap_once(run: Dictionary, on: bool) -> void:
+	run["swap_once"] = bool(on)
+
+
 func start_candidate_count(snapshot: Dictionary) -> int:
 	return int(data["constants"]["default_candidates"]) + _sum_effect(snapshot, "start_candidate_add")
 
@@ -506,7 +516,7 @@ func start_verify_run(_profile = null) -> Dictionary:
 		"loot_reroll_remaining": 0, "settled": false, "next_unit_serial": roster.size() + 1, "combat_seed": 0, "outcome": "", "shard_gained": 0,
 		"coins": 0, "rerolls_used": 0, "forge_used": 0,
 		"accessories": accessory_ids().duplicate(), "boss_cleared": false, "extra_floor": 0, "extra_failed": false, "verify": true,
-		"verify_floor": maxi(int(vf.get("floor_level", 0)), 0)}
+		"verify_floor": maxi(int(vf.get("floor_level", 0)), 0), "swap_once": bool(rules.pr9.get("swap_once_default", true))}
 	var salts: Dictionary = {"start": int(data["rng"]["start_salt"]), "recruit": int(data["rng"]["recruit_salt"]), "loot": int(data["rng"]["loot_salt"])}
 	for name in STREAMS:
 		var r = Rng.new(seed_v, int(salts[name]))
@@ -674,7 +684,8 @@ func start_run(profile: Dictionary, seed_in: int, mode_id: String = "demo", simp
 		"loot_reroll_remaining": _sum_effect(snap, "loot_reroll_per_run"), "settled": false,
 		"next_unit_serial": 1, "combat_seed": 0, "outcome": "", "shard_gained": 0,
 		"coins": int(tavern["start_coins"]) + node_effect(snap, "start_coins_add"), "rerolls_used": 0, "forge_used": 0,
-		"accessories": [], "boss_cleared": false, "extra_floor": 0, "extra_failed": false}
+		"accessories": [], "boss_cleared": false, "extra_floor": 0, "extra_failed": false,
+		"swap_once": bool(rules.pr9.get("swap_once_default", true))}
 	if simple_start:
 		run["simple_start"] = true
 	# PR8-b: 시작 시 장신구 1개 지급(전용 솔트·스트림 미소비 — 같은 씨앗이면 같은 장신구).
@@ -928,6 +939,7 @@ func begin_battle(run: Dictionary) -> Dictionary:
 	var cs: int = combat_seed_for(run)
 	var m: Dictionary = meta_args(run)
 	m["floor_level"] = floor_level(run)
+	m["swap_once"] = swap_once_of(run)   # PR9-a: 1R 자리 교체 1회 옵션
 	var s: Dictionary = runner.setup(party_defs(run), encounter_id_for(run), run["roster"].size(), cs, m)
 	if not s["ok"]:
 		return {"ok": false, "errors": s["errors"]}
@@ -1722,6 +1734,8 @@ func validate_run(r) -> Array:
 		errs.append(_err("DATA_RANGE", "run.verify", rid, "bool 필요"))
 	if r.has("verify_floor") and (typeof(r["verify_floor"]) != TYPE_INT or int(r["verify_floor"]) < 0):
 		errs.append(_err("DATA_RANGE", "run.verify_floor", rid, "0 이상 정수"))
+	if r.has("swap_once") and typeof(r["swap_once"]) != TYPE_BOOL:
+		errs.append(_err("DATA_RANGE", "run.swap_once", rid, "bool 필요"))
 	# PR8-c: 단순 시작 · 랜덤 이름 상태 · 시작 장신구(선택 키)
 	if r.has("simple_start") and typeof(r["simple_start"]) != TYPE_BOOL:
 		errs.append(_err("DATA_RANGE", "run.simple_start", rid, "bool 필요"))

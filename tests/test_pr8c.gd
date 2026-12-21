@@ -589,6 +589,8 @@ func _t_ui_first_battle_guide() -> void:
 	check(b.screen == "BATTLE", "첫 전투: 시작")
 	var steps: int = 0
 	while b.screen == "BATTLE" and steps < 4000:
+		if b.swap_prompt_open:
+			b.choose_swap_keep()   # PR9: 1R 종료 1회 자리 교체는 기본 [그대로 진행]
 		b.advance_ticks(10)
 		steps += 10
 		await process_frame
@@ -670,6 +672,8 @@ func _t_ui_swap_and_weapon() -> void:
 func _run_verified(b) -> void:
 	var steps: int = 0
 	while b.screen == "BATTLE" and steps < 5000:
+		if b.swap_prompt_open:
+			b.choose_swap_keep()   # PR9: 1R 종료 1회 자리 교체는 기본 [그대로 진행]
 		b.advance_ticks(10)
 		steps += 10
 		await process_frame

@@ -1,0 +1,33 @@
+{
+  "schema": "pvfx.recipe/1",
+  "effect": "impacts/counter-hit-burst",
+  "revision": "sha256:027cc48755a6c4c6d8b707590b027ad6dc3b5a59264821c7dc87c4864c403d46",
+  "renderer": "pvfx-fx/0.1.0+quickjs-ng-0.16.2+pixelfx-0.3.0-a841596",
+  "tier": "lit",
+  "seed": 20261403,
+  "options": {
+    "seed": 2637576640
+  },
+  "overrides": {
+    "seed": null,
+    "options": {}
+  },
+  "profile": {
+    "schema": "pvfx.export-profile/0.3-dev",
+    "id": "profile.web-studio",
+    "sprite_sheet": {
+      "layout": "grid",
+      "columns": 8,
+      "trim": "none",
+      "padding": 0,
+      "extrude": 0,
+      "scale": 1,
+      "deduplicate": false
+    },
+    "manifest": true,
+    "warning_policy": "allow",
+    "engines": [
+      "godot4"
+    ]
+  }
+}

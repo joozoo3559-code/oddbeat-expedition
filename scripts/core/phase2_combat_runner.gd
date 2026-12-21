@@ -67,6 +67,20 @@ var hook_log: Array = []         # 버스 발행 기록 [{hook, tick, action_ord
 var _bus: Dictionary = {}        # hook -> Array of listener {owner_id, talent_id}
 var _pr8: bool = false           # 소질(talent_id)을 가진 아군이 한 명이라도 있으면 PR8 규칙(버스·상한)을 켠다
 var floor_level: int = 0         # PR8-b: 보스 후 추가층 레벨(0=기본, n=추가층 n번째). 보스 HP·공격력 누적 강화.
+# ── PR9-a: 2라운드 교대 결전 (PR8 단위 파티에서만 켜진다 — legacy 단위 파티는 기존 틱 엔진 그대로) ──
+var pr9: Dictionary = {}         # 데이터 pr9 규칙(라운드 주기·페이즈 오프셋·보호 %·충전 배율·소질 연결)
+var _pr9: bool = false           # 2라운드 교대 엔진 사용 여부
+var round_cycle: int = 1         # 현재 사이클(1R→2R 한 바퀴) 번호
+var round_no: int = 1            # 지금 진행 중인 라운드(1 또는 2)
+var awaiting_swap: bool = false  # 1라운드 종료 후 1회 자리 맞바꾸기 결정 대기(대기 중에는 틱이 흐르지 않는다)
+var swap_enabled: bool = true    # 자리 교체 기회 ON/OFF 옵션
+var swap_used: bool = false      # 이번 전투에서 자리 교체를 썼는지(전투당 1회)
+var swap_prompt_done: bool = false   # 1R 자리 교체 기회가 이미 지나갔는지(반복 사이클에서 다시 뜨지 않음)
+var pending_chains: Array = []   # R2 피격·연쇄 처리 페이즈로 미뤄 둔 성향 연쇄 root
+var _defer_chains: bool = false  # true 면 _emit_root 의 연쇄를 지금 바로 돌리지 않고 pending_chains 에 쌓는다
+var _pr9_tag: Dictionary = {}    # 현재 행동의 라운드/페이즈/후속/폭발 표시(이벤트 payload 에 병합)
+var _sim_depth: int = 0          # 동시 처리 배치 중에는 종료 판정을 미룬다(같은 타이밍 양측 공격 보장)
+var _pr9_counter_attacker: Dictionary = {}   # 강인한 체질 보호막 반격 대상(피해 직전 기록)
 
 
 func _init(d: Dictionary) -> void:
@@ -74,6 +88,7 @@ func _init(d: Dictionary) -> void:
 	rules = CoreRules.new(d)
 	syn = Synergy.new(d, rules)
 	max_ticks = int(d["constants"]["max_ticks"])
+	pr9 = d.get("pr9", {})
 	for s in d["slots"]:
 		slot_defs[s["id"]] = s
 	slot_by_index.resize(d["slots"].size())
@@ -368,6 +383,23 @@ func setup(party: Array, encounter_id: String, n: int = 0, seed_in: int = 1, met
 	for u in enemies:
 		_emit("unit_init", {"actor_id": u["id"], "hp_after": u["hp"], "payload": {"team": "enemy", "slot": u["slot_id"],
 			"enemy_id": u["enemy_id"], "max_hp": u["max_hp"], "basic_ticks": u["basic_ticks"]}})
+	# ── PR9-a 상태 초기화 (PR8 단위 파티일 때만 2라운드 교대 엔진) ──
+	_pr9 = _pr8 and not pr9.is_empty()
+	round_cycle = 1
+	round_no = 1
+	awaiting_swap = false
+	swap_used = false
+	swap_prompt_done = false
+	pending_chains = []
+	_defer_chains = false
+	_pr9_tag = {}
+	_sim_depth = 0
+	_pr9_counter_attacker = {}
+	swap_enabled = bool(meta.get("swap_once", bool(pr9.get("swap_once_default", true)))) if _pr9 else false
+	if _pr9:
+		for en in enemies:
+			en["next_basic"] = 0   # PR9-a: 첫 교환 페이즈부터 적이 자기 주기를 채울 수 있게
+		_pr9_apply_protect_silent()   # 첫 보호 페이즈 전에도 정보 카드의 보호 효과가 실제와 같도록
 	if _pr8:
 		_register_bus_listeners()
 		_apply_start_shields()
@@ -408,6 +440,8 @@ func _build_ally(snap: Dictionary) -> Dictionary:
 	u["tough_used"] = false    # 강인한 체형 1회 보호막 사용 여부
 	u["acc_used"] = false      # PR8-b: 장신구 전투당 1회 소모 여부
 	u["first_class"] = active_first_class(snap)   # PR8-b: 활성 1차 전직 id(없으면 "")
+	u["charged"] = false       # PR9-a: 1R 지팡이 마력 충전 상태(2R 폭발까지 유지)
+	u["protect_pct"] = 0        # PR9-a: 방패 후열 보호로 받는 피해 감소 %(중첩 없음)
 	return u
 
 
@@ -540,6 +574,8 @@ func evaluate_result() -> String:
 
 
 func _check_end() -> bool:
+	if _sim_depth > 0:
+		return false   # PR9-a 동시 처리 배치 중: 모든 타격이 반영된 뒤에 판정한다
 	if finished:
 		return true
 	var r: String = evaluate_result()
@@ -559,6 +595,9 @@ func _finish(r: String) -> void:
 
 func run_to_end() -> String:
 	while not finished:
+		if awaiting_swap:
+			choose_swap_keep()   # 헤드리스 편의: 1R 자리 교체는 기본값 [그대로 진행]
+			continue
 		step_tick()
 	return result
 
@@ -567,6 +606,8 @@ func run_to_end() -> String:
 func step_tick() -> bool:
 	if finished or not _ready_to_run:
 		return false
+	if _pr9:
+		return _step_tick_pr9()
 	tick += 1
 	_phase_expire()
 	_refresh_all()
@@ -621,7 +662,12 @@ func _emit_root(tag: String, origin: Dictionary, enemy_unit, skill_id = null) ->
 		"skill_id": skill_id, "reaction_tag": tag, "root_id": rid, "depth": 0, "outcome": "discarded" if discarded else "logged",
 		"payload": {"origin_slot": origin["slot_id"], "enemy_slot": null if enemy_unit == null else enemy_unit["slot_id"]}})
 	if has_personality and not discarded:
-		_run_chain(rid, tag, origin, enemy_unit)
+		if _defer_chains:
+			# PR9-a: 2라운드 폭발의 연쇄는 R2 `피격·회복·보호막·연쇄 처리` 페이즈에서 돌린다
+			pending_chains.append({"rid": rid, "tag": tag, "origin_id": origin["id"],
+				"enemy_id": null if enemy_unit == null else enemy_unit["id"], "skill_id": skill_id})
+		else:
+			_run_chain(rid, tag, origin, enemy_unit)
 
 
 func _telegraph_env(hit_tick: int) -> void:
@@ -706,7 +752,9 @@ func _phase_hits() -> bool:
 				_emit("cautious_guard", {"actor_id": t["id"], "target_id": en["id"], "raw": dmg, "damage": cut, "hp_after": t["hp"],
 					"payload": {"before": dmg, "after": cut, "text": str(data["ui_text"]["cautious_guard"]), "slot": t["slot_id"]}})
 				dmg = cut
-			_apply_hit(en, t, dmg, int(ps["raw"]), null, "enemy_special")
+			var pr_s: int = int(t.get("protect_pct", 0))
+			dmg = _pr9_mitigate(t, dmg)
+			_apply_hit(en, t, dmg, int(ps["raw"]), null, "enemy_special", {"payload": {"protect_pct": pr_s}} if pr_s > 0 else {})
 		if _check_end():
 			return true
 	return false
@@ -768,6 +816,8 @@ func _apply_hit(actor, target: Dictionary, dmg: int, raw: int, skill_id, cause: 
 	var shield_broken: bool = shield_before > 0 and int(target["shield"]) == 0
 	if _pr8:
 		if int(r["hp_loss"]) > 0:
+			if _pr9 and actor != null and str(actor.get("team", "")) == "enemy" and str(target.get("talent_id", "")) == "tough_body":
+				_pr9_counter_attacker[target["id"]] = actor_id
 			_bus_emit("on_damage_taken", target["id"], actor_id, {"hp_loss": int(r["hp_loss"]), "damage": int(r["damage"]),
 				"shield_loss": int(r["shield_loss"]), "cause": cause, "skill_id": skill_id})
 		if shield_broken:
@@ -784,17 +834,24 @@ func _apply_hit(actor, target: Dictionary, dmg: int, raw: int, skill_id, cause: 
 		"hp_after": int(r["hp_after"]), "shield_broken": shield_broken}
 
 
-func _cast_skill(u: Dictionary) -> void:
+func _cast_skill(u: Dictionary, burst: bool = false) -> void:
 	var sk: Dictionary = rules.skills[u["skill_id"]]
 	_begin_action()
 	u["next_skill"] = tick + int(u["skill_ticks"])
+	if _pr9:
+		u["next_basic"] = tick + int(u["basic_ticks"])
 	var targets: Array = select_targets_pr8(int(u["row"]), sk["target"], enemies) if _is_pr8_unit(u) else select_targets(int(u["row"]), sk["target"], enemies)
 	var tids: Array = []
 	for t in targets:
 		tids.append(t["id"])
+	var sk_pl: Dictionary = {"target_ids": tids, "hit_count": int(sk["hit_count"]),
+		"heal_coeff": int(sk["heal_coeff"]), "shield_amount": int(sk["shield_amount"]), "output_tag": sk["output_tag"]}
+	if _pr9:
+		sk_pl.merge(_pr9_tag)
+		if burst:
+			sk_pl["burst"] = true
 	_emit("skill_cast", {"actor_id": u["id"], "target_id": null if targets.is_empty() else targets[0]["id"], "skill_id": sk["id"],
-		"raw": int(sk["damage_coeff"]), "payload": {"target_ids": tids, "hit_count": int(sk["hit_count"]),
-			"heal_coeff": int(sk["heal_coeff"]), "shield_amount": int(sk["shield_amount"]), "output_tag": sk["output_tag"]}})
+		"raw": int(sk["damage_coeff"]), "payload": sk_pl})
 	# ① 타격(전 타격) — 타격별 판정, 대상 사망 시 남은 타격 폐기(재표적 없음)
 	for t in targets:
 		for h in range(int(sk["hit_count"])):
@@ -802,7 +859,19 @@ func _cast_skill(u: Dictionary) -> void:
 				break
 			var dmg: int = rules.hit_damage(int(u["a0"]), int(sk["damage_coeff"]), int(u["atk_pct"]), int(u["skill_extra"]), true,
 				int(u["crowd_factor"]), int(u["row_out"]), int(t["incoming_pct"]))
-			_apply_hit(u, t, dmg, int(sk["damage_coeff"]), sk["id"], "skill")
+			var hit_extra: Dictionary = {}
+			if _pr9 and burst:
+				# PR9-a 지팡이 충전 폭발: 마력 표식을 소모해 +mark_bonus_pct% (첫 타격만)
+				if h == 0 and bool(t.get("mana_mark", false)) and bool(pr9.get("talent_links", {}).get("mana_affinity", {}).get("burst_consumes_mark", true)):
+					var mark_pct: int = int(rules.pr8.get("mark_bonus_pct", 25))
+					var boosted: int = CoreRules.fdiv(dmg * (100 + mark_pct), 100)
+					t["mana_mark"] = false
+					t["mana_mark_by"] = ""
+					_emit("mark_consumed", {"actor_id": u["id"], "target_id": t["id"], "raw": mark_pct,
+						"payload": {"bonus_pct": mark_pct, "base_damage": dmg, "damage": boosted, "burst": true}})
+					dmg = boosted
+				hit_extra = {"payload": {"burst": true}}
+			_apply_hit(u, t, dmg, int(sk["damage_coeff"]), sk["id"], "skill", hit_extra)
 	# ② 회복 (LOW_HP_RATIO, 자신 포함)
 	if int(sk["heal_coeff"]) > 0:
 		var ht = select_low_hp_ratio(allies)
@@ -839,19 +908,27 @@ func _grant_shield(u: Dictionary, amount: int, duration: int, skill_id, cause: S
 	return {"replaced": replaced, "gained": gained, "shield": int(u["shield"])}
 
 
-func _cast_basic(u: Dictionary) -> void:
+func _cast_basic(u: Dictionary, burst: bool = false) -> void:
 	_begin_action()
 	u["next_basic"] = tick + int(u["basic_ticks"])
+	if _pr9:
+		u["next_skill"] = int(u["next_skill"])   # 기본 공격은 스킬 쿨다운을 건드리지 않는다
+	var coeff: int = int(pr9.get("staff_charge_mult_pct", 200)) if (burst and _pr9) else 100
 	var targets: Array = select_targets_pr8(int(u["row"]), u["basic_target"], enemies) if _is_pr8_unit(u) else select_targets(int(u["row"]), u["basic_target"], enemies)
 	var tids: Array = []
 	for t in targets:
 		tids.append(t["id"])
-	_emit("basic_cast", {"actor_id": u["id"], "target_id": null if targets.is_empty() else targets[0]["id"], "raw": 100,
-		"payload": {"target_ids": tids}})
+	var pl: Dictionary = {"target_ids": tids}
+	if _pr9:
+		pl.merge(_pr9_tag)
+		if burst:
+			pl["burst"] = true
+	_emit("basic_cast", {"actor_id": u["id"], "target_id": null if targets.is_empty() else targets[0]["id"], "raw": coeff,
+		"payload": pl})
 	for t in targets:
 		if int(t["hp"]) <= 0:
 			continue
-		var dmg: int = rules.hit_damage(int(u["a0"]), 100, int(u["atk_pct"]), int(u["skill_extra"]), false,
+		var dmg: int = rules.hit_damage(int(u["a0"]), coeff, int(u["atk_pct"]), int(u["skill_extra"]), false,
 			int(u["crowd_factor"]), int(u["row_out"]), int(t["incoming_pct"]))
 		if _pr8 and bool(t.get("mana_mark", false)):
 			# 마력 표식: 이번 기본 공격 피해 25% 증가 후 소멸(중첩 불가).
@@ -860,9 +937,9 @@ func _cast_basic(u: Dictionary) -> void:
 			t["mana_mark"] = false
 			t["mana_mark_by"] = ""
 			_emit("mark_consumed", {"actor_id": u["id"], "target_id": t["id"], "raw": mark_pct,
-				"payload": {"bonus_pct": mark_pct, "base_damage": dmg, "damage": boosted}})
+				"payload": {"bonus_pct": mark_pct, "base_damage": dmg, "damage": boosted, "burst": burst}})
 			dmg = boosted
-		_apply_hit(u, t, dmg, 100, null, "basic")
+		_apply_hit(u, t, dmg, coeff, null, "basic", {"payload": {"burst": true}} if (burst and _pr9) else {})
 	_check_end()
 
 
@@ -879,7 +956,9 @@ func _cast_enemy_basic(en: Dictionary) -> void:
 		if int(t["hp"]) <= 0:
 			continue
 		var dmg: int = rules.enemy_hit_damage(int(en["basic_damage"]), party_n, int(region["damage_pct"]), int(t["incoming_pct"]), int(en.get("floor_dmg_pct", 0)))
-		_apply_hit(en, t, dmg, int(en["basic_damage"]), null, "enemy_basic")
+		var pr: int = int(t.get("protect_pct", 0))
+		dmg = _pr9_mitigate(t, dmg)
+		_apply_hit(en, t, dmg, int(en["basic_damage"]), null, "enemy_basic", {"payload": {"protect_pct": pr}} if pr > 0 else {})
 	_check_end()
 
 
@@ -1194,15 +1273,19 @@ func _handle_talent_hook(l: Dictionary, owner: Dictionary, hook: String, actor_i
 
 
 ## 전투 감각: 같은 대상에게 기본 공격 피해량의 pct% 추가 피해. 추가 피해는 기본 공격 판정이 아니다(on_bonus_damage).
+## PR9-a: 2R 후속 사격·재공격(followup=true)에서 발동하면 추가 피해 %에 followup_bonus_add_pct 를 더한다.
 func _talent_bonus_damage(owner: Dictionary, tid: String, eff: Dictionary, target_id, base_damage: int) -> void:
 	var t: Dictionary = get_unit(str(target_id))
 	if t.is_empty() or int(t["hp"]) <= 0:
 		return
-	var amount: int = CoreRules.fdiv(base_damage * int(eff.get("pct", 50)), 100)
+	var pct: int = int(eff.get("pct", 50))
+	if _pr9 and bool(_pr9_tag.get("followup", false)):
+		pct += int(pr9.get("talent_links", {}).get("combat_sense", {}).get("followup_bonus_add_pct", 0))
+	var amount: int = CoreRules.fdiv(base_damage * pct, 100)
 	if amount <= 0:
 		return
 	_emit("talent_trigger", {"actor_id": owner["id"], "target_id": t["id"], "raw": amount,
-		"payload": {"talent_id": tid, "effect": "bonus_damage", "base_damage": base_damage, "amount": amount}})
+		"payload": {"talent_id": tid, "effect": "bonus_damage", "base_damage": base_damage, "amount": amount, "pct": pct}})
 	_apply_hit(owner, t, amount, amount, null, "bonus_damage", {"source": "talent:" + tid})
 	_check_end()
 
@@ -1407,8 +1490,532 @@ func _shield_would_gain(u: Dictionary, amount: int) -> bool:
 
 
 ## 강인한 체질: 최초 HP 피해 시 최대 HP 의 pct% 보호막(보호막 상한 20% 적용 — 실제 증가분만 on_shield_gained).
+## PR9-a: 보호막을 두르고 그 공격자에게 보호막 반격(기본 공격 피해량의 counter_pct%).
 func _talent_tough_body(owner: Dictionary, tid: String, eff: Dictionary) -> void:
 	var amount: int = CoreRules.fdiv(int(owner["max_hp"]) * int(eff.get("pct", 20)), 100)
 	_emit("talent_trigger", {"actor_id": owner["id"], "target_id": owner["id"], "raw": amount,
 		"payload": {"talent_id": tid, "effect": "first_hp_shield", "shield": amount}})
 	_grant_shield(owner, amount, int(data["constants"]["shield_duration"]), null, "talent")
+	if _pr9:
+		var cpct: int = int(pr9.get("talent_links", {}).get("tough_body", {}).get("counter_pct", 0))
+		var atk_id = _pr9_counter_attacker.get(owner["id"], null)
+		_pr9_counter_attacker.erase(owner["id"])
+		if cpct > 0 and atk_id != null:
+			var atk: Dictionary = get_unit(str(atk_id))
+			if not atk.is_empty() and atk["team"] == "enemy" and int(atk["hp"]) > 0 and int(owner["hp"]) > 0:
+				var cdmg: int = CoreRules.fdiv(_basic_damage_against(owner, atk) * cpct, 100)
+				if cdmg > 0:
+					_emit("talent_trigger", {"actor_id": owner["id"], "target_id": atk["id"], "raw": cdmg,
+						"payload": {"talent_id": tid, "effect": "counter", "counter_pct": cpct}})
+					_apply_hit(owner, atk, cdmg, cdmg, null, "counter", {"source": "talent:tough_body"})
+					_check_end()
+
+
+# ═════════════════════════ PR9-a: 2라운드 교대 결전 엔진 ═════════════════════════
+## PR8 단위(소질 보유) 파티에서만 켜진다(_pr9). 라운드 주기 = pr9.round_ticks 틱.
+## 사이클: 1라운드(방패 보호 → 활 선제 → 검·방패 근접 교환 → 지팡이 충전 → 1R 종료·자리 교체 1회)
+##       → 2라운드(지팡이 충전 폭발 → 피격·회복·보호막·연쇄 처리 → 활 후속 → 검·방패 재공격 → 승패 판정)
+## → 양측 생존 시 사이클 반복(max_ticks TIMEOUT 유지). 같은 페이즈의 아군·적군 공격은 미리 계산한 값을 함께 반영한다.
+## 라운드 전환에도 숙련도·장신구 1회 제한·강인한 체질 1회·기본 적중 누적은 초기화하지 않는다.
+
+func _step_tick_pr9() -> bool:
+	if awaiting_swap:
+		return false   # 1R 자리 교체 결정을 기다리는 동안 틱이 흐르지 않는다
+	tick += 1
+	_phase_expire()
+	_refresh_all()
+	if _phase_escape():
+		return true
+	_phase_telegraph()
+	if _phase_hits():
+		return true
+	_pr9_actions_at_tick()
+	if not finished and tick >= max_ticks:
+		_finish("TIMEOUT")
+	return true
+
+
+func _pr9_actions_at_tick() -> void:
+	var rticks: int = maxi(int(pr9.get("round_ticks", 100)), 1)
+	var cyc: int = (tick - 1) / rticks
+	var off: int = tick - cyc * rticks
+	var ph: Dictionary = pr9.get("phases", {})
+	var order: Array = pr9.get("phase_order", ["protect", "bow_preempt", "melee_exchange", "staff_charge", "round1_end",
+		"staff_burst", "resolve", "bow_follow", "melee_reattack", "judge"])
+	var pname: String = ""
+	for key in order:
+		if int(ph.get(str(key), -1)) == off:
+			pname = str(key)
+			break
+	if pname == "":
+		return
+	var rnd: int = 1 if pname in ["protect", "bow_preempt", "melee_exchange", "staff_charge", "round1_end"] else 2
+	round_cycle = cyc + 1
+	round_no = rnd
+	_pr9_tag = {"round": rnd, "cycle": round_cycle, "phase": pname}
+	_emit("round_phase", {"payload": {"round": rnd, "cycle": round_cycle, "phase": pname}})
+	match pname:
+		"protect":
+			_pr9_round1_protect()
+		"bow_preempt":
+			_pr9_bow_shots(false)
+		"melee_exchange":
+			_pr9_melee_exchange(false)
+		"staff_charge":
+			_pr9_staff_charge()
+		"round1_end":
+			_pr9_round1_end()
+		"staff_burst":
+			_pr9_staff_burst()
+		"resolve":
+			_pr9_resolve()
+		"bow_follow":
+			_pr9_bow_shots(true)
+		"melee_reattack":
+			_pr9_melee_exchange(true)
+		"judge":
+			_pr9_judge()
+	_pr9_tag = {}
+
+
+## 방패 후열 보호: 살아 있는 전열 방패가 1명이라도 있으면 아군 후열이 받는 피해를 shield_protect_pct% 줄인다.
+## 방패 수와 무관하게 같은 % 한 번만(중첩 불가). 양 라운드 시작 시점에 다시 확인한다.
+func _pr9_apply_protect_silent() -> void:
+	var pct: int = int(pr9.get("shield_protect_pct", 0))
+	var active: bool = false
+	for u in allies:
+		if int(u["hp"]) > 0 and str(u.get("weapon_id", "")) == "shield" and str(u["row_kind"]) == "F":
+			active = true
+			break
+	for u in allies:
+		u["protect_pct"] = pct if (active and int(u["hp"]) > 0 and str(u["row_kind"]) == "B") else 0
+
+
+func _pr9_round1_protect() -> void:
+	_emit("round_start", {"payload": {"round": 1, "cycle": round_cycle}})
+	_pr9_update_protect()
+
+
+func _pr9_update_protect() -> Dictionary:
+	var pct: int = int(pr9.get("shield_protect_pct", 0))
+	var shields: int = 0
+	var shield_id = null
+	for u in allies:
+		if int(u["hp"]) <= 0:
+			continue
+		if str(u.get("weapon_id", "")) == "shield" and str(u["row_kind"]) == "F":
+			shields += 1
+			if shield_id == null:
+				shield_id = u["id"]
+	var active: bool = shields > 0
+	var protected_ids: Array = []
+	for u in allies:
+		var p: int = pct if (active and int(u["hp"]) > 0 and str(u["row_kind"]) == "B") else 0
+		u["protect_pct"] = p
+		if p > 0:
+			protected_ids.append(u["id"])
+	_emit("shield_protect", {"actor_id": shield_id, "payload": {"active": active, "pct": pct if active else 0,
+		"shield_count": shields, "protected_ids": protected_ids, "round": round_no, "cycle": round_cycle}})
+	return {"active": active, "pct": pct if active else 0, "protected_ids": protected_ids, "shield_count": shields}
+
+
+func _pr9_shield_active() -> bool:
+	for u in allies:
+		if int(u["hp"]) > 0 and str(u.get("weapon_id", "")) == "shield" and str(u["row_kind"]) == "F":
+			return true
+	return false
+
+
+## PR9 방패 후열 보호 피해 경감(정수 floor). 보호 없는 유닛·legacy 는 그대로.
+func _pr9_mitigate(t: Dictionary, dmg: int) -> int:
+	if not _pr9:
+		return dmg
+	var p: int = int(t.get("protect_pct", 0))
+	if p <= 0:
+		return dmg
+	return CoreRules.fdiv(dmg * (100 - p), 100)
+
+
+## 1R·2R 활 사격(선제/후속). 대상은 후열 우선(select_targets_pr8 BACK → 없으면 전열).
+## R1 선제 사격에서 마력 감응 유닛은 맞힌 대상을 향해 선제 마력 표식을 남긴다(중첩 불가).
+func _pr9_bow_shots(followup: bool) -> void:
+	for u in allies:
+		if finished:
+			return
+		if int(u["hp"]) <= 0 or str(u.get("weapon_id", "")) != "bow":
+			continue
+		_pr9_shot(u, followup)
+
+
+func _pr9_shot(u: Dictionary, followup: bool) -> void:
+	var t0: Dictionary = {}
+	var pick: Array = select_targets_pr8(int(u["row"]), "BACK", enemies)
+	if not pick.is_empty():
+		t0 = pick[0]
+	var prior: Dictionary = _pr9_tag.duplicate()
+	_pr9_tag["followup"] = followup
+	var sk: Dictionary = rules.skill_for(str(u["class_id"]), str(u["weapon_id"]))
+	if not sk.is_empty() and tick >= int(u["next_skill"]):
+		_cast_skill(u)
+	# PR9-a: 스킬이 준비되면 같은 사거리에서 기본 사격도 함께 나간다(기존 틱 엔진처럼 스킬이 기본 공격을 막지 않는다)
+	if not finished and int(u["hp"]) > 0:
+		_cast_basic(u)
+	_pr9_tag = prior
+	if (not followup) and not finished and str(u.get("talent_id", "")) == "mana_affinity" and int(u["hp"]) > 0 \
+			and not t0.is_empty() and int(t0["hp"]) > 0:
+		if bool(pr9.get("talent_links", {}).get("mana_affinity", {}).get("r1_mark", true)):
+			_apply_mark(u, t0, "talent:mana_affinity:r1")
+
+
+## 1R 지팡이 마력 충전: 생존한 지팡이 아군이 충전 상태가 된다(2R 폭발까지 유지, 시각 표시는 UI).
+## 마력 감응 지팡이는 충전과 동시에 전열 대상에게 마력 표식을 남긴다(2R 폭발이 소모).
+func _pr9_staff_charge() -> void:
+	for u in allies:
+		if int(u["hp"]) <= 0 or str(u.get("weapon_id", "")) != "staff":
+			continue
+		_begin_action()
+		u["charged"] = true
+		_emit("mana_charge", {"actor_id": u["id"], "hp_after": u["hp"],
+			"payload": {"round": 1, "cycle": round_cycle, "charged": true}})
+		if str(u.get("talent_id", "")) == "mana_affinity" and bool(pr9.get("talent_links", {}).get("mana_affinity", {}).get("r1_mark", true)):
+			var pick: Array = select_targets_pr8(int(u["row"]), "FRONT", enemies)
+			if not pick.is_empty():
+				_apply_mark(u, pick[0], "talent:mana_affinity:charge")
+
+
+## 1R 종료: 자리 맞바꾸기 1회 기회(ON 이고 아직 안 썼고 반복 사이클이 아닐 때만). 결정 전에는 awaiting_swap 로 정지.
+func _pr9_round1_end() -> void:
+	var can_swap: bool = swap_enabled and not swap_prompt_done and not swap_used and alive_allies().size() >= 2
+	_emit("round_end", {"payload": {"round": 1, "cycle": round_cycle, "swap_available": can_swap}})
+	if can_swap:
+		awaiting_swap = true
+	else:
+		swap_prompt_done = true
+
+
+## 2R 시작: 지팡이 충전 폭발. 기본 공격은 staff_charge_mult_pct%(200 = 일반 공격 2회 상당) 배율,
+## 스킬이 준비돼 있으면 스킬(225%)로 터진다. 폭발의 성향 연쇄는 resolve 페이즈에서 처리한다.
+func _pr9_staff_burst() -> void:
+	_emit("round_start", {"payload": {"round": 2, "cycle": round_cycle}})
+	_pr9_update_protect()
+	var was_defer: bool = _defer_chains
+	_defer_chains = true
+	for u in allies:
+		if finished:
+			break
+		if int(u["hp"]) <= 0 or str(u.get("weapon_id", "")) != "staff":
+			continue
+		u["charged"] = false
+		var prior: Dictionary = _pr9_tag.duplicate()
+		_pr9_tag["burst"] = true
+		_pr9_tag["followup"] = false
+		var sk: Dictionary = rules.skill_for(str(u["class_id"]), str(u["weapon_id"]))
+		if not sk.is_empty() and tick >= int(u["next_skill"]):
+			_cast_skill(u, true)
+		# 충전 폭발: 기본 공격의 staff_charge_mult_pct% 배율(>= 200 = 일반 공격 2회 상당)이 항상 터지고,
+		# 스킬이 준비돼 있으면 같은 폭발에 스킬도 함께 터진다.
+		if not finished and int(u["hp"]) > 0:
+			_cast_basic(u, true)
+		_pr9_tag = prior
+	_defer_chains = was_defer
+	if not finished:
+		_check_end()
+
+
+## 2R `피격·회복·보호막·연쇄 처리` 페이즈: 폭발로 쌓인 성향 연쇄 root 를 순서대로 처리한다.
+func _pr9_resolve() -> void:
+	_pr9_flush_chains()
+	if not finished:
+		_check_end()
+
+
+func _pr9_flush_chains() -> void:
+	while not pending_chains.is_empty() and not finished:
+		var pc: Dictionary = pending_chains.pop_front()
+		if not has_personality:
+			continue
+		var origin: Dictionary = get_unit(str(pc["origin_id"]))
+		if origin.is_empty():
+			continue
+		var en = null
+		if pc.get("enemy_id", null) != null:
+			var e: Dictionary = get_unit(str(pc["enemy_id"]))
+			if not e.is_empty():
+				en = e
+		_run_chain(int(pc["rid"]), str(pc["tag"]), origin, en)
+
+
+## 2R 승패 판정 페이즈(양측 생존 시 다음 틱부터 다음 사이클 1R).
+func _pr9_judge() -> void:
+	_emit("round_end", {"payload": {"round": 2, "cycle": round_cycle, "swap_available": false}})
+	_check_end()
+
+
+## 검·방패 근접 공격 교환(1R) / 재공격(2R). 같은 페이즈의 아군 검·방패와 적 전체 기본 공격을
+## 현재 상태 스냅샷으로 먼저 계산한 뒤 함께 반영한다 → 아군이 먼저 죽여서 적 공격을 취소시키는 선공 특혜가 없다.
+func _pr9_melee_exchange(reattack: bool) -> void:
+	var prior: Dictionary = _pr9_tag.duplicate()
+	_pr9_tag["followup"] = reattack
+	var casts: Array = []
+	for u in allies:
+		if int(u["hp"]) <= 0:
+			continue
+		var w: String = str(u.get("weapon_id", ""))
+		if w != "sword" and w != "shield":
+			continue
+		var sk: Dictionary = rules.skill_for(str(u["class_id"]), w)
+		var use_skill: bool = not sk.is_empty() and tick >= int(u["next_skill"])
+		if use_skill:
+			casts.append({"side": "ally", "actor": u, "skill": sk, "targets": select_targets_pr8(int(u["row"]), str(sk["target"]), enemies)})
+		# 스킬이 준비되면 같은 페이즈에 스킬 → 기본 공격을 연달아 넣는다(스킬이 기본 공격을 막지 않음)
+		casts.append({"side": "ally", "actor": u, "skill": {}, "targets": select_targets_pr8(int(u["row"]), str(u["basic_target"]), enemies)})
+	for en in enemies:
+		if int(en["hp"]) <= 0:
+			continue
+		if tick < int(en["next_basic"]):
+			continue   # PR9-a: 적은 자기 basic_ticks 주기가 되었을 때만 교환 페이즈에 기본 공격
+		var etargets: Array = select_targets(int(en["row"]), str(en["basic_target"]), allies)
+		casts.append({"side": "enemy", "actor": en, "skill": {}, "targets": etargets})
+	_sim_depth += 1
+	var hits: Array = []
+	var extras: Array = []
+	for c in casts:
+		var a: Dictionary = c["actor"]
+		_begin_action()
+		if c["side"] == "ally":
+			var sk: Dictionary = c["skill"]
+			if not sk.is_empty():
+				a["next_skill"] = tick + int(a["skill_ticks"])
+				a["next_basic"] = tick + int(a["basic_ticks"])
+				var tids: Array = []
+				for t in c["targets"]:
+					tids.append(t["id"])
+				var pl: Dictionary = {"target_ids": tids, "hit_count": int(sk["hit_count"]), "heal_coeff": int(sk["heal_coeff"]),
+					"shield_amount": int(sk["shield_amount"]), "output_tag": sk["output_tag"]}
+				if _pr9:
+					pl.merge(_pr9_tag)
+				_emit("skill_cast", {"actor_id": a["id"], "target_id": null if c["targets"].is_empty() else c["targets"][0]["id"],
+					"skill_id": sk["id"], "raw": int(sk["damage_coeff"]), "payload": pl})
+				for t in c["targets"]:
+					if int(t["hp"]) <= 0:
+						continue
+					for _h in range(int(sk["hit_count"])):
+						var dmg: int = rules.hit_damage(int(a["a0"]), int(sk["damage_coeff"]), int(a["atk_pct"]), int(a["skill_extra"]), true,
+							int(a["crowd_factor"]), int(a["row_out"]), int(t["incoming_pct"]))
+						hits.append({"actor": a, "target": t, "dmg": dmg, "raw": int(sk["damage_coeff"]), "skill_id": sk["id"], "cause": "skill"})
+				extras.append({"actor": a, "skill": sk, "targets": c["targets"]})
+			else:
+				var tids2: Array = []
+				for t in c["targets"]:
+					tids2.append(t["id"])
+				var pl2: Dictionary = {"target_ids": tids2}
+				if _pr9:
+					pl2.merge(_pr9_tag)
+				_emit("basic_cast", {"actor_id": a["id"], "target_id": null if c["targets"].is_empty() else c["targets"][0]["id"],
+					"raw": 100, "payload": pl2})
+				for t in c["targets"]:
+					if int(t["hp"]) <= 0:
+						continue
+					var dmg2: int = rules.hit_damage(int(a["a0"]), 100, int(a["atk_pct"]), int(a["skill_extra"]), false,
+						int(a["crowd_factor"]), int(a["row_out"]), int(t["incoming_pct"]))
+					hits.append({"actor": a, "target": t, "dmg": dmg2, "raw": 100, "skill_id": null, "cause": "basic"})
+				extras.append({"actor": a, "skill": {}, "targets": c["targets"]})
+		else:
+			var tids3: Array = []
+			for t in c["targets"]:
+				tids3.append(t["id"])
+			var pl3: Dictionary = {"target_ids": tids3}
+			if _pr9:
+				pl3.merge(_pr9_tag)
+			_emit("enemy_basic_cast", {"actor_id": a["id"], "target_id": null if c["targets"].is_empty() else c["targets"][0]["id"],
+				"raw": int(a["basic_damage"]), "payload": pl3})
+			a["next_basic"] = tick + int(a["basic_ticks"])
+			for t in c["targets"]:
+				if int(t["hp"]) <= 0:
+					continue
+				var dmg3: int = rules.enemy_hit_damage(int(a["basic_damage"]), party_n, int(region["damage_pct"]), int(t["incoming_pct"]), int(a.get("floor_dmg_pct", 0)))
+				var pr: int = int(t.get("protect_pct", 0))
+				dmg3 = _pr9_mitigate(t, dmg3)
+				hits.append({"actor": a, "target": t, "dmg": dmg3, "raw": int(a["basic_damage"]), "skill_id": null, "cause": "enemy_basic", "protect_pct": pr})
+	# 적용: 미리 계산한 피해를 순서대로 반영(시전자가 죽어도 이미 계산된 공격은 들어간다)
+	for h in hits:
+		var a2: Dictionary = h["actor"]
+		var t2: Dictionary = h["target"]
+		if int(t2["hp"]) <= 0:
+			continue
+		var dmg_h: int = int(h["dmg"])
+		var extra: Dictionary = {}
+		if h["cause"] == "basic" and _pr8 and bool(t2.get("mana_mark", false)):
+			var mark_pct: int = int(rules.pr8.get("mark_bonus_pct", 25))
+			var boosted: int = CoreRules.fdiv(dmg_h * (100 + mark_pct), 100)
+			t2["mana_mark"] = false
+			t2["mana_mark_by"] = ""
+			_emit("mark_consumed", {"actor_id": a2["id"], "target_id": t2["id"], "raw": mark_pct,
+				"payload": {"bonus_pct": mark_pct, "base_damage": dmg_h, "damage": boosted}})
+			dmg_h = boosted
+		if int(h.get("protect_pct", 0)) > 0:
+			extra = {"payload": {"protect_pct": int(h["protect_pct"])}}
+		_apply_hit(a2, t2, dmg_h, int(h["raw"]), h["skill_id"], str(h["cause"]), extra)
+	# 스킬 비피해 효과(회복·보호막) — 아군 시전 순서
+	for ex in extras:
+		var sk2: Dictionary = ex["skill"]
+		if sk2.is_empty():
+			continue
+		var a3: Dictionary = ex["actor"]
+		if int(a3["hp"]) <= 0:
+			continue
+		if int(sk2["heal_coeff"]) > 0:
+			var ht = select_low_hp_ratio(allies)
+			if ht != null:
+				var amount: int = rules.heal_amount(int(a3["a0"]), int(sk2["heal_coeff"]), int(a3["k"]), a3["terms"])
+				var healed: int = mini(amount, int(ht["max_hp"]) - int(ht["hp"]))
+				ht["hp"] = int(ht["hp"]) + healed
+				_emit("heal", {"actor_id": a3["id"], "target_id": ht["id"], "skill_id": sk2["id"], "raw": int(sk2["heal_coeff"]),
+					"hp_after": ht["hp"], "outcome": "heal", "payload": {"amount": amount, "healed": healed}})
+				if _pr8 and healed > 0:
+					_bus_emit("on_heal", a3["id"], ht["id"], {"amount": amount, "healed": healed, "cause": "skill"})
+				_refresh_all()
+		if int(sk2["shield_amount"]) > 0:
+			_grant_shield(a3, int(sk2["shield_amount"]), int(sk2["shield_ticks"]), sk2["id"])
+	_sim_depth -= 1
+	if not _check_end():
+		for ex in extras:
+			var sk3: Dictionary = ex["skill"]
+			if sk3.is_empty():
+				continue
+			var a4: Dictionary = ex["actor"]
+			if int(a4["hp"]) > 0 and not finished:
+				_emit_root(sk3["output_tag"], a4, null if ex["targets"].is_empty() else ex["targets"][0], sk3["id"])
+	if (not reattack) and not finished:
+		for ex in extras:
+			var a5: Dictionary = ex["actor"]
+			if int(a5["hp"]) <= 0 or str(a5.get("talent_id", "")) != "mana_affinity":
+				continue
+			if not bool(pr9.get("talent_links", {}).get("mana_affinity", {}).get("r1_mark", true)):
+				continue
+			var tg: Array = ex["targets"]
+			if tg.is_empty():
+				continue
+			var m: Dictionary = tg[0]
+			if int(m["hp"]) > 0:
+				_apply_mark(a5, m, "talent:mana_affinity:r1")
+	_pr9_tag = prior
+
+
+# ───────────────────────── PR9-a: 자리 맞바꾸기 1회 · 조회 API ─────────────────────────
+
+## 자리 교체 옵션 ON/OFF. OFF 로 바꿨는데 대기 중이면 [그대로 진행] 으로 닫는다.
+func set_swap_enabled(v: bool) -> void:
+	swap_enabled = v
+	if not v and awaiting_swap:
+		choose_swap_keep()
+
+
+## 1라운드 종료 뒤 [그대로 진행](기본). 기회는 한 번뿐이라 다시 뜨지 않는다.
+func choose_swap_keep() -> bool:
+	if not awaiting_swap:
+		return false
+	awaiting_swap = false
+	swap_prompt_done = true
+	_emit("swap_decision", {"payload": {"outcome": "keep", "round": 1, "cycle": round_cycle}})
+	return true
+
+
+## 1라운드 종료 뒤 아군 2명 자리 맞바꾸기(전투당 1회). 무기·장신구·체력은 그대로, 슬롯·줄 보정·동적 스탯만 다시 계산한다.
+func choose_swap_positions(id_a: String, id_b: String) -> Dictionary:
+	if not awaiting_swap:
+		return {"ok": false, "error": "swap_not_available"}
+	if id_a == id_b:
+		return {"ok": false, "error": "same_unit"}
+	var ua: Dictionary = get_unit(id_a)
+	var ub: Dictionary = get_unit(id_b)
+	if ua.is_empty() or ub.is_empty() or ua["team"] != "ally" or ub["team"] != "ally":
+		return {"ok": false, "error": "bad_unit"}
+	if int(ua["hp"]) <= 0 or int(ub["hp"]) <= 0:
+		return {"ok": false, "error": "dead_unit"}
+	var sa: String = str(ua["slot_id"])
+	var sb: String = str(ub["slot_id"])
+	_swap_unit_slot(ua, sb)
+	_swap_unit_slot(ub, sa)
+	allies.sort_custom(func(x, y): return int(x["index"]) < int(y["index"]))
+	_pr9_recompute_position(ua)
+	_pr9_recompute_position(ub)
+	swap_used = true
+	swap_prompt_done = true
+	awaiting_swap = false
+	_pr9_update_protect()
+	_emit("swap_decision", {"actor_id": id_a, "target_id": id_b, "payload": {"outcome": "swap", "a": id_a, "b": id_b,
+		"slot_a": sb, "slot_b": sa, "round": 1, "cycle": round_cycle}})
+	return {"ok": true, "slot_a": sb, "slot_b": sa}
+
+
+func _swap_unit_slot(u: Dictionary, slot_id: String) -> void:
+	var sd: Dictionary = slot_defs[slot_id]
+	u["slot_id"] = slot_id
+	u["index"] = int(sd["index"])
+	u["col"] = int(sd["col"])
+	u["row"] = int(sd["row"])
+	u["row_kind"] = slot_id.substr(0, 1)
+
+
+## 자리 이동 뒤 줄 보정(row_out·받는 피해·스킬 보너스)과 동적 스탯(성향·고립 등)을 새 슬롯 기준으로 다시 계산.
+func _pr9_recompute_position(u: Dictionary) -> void:
+	if int(u["hp"]) <= 0:
+		return
+	var rm: Dictionary = rules.row_mods(str(u["class_id"]), str(u["row_kind"]), str(u["weapon_id"]))
+	var terms: Dictionary = u["terms"]
+	terms["row_in"] = int(rm["incoming_add"])
+	terms["row_period"] = int(rm["period_add"])
+	terms["row_skill"] = rules.row_weapon_skill_bonus(str(u["class_id"]), str(u["row_kind"]), str(u["weapon_id"]))
+	u["row_out"] = int(rm["out_pct"])
+	u["row_in"] = int(rm["incoming_add"])
+	u["row_period"] = int(rm["period_add"])
+	u["warn"] = bool(rm["warn"])
+	u["skill_extra"] = rules.skill_extra(terms)
+	var by_slot: Dictionary = _allies_by_slot()
+	syn.apply_dynamic(u, syn.alive_neighbor_count(str(u["slot_id"]), by_slot), tick < int(u.get("rage_until", 0)))
+
+
+## 클릭 정보 카드용: 선택한 유닛의 공격 타이밍·대상 우선순위·보호 효과·예상 대상(순수 조회).
+func pr9_info(unit_id: String) -> Dictionary:
+	var u: Dictionary = get_unit(unit_id)
+	if u.is_empty():
+		return {}
+	var out: Dictionary = {"id": unit_id, "team": str(u["team"]), "alive": int(u["hp"]) > 0, "slot": str(u["slot_id"]),
+		"round": round_no, "cycle": round_cycle, "protect_pct": int(u.get("protect_pct", 0)),
+		"charged": bool(u.get("charged", false)), "shield_protect_pct": int(pr9.get("shield_protect_pct", 0)),
+		"shield_protect_active": _pr9_shield_active(), "target_ids": expected_target_ids(unit_id)}
+	if u["team"] == "ally":
+		var w: String = str(u.get("weapon_id", ""))
+		out["weapon_id"] = w
+		out["role_id"] = str(u.get("class_id", ""))
+		out["priority"] = "BACK" if (_pr9 and w == "bow") else "FRONT"
+		out["timing_key"] = "pr9_timing_" + w if _pr9 else ""
+		out["is_shield_front"] = (w == "shield" and str(u["row_kind"]) == "F")
+		out["skill_ready"] = tick >= int(u.get("next_skill", 0))
+		out["talent_id"] = str(u.get("talent_id", ""))
+	else:
+		out["enemy_id"] = str(u.get("enemy_id", ""))
+		out["priority"] = str(u.get("basic_target", "FRONT"))
+		out["weapon_id"] = ""
+		out["timing_key"] = "pr9_timing_enemy"
+	return out
+
+
+## 선택한 유닛의 최초 예상 공격 대상 id 목록(화살표용). 활은 후열 우선, 나머지 아군은 전열 우선.
+func expected_target_ids(unit_id: String) -> Array:
+	var u: Dictionary = get_unit(unit_id)
+	if u.is_empty() or int(u["hp"]) <= 0:
+		return []
+	var picked: Array = []
+	if u["team"] == "ally":
+		var mode: String = str(u.get("basic_target", "FRONT"))
+		if _pr9 and str(u.get("weapon_id", "")) == "bow":
+			mode = "BACK"
+		picked = select_targets_pr8(int(u["row"]), mode, enemies) if _pr8 else select_targets(int(u["row"]), mode, enemies)
+	else:
+		picked = select_targets(int(u["row"]), str(u.get("basic_target", "FRONT")), allies)
+	var out: Array = []
+	for t in picked:
+		out.append(t["id"])
+	return out

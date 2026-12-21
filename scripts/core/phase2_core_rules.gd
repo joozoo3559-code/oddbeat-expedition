@@ -30,6 +30,7 @@ var scaling: Array = []
 ## 엔진의 기존 직업 조회(rules.classes[class_id])가 그대로 동작한다. classes 사전에 함께 색인하고
 ## 역할×무기 스킬 조합도 skill_by_combo 에 등록한다.
 var pr8: Dictionary = {}
+var pr9: Dictionary = {}            # PR9-a: 2라운드 교대 결전 규칙(라운드 주기·페이즈·보호 %·충전 배율·소질 연결)
 var roles_by_weapon: Dictionary = {}   # weapon_id -> role
 var roles_by_id: Dictionary = {}       # role id -> role
 var talents: Dictionary = {}           # talent id -> talent
@@ -51,6 +52,7 @@ func _init(d: Dictionary) -> void:
 		skills[x["id"]] = x
 		skill_by_combo["%s|%s" % [x["class_id"], x["weapon_id"]]] = x
 	pr8 = d.get("pr8", {})
+	pr9 = d.get("pr9", {})
 	for r in pr8.get("roles", []):
 		var rid: String = str(r["id"])
 		classes[rid] = r
