@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>제멋대로 구슬단</title>
+<meta name="claude:search" content="성격 있는 구슬들이 알아서 싸우는 로그라이트 오토배틀러 게임. 플레이어는 구슬을 당겨서 튕기는 조작 하나로 전투에 끼어든다. 직업, 성향, 소질, 무기가 랜덤으로 나오고 규칙 카드를 모아 열 번의 전투를 이긴다. 파란 운동장과 붉은 트랙 위에서 구슬치기를 하는 그림체.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#b53d2a">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="title">
+<div id="app">
+  <header id="hud">
+    <div id="steps" role="img"></div>
+    <div id="world"></div>
+    <div id="tools">
+      <button id="btnSpeed" type="button" aria-label="전투 속도">1배</button>
+      <button id="btnPause" type="button" aria-label="잠깐 멈추기"></button>
+      <button id="btnSound" type="button" aria-label="소리 켜고 끄기"></button>
+    </div>
+  </header>
+  <main id="field"><canvas id="cv" aria-label="전투가 벌어지는 운동장"></canvas><div id="banner" aria-live="polite"></div><div id="paused" hidden></div></main>
+  <section id="energy" aria-label="튕기기 기운"><span>튕기기</span><i></i><i></i><i></i></section>
+  <aside id="team" aria-label="우리 편"></aside>
+  <aside id="laws" aria-label="내 법칙"></aside>
+</div>
+<div id="screen"></div>
+<div id="sheet" hidden></div>
+<script src="js/data.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/run.js"></script>
+<script src="js/draw.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
